@@ -1,0 +1,117 @@
+[package]
+name = "bikeshedder"
+version = "0.1.0"
+edition = "2024"
+description = "Fast native code review app for GitHub pull requests and GitLab merge requests"
+license = "GPL-3.0-or-later"
+homepage = "https://bikeshedder.app"
+repository = "https://github.com/jsalvet/bikeshedder"
+readme = "README.md"
+keywords = ["code-review", "github", "gitlab", "diff", "gpui"]
+categories = ["development-tools"]
+exclude = [".github/", "packaging/"]
+
+[lib]
+name = "review"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bs"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["runtime_shaders", "font-kit"] }
+gpui-component = { version = "1.0.0", features = [
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-sql",
+    "tree-sitter-markdown",
+    "tree-sitter-yaml",
+    "tree-sitter-python",
+    "tree-sitter-typescript",
+    "tree-sitter-tsx",
+    "tree-sitter-javascript",
+    "tree-sitter-go",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-csharp",
+    "tree-sitter-java",
+    "tree-sitter-kotlin",
+    "tree-sitter-scala",
+    "tree-sitter-swift",
+    "tree-sitter-ruby",
+    "tree-sitter-php",
+    "tree-sitter-bash",
+    "tree-sitter-html",
+    "tree-sitter-css",
+    "tree-sitter-svelte",
+    "tree-sitter-proto",
+    "tree-sitter-graphql",
+    "tree-sitter-make",
+] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+urlencoding = "2"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "7"
+sha1_smol = "1"
+ropey = "=2.0.0-beta.1"
+grep-searcher = "0.1"
+grep-regex = "0.1"
+grep-matcher = "0.1"
+ignore = "0.4"
+futures = "0.3"
+nucleo-matcher = "0.3"
+log = "0.4"
+# Same versions gpui-component builds for highlighting; the classifier reads structure with them.
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.23"
+# Highlighting only: gpui-component bundles neither.
+tree-sitter-dart = "0.3"
+tree-sitter-objc = "3"
+env_logger = "0.11"
+
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+
+# For the Dock icon; the same versions gpui builds.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
+# gpui only opens windows on Linux with a display-server backend enabled.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-component = { version = "1.0.0", features = ["test-support"] }
+tempfile = "3"
+
+# Real text shaping for the headless e2e tests.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu = "=0.3.0"
+
+[features]
+default = ["profiler"]
+# Frame-time overlay (⌘⌥⇧P) for checking scrolling performance.
+profiler = ["gpui/profiler"]
+# Development helpers: offscreen screenshots and a tiny UI script runner (REVIEW_SCRIPT).
+dev = ["gpui/test-support", "dep:image", "gpui_platform/test-support"]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 16

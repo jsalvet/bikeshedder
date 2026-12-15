@@ -1,0 +1,147 @@
+# Bikeshedder: Native MR/PR Code Review App — Design
+
+## 1. Intent
+
+A fast native desktop app for reviewing GitLab merge requests (and GitHub pull requests), written in Rust on the gpui framework (the UI framework behind the Zed editor).
+
+**Why:** GitLab's web UI is slow, and it shows only the changed lines, with no way to explore or search the codebase around a change. To understand a change you have to jump to definitions, find other usages of a function, and search the whole repo. This tool runs a review against a real local checkout of the MR, so rust-analyzer and full-text search work on the actual code, while comments and review actions stay in sync with GitLab/GitHub.
+
+**Who:** developers who review MRs daily. Nothing may be hard-coded to one person's machine or one GitLab instance.
+
+**Success:** opening an MR is faster than opening it in the browser; scrolling a 10k+ line diff is smooth at 120 Hz; following a symbol from the diff into the rest of the codebase is one click; and reviewers prefer it to GitLab's web UI for daily reviews.
+
+## 2. Goals, non-goals, anti-goals
+
+### Goals
+- Open a review from the command line with an MR/PR number or URL.
+- Review in an isolated git worktree, so the user's own checkout is never touched.
+- Show a fast, syntax-highlighted unified diff of the whole MR in one scroll.
+- Show existing review comments inline in the diff, rendered as GitLab/GitHub-flavoured markdown, and keep them up to date while the MR is open (comments are often posted by other tools through `glab` during the review).
+- Add, reply to, edit, delete and resolve comments. Either post them immediately or collect them in a pending review.
+- Finish a review with Comment, Approve or Request changes, plus an optional summary comment.
+- Go to definition and find usages through language servers (listed in the README), across the whole repo.
+- Fast text search over the MR's files or the whole repo.
+- A "since my last review" diff mode.
+- Collapse generated files by default.
+
+### Non-goals (for now)
+- Language-server support for every language. Those without get syntax highlighting at most, until their server is added to `src/lsp/server.rs`.
+- Editing code, running builds or tests, or making commits from the tool, except for applying a suggestion through the GitLab/GitHub API.
+- Creating, merging, closing or otherwise managing MRs. Pipeline/CI details beyond a status indicator.
+- An MR inbox or list of MRs waiting for review. The entry point is the CLI.
+- Its own authentication. It always uses the existing `glab`/`gh` login.
+- Windows support.
+
+### Anti-goals: failure even if every feature works
+- **Bad performance:** dropped frames while scrolling, a UI that freezes while loading, indexing or searching, or a slow start.
+- **An ugly or unintuitive UI.** Minimalism: quiet chrome, the code as the main thing on screen, few well-chosen accent colours, nothing that looks like a cluttered IDE.
+
+## 3. Constraints
+
+- Rust plus gpui.
+- Talk to GitLab/GitHub only through the `glab` and `gh` CLIs and their existing auth. Raw API endpoints the CLIs have no command for may be reached with `glab api` / `gh api`. The app never asks for or stores a token itself.
+- macOS is the primary platform, including 120 Hz ProMotion displays. Linux should build (gpui supports it) but is not a v1 test target.
+- Must stay smooth on MRs over 10k changed lines, where a large share is often generated files.
+- Must work with self-hosted GitLab instances (whatever hosts `glab` is logged into).
+- **rust-analyzer runs build scripts and proc macros, always,** including for MRs from forks: full navigation matters more than sandboxing MR code. The same goes for other servers that run a project's build (Gradle, Maven, MSBuild, SwiftPM) or fetch its packages (pub, Bundler). Each worktree keeps its own `target/` directory.
+- **Licence: GPL-3.0-or-later,** so Zed's GPL crates (such as its editor) may be reused.
+
+## 4. Product design
+
+### 4.1 Starting a review
+- Run `bs <number>` from inside a local clone, or `bs <url>` from anywhere.
+- The tool resolves the host, project and MR through `glab` (GitLab) or `gh` (GitHub). It fetches the MR metadata, diff refs and discussions.
+- It fetches the MR's head and creates a **git worktree** for it, then opens the window and starts the language servers the change needs on that worktree.
+- Worktrees live in one predictable place and are **reused** when the same MR is opened again. That keeps the build outputs (the `target/` directory, proc-macro and build-script results) warm. rust-analyzer has no on-disk index, so it still re-indexes on every start, but much faster with warm build outputs.
+- GitLab is the primary target. GitHub is supported but secondary: same features.
+
+### 4.2 Main window layout
+- **Header:** MR title, source → target branch, author, pipeline status, refresh, and "Finish review (N pending)". Approve and Request changes are reached through Finish review.
+- **Left sidebar:** a "Changed" section listing the MR's files with an added/modified/deleted/renamed marker, and a "Repository" section below it holding the full repo tree.
+- **Main view, starting with "Changes":** every changed file stacked in one long scroll as a **unified** diff, like GitLab's Changes tab. Comment threads sit inline under the line they belong to. Each file has a header and can be collapsed and marked as viewed.
+- **Bottom panel:** shows find-usages and text-search results. Opens on demand and can be closed.
+
+### 4.3 Navigation: a trail, with tabs only on demand
+- By default there is **one view and no tab bar.** A **trail** above the view (a breadcrumb of where you've been) always starts at **Changes**. For example: `Changes › client.rs:41 Payout (usages) › routes.rs:88`.
+- Go-to-definition, clicking a usage, clicking a search result, and opening a file from the Repository tree all move the view and **add a step** to the trail.
+- Clicking another result from the **same** results list **replaces the last step** instead of adding one, so skimming usages doesn't flood the trail.
+- Clicking any trail step, or using back/forward, returns to that exact position. Clicking "Changes" returns to the exact scroll position in the diff.
+- **Tabs only on demand:** cmd-shift-click or middle-click opens a target in a new tab, and the tab bar appears. Each tab has its own trail. Closing tabs back down to one hides the tab bar.
+- Clicking a file under "Changed" scrolls the Changes view to that file. Clicking a file under "Repository" navigates to it.
+- A file opened outside the Changes view that **is** part of the MR shows its new version, with change markers in the gutter and its comment threads visible. A file that is **not** part of the MR is shown as plain, highlighted, read-only code, with a "not changed in this MR" label.
+
+### 4.4 Comments: reading
+- Threads render inline with **GitLab-flavoured markdown**, or GitHub-flavoured for PRs: headings, emphasis, links, code blocks **with syntax highlighting**, tables, task lists, @mentions, `!123`/`#45` references, emoji shortcodes, and **suggestion blocks** shown as a mini diff with an "Apply" action.
+- Comments are refreshed by background polling while the MR is open, so comments posted through `glab` show up within seconds without a restart. A refresh button and shortcut force an immediate fetch.
+- Thread actions: reply, resolve/unresolve, edit/delete own comments.
+- Bot authors carry a small marker, using the platform's bot flag where one exists.
+
+### 4.5 Comments: writing and reviewing
+- Click the "+" in the gutter to comment on a line, or drag for a line range.
+- The editor takes markdown and has a Write/Preview toggle and an "Insert suggestion" button that pre-fills the selected lines.
+- Two ways to send, mirroring GitLab:
+  - **Add comment now:** posted immediately.
+  - **Add to review:** stored as a pending draft and shown with a "Pending" badge in its thread.
+- **Finish review** opens a panel with an optional markdown summary and a choice of Comment, Approve or Request changes. Submitting publishes all drafts together with that outcome.
+- Approve also works without pending drafts.
+- "Reject" maps to Request changes. GitLab has no separate reject.
+
+### 4.6 Search and code navigation
+- **Language servers:** go to definition, find usages, and workspace symbol search, across the whole workspace including dependency crates.
+- **Text search (cmd-shift-F)** in the bottom panel. A scope toggle switches between **This MR** (changed files) and **Whole repo**, with case, whole-word and regex options. It respects `.gitignore`. Results stream in grouped by file with highlighted matches.
+- **Find in view (cmd-F)** searches the current view, including the Changes diff.
+- **File finder (cmd-P)** fuzzy-finds any repo file.
+- A language server starts with the review if the MR changes its language, and otherwise on first use. rust-analyzer always starts with the review, as it takes longest to index. Without a working server, definitions and usages fall back to a text search.
+- Installed packages aren't in a worktree, so servers use those of the user's clone: links fill the worktree's `node_modules` and `vendor`, and Python servers get the clone's virtual environment. Links between the repository's own packages lead to the worktree, to show the code under review.
+- While a language server is indexing, the status bar shows its progress. Text search and the file finder work immediately, and navigation features become available when indexing finishes.
+
+### 4.7 Languages
+- Rust: syntax highlighting plus rust-analyzer. Required.
+- Go, TypeScript, JavaScript, Python, C, C++, Objective-C, Swift, C#, Java, Kotlin, Ruby, PHP, Dart: syntax highlighting plus the language's server, if installed.
+- TOML, SQL, Markdown, YAML and the other languages listed in the README: syntax highlighting, mostly with grammars that gpui-component bundles.
+- Other languages can be added later. Files in unsupported languages render as plain text.
+
+### 4.8 Large MRs and generated files
+- Generated files start **collapsed**, with one click to expand. They are detected by combining:
+  - GitLab's generated-file flag in the diff data
+  - `linguist-generated` in `.gitattributes`
+  - well-known lock files such as `Cargo.lock`
+  - an `@generated` marker near the top of the file
+- 10k+ changed lines must scroll smoothly at 120 Hz.
+
+### 4.9 Re-reviewing after new pushes
+- A toggle at the top of Changes switches between **All changes** (target → latest) and **Since my last review** (the version you last reviewed → latest; see §5 for what counts as "last reviewed"). The second mode shows only what changed since then, including the threads on those lines.
+- After a force-push or rebase, "since last review" compares the two MR versions directly (version diff), not all the rebased commits.
+- Files marked "viewed" become un-viewed when they change again.
+
+### 4.10 Look and feel
+- Minimal. The code is the main thing on screen and the chrome is quiet.
+- macOS-native chrome: no separate title bar. The sidebar runs the full window height on a frosted (blurred, translucent) background with the traffic lights in its top strip; the header, diff and status bar to its right are opaque. The header and the sidebar's top strip drag the window and zoom it on double-click.
+
+## 5. Behaviour details
+
+- **Keyboard:** Zed/VS Code habits. cmd-click or F12 for definition; shift-F12 for usages; cmd-shift-click or middle-click to open in a new tab; ctrl-minus / ctrl-shift-minus for back/forward; cmd-shift-F for search; cmd-F to find in view; cmd-P for the file finder; cmd-T for symbol search; a refresh key.
+- **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use a project → clone path remembered from earlier runs. Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
+- **Fetching the MR head:** use `refs/merge-requests/<iid>/head` on GitLab and `refs/pull/<n>/head` on GitHub, so MRs from forks work too.
+- **Worktree location:** under the tool's data directory, keyed by host/project/MR number (macOS: `~/Library/Application Support/<app>/worktrees/...`). A cleanup command removes worktrees for merged or closed MRs. No automatic deletion.
+- **Diff computation:** compute locally with git from the MR's diff refs (base/start/head SHAs from GitLab; the merge base for GitHub), so line positions match exactly what the platform expects when posting comments.
+- **Pending drafts are stored on the server,** not just locally: GitLab draft notes (published with the bulk-publish endpoint) and GitHub pending reviews. They survive restarts and match the web UI.
+- **"Last review" point:** the MR version that was current when the user last finished a review or approved, whether in this tool or in the web UI. GitLab records no commit with an approval, so the tool matches the timestamp of the user's latest approval or review note against the MR versions list (each version has a creation time and head SHA). On GitHub, a review records its commit directly. A manual "Mark reviewed up to here" action also moves it. **Just opening or browsing an MR never moves it.** If there is no earlier review, the toggle is disabled.
+- **Where comments can be added:** on any line that appears in the MR's full diff, including context lines and, on GitLab, expanded context. In "Since my last review" mode and in files opened outside Changes, the line is mapped back to its position in the full diff. The "+" is hidden on lines that can't be mapped. Comments are never anchored to a version-to-version comparison, so GitLab and GitHub behave the same.
+- **GitLab versions:** target GitLab 17.0+. Detect features at runtime and degrade gracefully: hide Request changes where the instance doesn't support it, and fall back to local generated-file detection where the diff has no generated flag.
+- **Several MRs:** one process and window per MR. Running `bs` again for an MR that is already open focuses its window instead of starting another copy. Each MR has its own language servers. No shared or persistent servers in v1.
+- **"Viewed" state** is stored locally for both platforms, and on GitHub also synced with the PR's own *Viewed* checkboxes: marks made in the web UI show up on the next load or refresh, and marking a file here marks it on GitHub. GitLab keeps its *Viewed* checkboxes in the browser with no API, so there it stays local.
+- **Outdated threads** (anchored to lines no longer in the current diff) are collapsed at the top of their file. General MR discussion and the MR description sit in an overview section at the top of Changes.
+- **Images in comments** are downloaded through the authenticated CLI and shown inline. Mermaid/math blocks render as code blocks.
+- **Polling:** comments and MR state every ~15 s while the window is focused, slower when it isn't. Also an immediate fetch after each of the user's own actions.
+- **Theme:** dark and light, following the system setting.
+- **Libraries:** tree-sitter for syntax highlighting; ripgrep's `ignore` and `grep-*` crates for text search; a GFM-capable markdown parser, extended for GitLab-specific syntax; a stdio LSP client.
+- **Distribution:** a single binary, installable with Homebrew or `cargo install`. A packaged macOS `.app` can come later.
+
+## 6. Performance expectations
+
+- Scrolling the Changes view (10k+ lines, many open threads) must hold 120 fps on a ProMotion Mac in a release build. Only visible lines are laid out and rendered. Off-screen text is not shaped each frame.
+- No blocking work on the UI thread: git, CLI calls, syntax parsing, LSP traffic, markdown parsing and search all run in the background. Results stream into the UI.
+- When the worktree already exists (warm open), the window appears quickly and diff text shows before syntax highlighting and comments finish loading. Those fill in as they arrive.
+- Typing in the comment editor and in search fields never lags.
+- A frame-time overlay (⌘⌥⇧P) measures scrolling performance against real 10k+ line MRs.

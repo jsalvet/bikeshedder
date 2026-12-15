@@ -1,0 +1,198 @@
+name: Release
+
+# Push a tag such as v0.2.0 to test, build and publish that version to crates.io,
+# GitHub Releases and the Homebrew tap. Pull requests that touch the packaging,
+# and manual runs, only build. Setup: packaging/README.md.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "packaging/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[0].version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check that the tag matches Cargo.toml and is on main
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in Cargo.toml"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
+
+  test-linux:
+    if: github.ref_type == 'tag'
+    needs: version
+    uses: ./.github/workflows/test.yml
+
+  test-macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit tests
+        run: cargo test --lib --bins --locked
+      - name: End-to-end tests
+        run: cargo test --test e2e --locked
+      - name: Build the crate as published
+        run: cargo package --locked
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      # Keeps function names for crash reports.
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@v7
+
+      # Native libraries gpui links against on Linux (keyboard handling, fonts).
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Check the binary
+        if: matrix.target != 'x86_64-apple-darwin' # cross-compiled
+        run: test "$("target/$TARGET/release/bs" --version)" = "bs $VERSION"
+
+      - name: Package
+        run: |
+          name="bikeshedder-$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/bs" LICENSE README.md "dist/$name"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  crates-io:
+    if: github.ref_type == 'tag'
+    needs: [version, test-linux, test-macos, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      # The first version has to be published by hand, and a release may be re-run.
+      - name: Check whether this version is already published
+        id: published
+        run: |
+          status=$(curl -sS -o index.json -w '%{http_code}' https://index.crates.io/bi/ke/bikeshedder)
+          case "$status" in
+            200) found=$(jq -s --arg v "$VERSION" 'any(.[]; .vers == $v)' index.json) ;;
+            404) found=false ;;
+            *) echo "::error::crates.io index answered $status"; exit 1 ;;
+          esac
+          rm index.json
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+        if: steps.published.outputs.found == 'false'
+      - name: Publish
+        if: steps.published.outputs.found == 'false'
+        # test-macos has built the packaged crate already.
+        run: cargo publish --locked --no-verify
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  github-release:
+    needs: [version, crates-io]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Bikeshedder ${GITHUB_REF_NAME#v}"
+
+  homebrew:
+    needs: [version, github-release]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Check for the tap's deploy key
+        env:
+          KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Add the HOMEBREW_TAP_DEPLOY_KEY secret (see packaging/README.md), then re-run this job"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: jsalvet/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Update the formula
+        run: |
+          packaging/homebrew/render.sh "$VERSION" dist > formula.rb
+          mkdir -p tap/Formula
+          mv formula.rb tap/Formula/bikeshedder.rb
+          cd tap
+          git add Formula/bikeshedder.rb
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "bikeshedder $VERSION"
+          git push

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17443f"/>
+      <stop offset="1" stop-color="#090c10"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: an 824px rounded square inside a 1024px canvas. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" stroke="#ffffff" stroke-opacity=".12" stroke-width="4"/>
+  <!-- The mark from bikeshedder.app. -->
+  <g transform="translate(260 278.5) scale(14)" stroke-width="5.6" stroke-linecap="round">
+    <path stroke="#ff9179" d="M3 5h14"/>
+    <path stroke="#65f5ce" d="M16 20h17m-8.5-8.5v17"/>
+  </g>
+</svg>
