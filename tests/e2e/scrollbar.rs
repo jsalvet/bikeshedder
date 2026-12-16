@@ -64,12 +64,12 @@ fn search_results_and_the_file_picker_have_scrollbars() {
     let bars = |review: &mut Review| review.bounds("scrollbar-overlay");
     let diff = bars(&mut review).expect("the diff has one");
 
-    review.keys("cmd-p");
+    review.keys("secondary-p");
     let picker = bars(&mut review).expect("and the picker");
     assert!(picker.size.width < diff.size.width, "{picker:?} is the picker's, not the diff's {diff:?}");
     review.keys("escape");
 
-    review.keys("cmd-shift-f");
+    review.keys("secondary-shift-f");
     let panel = bars(&mut review).expect("and the results");
     assert!(panel.top() > diff.top() + px(100.), "{panel:?} is at the bottom, not over the diff {diff:?}");
 }

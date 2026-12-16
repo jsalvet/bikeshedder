@@ -6,7 +6,7 @@ fn find_in_view_counts_matches() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
 
-    review.keys("cmd-f");
+    review.keys("secondary-f");
     assert_eq!(review.read_view(|v| v.find_matches()), Some((0, 0)), "cmd-f opens an empty find bar");
     review.type_text("pub fn");
     let (count, _) = review.read_view(|v| v.find_matches()).unwrap();
@@ -31,7 +31,7 @@ fn repo_search_finds_text_in_the_branch() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
 
-    review.keys("cmd-shift-f");
+    review.keys("secondary-shift-f");
     assert!(review.read(|app| app.panel_open), "cmd-shift-f opens the search panel");
     review.type_text("NEW");
     let panel = review.read(|app| app.panel.clone());

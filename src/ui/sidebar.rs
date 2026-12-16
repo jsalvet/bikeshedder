@@ -191,7 +191,7 @@ impl Sidebar {
                     .text_color(p.muted)
                     .when(open, |d| d.bg(p.hover))
                     .hover(|s| s.bg(p.hover))
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(format!("Hide noise: {} (⌘⇧H)", level.name())).build(window, cx))
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(format!("Hide noise: {} ({})", level.name(), super::shortcut("⌘⇧H"))).build(window, cx))
                     .child(super::icons::icon(if level == Level::Off { super::icons::NOISE } else { super::icons::SIGNAL }, if level == Level::Off { p.muted } else { cx.theme().blue }, px(14.)))
                     .child(level.name())
                     .on_click(cx.listener(|s, _, window, cx| s.toggle_noise_popover(window, cx))),
@@ -320,7 +320,7 @@ impl Sidebar {
                     .when(changed, |d| d.text_color(p.pending))
                     .child(truncated(name))
                     .on_click(cx.listener(move |s, ev: &ClickEvent, window, cx| {
-                        let new_tab = ev.modifiers().platform;
+                        let new_tab = ev.modifiers().secondary(cx);
                         let path = path.clone();
                         let _ = s.app.update(cx, |app, cx| {
                             if let Some(wt) = app.worktree() {

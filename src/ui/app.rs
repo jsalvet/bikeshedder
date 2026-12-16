@@ -6,6 +6,7 @@ use super::motion::{Ease, Tween, mix};
 use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
 use super::sidebar::Sidebar;
+use super::window_controls::{Side, window_controls};
 use super::*;
 use crate::classify::Level;
 use crate::cli::Target;
@@ -275,11 +276,16 @@ impl ReviewApp {
             cx.notify();
         })
         .detach();
+        // The shortcuts need the focus inside the app: take it back when the input that had it
+        // closes (the search panel, the find bar, a comment box).
+        cx.on_focus_lost(window, |app, window, cx| app.focus.focus(window, cx)).detach();
         window.observe_window_appearance(|window, cx| {
             gpui_component::Theme::sync_system_appearance(Some(window), cx);
             super::apply_theme(cx);
         })
         .detach();
+        // The desktop's settings say where the window buttons go, and arrive after the window opens.
+        cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
         app
     }
 
@@ -1883,11 +1889,19 @@ impl ReviewApp {
 
     // ---------------------------------------------------------------- rendering
 
-    /// `inset`: leave room for the traffic lights (the sidebar, which normally holds them, is hidden).
-    fn render_header(&mut self, inset: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The top bar right of the sidebar. With the sidebar hidden, it also holds what is
+    /// otherwise in the sidebar's top strip: the window buttons on the left.
+    fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
+        let inset = cfg!(target_os = "macos") && !self.sidebar_open && !window.is_fullscreen();
+        let left_controls = if self.sidebar_open { None } else { window_controls(Side::Left, window, cx) };
+        let right_controls = window_controls(Side::Right, window, cx);
         let Some(snap) = self.snap.clone() else {
-            return self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).border_b_1().border_color(p.border), cx).child(div().text_color(p.muted).child(format!("{} {}", self.target.project, self.target.label()))).into_any_element();
+            return self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
+                .children(left_controls)
+                .child(div().flex_1().text_color(p.muted).child(format!("{} {}", self.target.project, self.target.label())))
+                .children(right_controls)
+                .into_any_element();
         };
         let info = &snap.info;
         let pending = self.pending_count();
@@ -1896,15 +1910,16 @@ impl ReviewApp {
         let approved = self.i_approved();
         let approvals = info.approved_by.len();
         let has_baseline = self.since_baseline().is_some();
-        let since_tip = match (has_baseline, &self.baseline) {
-            (true, _) => "Only what changed since you last reviewed (⌘⇧M)",
-            (false, Some(_)) => "Nothing new since your last review",
-            (false, None) => "No earlier review of yours",
+        let since_tip: SharedString = match (has_baseline, &self.baseline) {
+            (true, _) => format!("Only what changed since you last reviewed ({})", super::shortcut("⌘⇧M")).into(),
+            (false, Some(_)) => "Nothing new since your last review".into(),
+            (false, None) => "No earlier review of yours".into(),
         };
         let mode = self.mode;
         let web_url = info.web_url.clone();
 
         self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
+            .children(left_controls)
             .child(
                 h_flex()
                     .gap_2()
@@ -1961,7 +1976,7 @@ impl ReviewApp {
                             label: "All changes",
                             icon: None,
                             enabled: true,
-                            tip: "Every change in the MR",
+                            tip: "Every change in the MR".into(),
                             on_click: Box::new(cx.listener(|app, _, window, cx| app.set_mode(DiffMode::All, window, cx))),
                         },
                         super::switch::Choice {
@@ -1990,6 +2005,7 @@ impl ReviewApp {
                             .on_click(cx.listener(|app, _, window, cx| app.open_finish(window, cx))),
                     ),
             )
+            .children(right_controls)
             .into_any_element()
     }
 
@@ -2118,7 +2134,7 @@ impl ReviewApp {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_color(p.warn)
-                    .child(format!("Not updating: {e}{since} · ⌘R to retry"))
+                    .child(format!("Not updating: {e}{since} · {} to retry", super::shortcut("⌘R")))
             }))
             .child(div().flex_1())
             .children(stats.map(|(n, a, d)| {
@@ -2133,7 +2149,7 @@ impl ReviewApp {
                     .id("panel-toggle")
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.fg))
-                    .child(if self.panel_open { "Hide panel (⌘J)" } else { "Search (⌘⇧F)" })
+                    .child(if self.panel_open { format!("Hide panel ({})", super::shortcut("⌘J")) } else { format!("Search ({})", super::shortcut("⌘⇧F")) })
                     .on_click(cx.listener(|app, _, window, cx| {
                         if app.panel_open {
                             app.panel_open = false;
@@ -2254,7 +2270,7 @@ impl ReviewApp {
     }
 
     /// The frosted sidebar: full window height, with the traffic lights in its top strip.
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         v_flex()
             .relative()
@@ -2264,7 +2280,7 @@ impl ReviewApp {
             .bg(p.glass)
             .border_r_1()
             .border_color(p.border)
-            .child(self.window_drag(div().h(px(44.)).flex_none().w_full(), cx))
+            .child(self.window_drag(h_flex().h(px(44.)).flex_none().w_full().px_4(), cx).children(window_controls(Side::Left, window, cx)))
             .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
             .child(
                 // Drag the edge to resize; double-click it for the default width.
@@ -2346,7 +2362,11 @@ impl ReviewApp {
                     return;
                 }
                 if ev.click_count == 2 {
-                    window.titlebar_double_click();
+                    if cfg!(target_os = "macos") {
+                        window.titlebar_double_click();
+                    } else {
+                        window.zoom_window();
+                    }
                 } else {
                     app.drag_armed = true;
                 }
@@ -2496,8 +2516,8 @@ impl Render for ReviewApp {
         self.window_handle = Some(window.window_handle());
         self.window_active = window.is_window_active();
         let p = palette(cx);
-        let sidebar = self.sidebar_open.then(|| self.render_sidebar(cx));
-        let header = self.render_header(!self.sidebar_open && !window.is_fullscreen(), cx);
+        let sidebar = self.sidebar_open.then(|| self.render_sidebar(window, cx));
+        let header = self.render_header(window, cx);
         let banner = self.render_banner(cx);
         let body = self.render_body(window, cx);
         let status = self.render_status(cx);

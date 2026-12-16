@@ -91,7 +91,7 @@ fn thread(review: &mut Review, line: u32) -> String {
 fn a_file() {
     let repo = noisy_repo();
     let mut review = open(&repo);
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     let header = "file-header:src/lib.rs";
     assert_smooth_both_ways(&mut review, "shutting a file", Start::Slow, click(header), click(header), top("file-header:tests/it.rs"));
@@ -103,7 +103,7 @@ fn a_file() {
 fn a_file_turned_back_midway() {
     let repo = noisy_repo();
     let mut review = open(&repo);
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     let header = "file-header:src/lib.rs";
     for what in ["shutting", "opening"] {
@@ -120,7 +120,7 @@ fn a_file_turned_back_midway() {
 fn files_at_a_noise_level() {
     let repo = noisy_repo();
     let mut review = open(&repo);
-    let toggle = |r: &mut Review| r.keys("cmd-shift-h");
+    let toggle = |r: &mut Review| r.keys("secondary-shift-h");
     assert_smooth_both_ways(&mut review, "a level opening files", Start::Slow, toggle, toggle, top("file-header:src/lib.rs"));
 }
 
@@ -130,9 +130,9 @@ fn lines_folding_at_a_noise_level() {
     let mut review = open(&repo);
     // src/lib.rs stays open and folds its imports; the file under it feels every row above.
     let below = top("file-header:tests/it.rs");
-    let toggle = |r: &mut Review| r.keys("cmd-shift-h");
+    let toggle = |r: &mut Review| r.keys("secondary-shift-h");
     assert_smooth_both_ways(&mut review, "a level unfolding lines", Start::Slow, toggle, toggle, &below);
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.advance(90);
     assert_smooth(&mut review, "a level turned back", Start::Fast, toggle, &below);
     assert!(review.bounds("fold:src/lib.rs:0:0").is_some(), "it ends folded");
@@ -148,7 +148,7 @@ fn lines_folding_with_no_file_opening_or_shutting() {
         .write("b.rs", "fn b() -> u32 {\n    2\n}\n");
     repo.commit("two");
     let mut review = open(&repo);
-    let toggle = |r: &mut Review| r.keys("cmd-shift-h");
+    let toggle = |r: &mut Review| r.keys("secondary-shift-h");
     assert_smooth_both_ways(&mut review, "a level unfolding lines only", Start::Slow, toggle, toggle, top("file-header:b.rs"));
 }
 
@@ -156,7 +156,7 @@ fn lines_folding_with_no_file_opening_or_shutting() {
 fn stepping_through_noise_levels_quickly() {
     let repo = noisy_repo();
     let mut review = open(&repo);
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     review.click("noise-level");
     let below = top("file-header:tests/it.rs");
@@ -285,7 +285,7 @@ fn a_group_of_threads() {
 fn noise_files_in_the_sidebar() {
     let repo = noisy_repo();
     let mut review = open(&repo);
-    let toggle = |r: &mut Review| r.keys("cmd-shift-h");
+    let toggle = |r: &mut Review| r.keys("secondary-shift-h");
     assert_smooth_both_ways(&mut review, "files returning to the sidebar", Start::Slow, toggle, toggle, top("sidebar-changed:src/lib.rs"));
 }
 
@@ -349,7 +349,7 @@ fn the_general_comment_box() {
 fn a_switch() {
     let repo = feature_repo();
     let mut review = open(&repo);
-    review.keys("cmd-shift-f");
+    review.keys("secondary-shift-f");
     assert_smooth_both_ways(&mut review, "a switch", Start::Fast, click("s-mr"), click("s-repo"), left("switch-block:scope"));
 }
 

@@ -238,10 +238,10 @@ fn files_can_be_marked_viewed_since_the_last_review() {
         assert!(is_viewed(&review, path), "{path}");
     }
     assert_eq!(*platform.saves.lock().unwrap(), [("src/lib.rs".to_string(), true)], "old.txt is not among the files the platform knows");
-    review.keys("cmd-shift-m");
+    review.keys("secondary-shift-m");
     assert!(is_viewed(&review, "src/lib.rs"), "in the whole change too");
 
-    review.keys("cmd-shift-m");
+    review.keys("secondary-shift-m");
     review.click("viewed:old.txt");
     assert!(!is_viewed(&review, "old.txt"), "and unmarked again");
 }

@@ -81,7 +81,7 @@ fn file_finder_opens_a_file_in_the_current_tab_and_back_returns() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
 
-    review.keys("cmd-p");
+    review.keys("secondary-p");
     assert!(review.read(|app| app.picker().is_some()), "cmd-p opens the file finder");
     review.type_text("new.rs");
     review.wait_until("file finder results", |r| {
@@ -94,10 +94,48 @@ fn file_finder_opens_a_file_in_the_current_tab_and_back_returns() {
     assert!(review.read_view(|v| matches!(&v.kind, ViewKind::File(p) if p.ends_with("src/new.rs"))), "enter opens src/new.rs");
     assert_eq!(review.read(|app| app.tabs.len()), 1, "opens in the current tab");
 
-    review.keys("cmd-[");
+    review.keys("secondary-[");
     assert!(review.read_view(|v| matches!(v.kind, ViewKind::Changes)), "cmd-[ goes back to the changes");
-    review.keys("cmd-]");
+    review.keys("secondary-]");
     assert!(review.read_view(|v| matches!(v.kind, ViewKind::File(_))), "cmd-] goes forward again");
+
+    review.keys("ctrl--");
+    assert!(review.read_view(|v| matches!(v.kind, ViewKind::Changes)), "ctrl-- goes back too");
+    // How Linux reports Ctrl+Shift+-.
+    review.keys("ctrl-_");
+    assert!(review.read_view(|v| matches!(v.kind, ViewKind::File(_))), "ctrl-shift-- goes forward");
+
+    let pairs = if cfg!(target_os = "macos") { vec![("cmd-left", "cmd-right")] } else { vec![("alt-left", "alt-right"), ("ctrl-alt--", "ctrl-_")] };
+    for (back, forward) in pairs {
+        review.keys(back);
+        assert!(review.read_view(|v| matches!(v.kind, ViewKind::Changes)), "{back} goes back");
+        review.keys(forward);
+        assert!(review.read_view(|v| matches!(v.kind, ViewKind::File(_))), "{forward} goes forward");
+    }
+
+    // In a text field they move the cursor.
+    review.keys("secondary-f");
+    review.type_text("true");
+    review.keys("secondary-left");
+    assert!(review.read_view(|v| matches!(v.kind, ViewKind::File(_))), "stays while typing");
+}
+
+#[test]
+fn the_window_buttons_show_where_the_desktop_leaves_them_to_the_app() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    let window = review.cx.update(|window, _| window.window_handle());
+    let decorate = |r: &mut Review, decorations| {
+        r.cx.simulate_window_decorations_change(window, decorations);
+        r.settle();
+    };
+    decorate(&mut review, gpui::Decorations::Server);
+    assert!(review.bounds("window-close").is_none(), "the desktop draws its own");
+
+    decorate(&mut review, gpui::Decorations::Client { tiling: gpui::Tiling::default() });
+    let (close, finish) = (review.bounds("window-close").unwrap(), review.bounds("finish").unwrap());
+    assert!(review.bounds("window-minimize").is_some() && review.bounds("window-maximize").is_some());
+    assert!(close.left() > finish.right(), "they end the header");
 }
 
 #[test]
@@ -107,15 +145,33 @@ fn sidebar_and_panel_toggle_with_their_shortcuts() {
     assert!(review.read(|app| app.sidebar_open));
     assert!(review.bounds("sidebar-changed:src/new.rs").is_some());
 
-    review.keys("cmd-b");
+    review.keys("secondary-b");
     assert!(!review.read(|app| app.sidebar_open));
     assert!(review.bounds("sidebar-changed:src/new.rs").is_none(), "sidebar is no longer drawn");
-    review.keys("cmd-b");
+    review.keys("secondary-b");
     assert!(review.read(|app| app.sidebar_open));
 
     assert!(!review.read(|app| app.panel_open));
-    review.keys("cmd-j");
+    review.keys("secondary-j");
     assert!(review.read(|app| app.panel_open));
+}
+
+#[test]
+fn shortcuts_work_after_the_input_with_the_focus_closes() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+
+    review.keys("secondary-shift-f");
+    review.keys("secondary-j");
+    assert!(!review.read(|app| app.panel_open), "cmd-j closes the search panel");
+    review.keys("secondary-b");
+    assert!(!review.read(|app| app.sidebar_open), "cmd-b works after the search panel closed");
+
+    review.keys("secondary-f");
+    review.keys("escape");
+    assert_eq!(review.read_view(|v| v.find_matches()), None, "escape closes the find bar");
+    review.keys("secondary-b");
+    assert!(review.read(|app| app.sidebar_open), "cmd-b works after the find bar closed");
 }
 
 #[test]
@@ -132,7 +188,7 @@ fn hovering_the_author_shows_their_card() {
 fn dragging_the_panel_edge_resizes_it_and_remembers_the_height() {
     let repo = long_files_repo();
     let mut review = Review::open(&repo, "main", "feature");
-    review.keys("cmd-j");
+    review.keys("secondary-j");
     assert!(review.read(|app| app.panel_open), "cmd-j opens the panel");
     let before = review.read(|app| app.panel_height);
 
@@ -160,7 +216,7 @@ fn open_file_and_show_in_changes_navigate_without_crashing() {
 fn search_results_span_the_whole_panel() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
-    review.keys("cmd-shift-f");
+    review.keys("secondary-shift-f");
     review.type_text("NEW");
     review.wait_until("search results", |r| r.bounds("panel-row:1").is_some());
 

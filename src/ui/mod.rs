@@ -13,8 +13,9 @@ pub mod picker;
 pub mod sidebar;
 pub mod switch;
 pub mod threads;
+pub mod window_controls;
 
-use gpui::{App, Hsla, KeyBinding, actions, px};
+use gpui::{Action, App, Hsla, KeyBinding, KeyBindingContextPredicate, SharedString, actions, px};
 use gpui_component::ActiveTheme as _;
 
 actions!(
@@ -47,32 +48,57 @@ pub const CONTEXT: &str = "ReviewApp";
 
 pub fn init(cx: &mut App) {
     crate::highlight::init();
-    cx.bind_keys([
-        KeyBinding::new("ctrl--", GoBack, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift--", GoForward, Some(CONTEXT)),
-        KeyBinding::new("cmd-[", GoBack, Some(CONTEXT)),
-        KeyBinding::new("cmd-]", GoForward, Some(CONTEXT)),
-        KeyBinding::new("cmd-shift-f", SearchRepo, Some(CONTEXT)),
-        KeyBinding::new("cmd-f", FindInView, Some(CONTEXT)),
-        KeyBinding::new("cmd-p", FileFinder, Some(CONTEXT)),
-        KeyBinding::new("cmd-t", SymbolSearch, Some(CONTEXT)),
-        KeyBinding::new("cmd-r", Refresh, Some(CONTEXT)),
-        KeyBinding::new("f12", GoToDefinition, Some(CONTEXT)),
-        KeyBinding::new("shift-f12", FindUsages, Some(CONTEXT)),
-        KeyBinding::new("cmd-w", CloseTab, Some(CONTEXT)),
-        KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
-        KeyBinding::new("cmd-b", ToggleSidebar, Some(CONTEXT)),
-        KeyBinding::new("cmd-j", TogglePanel, Some(CONTEXT)),
-        KeyBinding::new("cmd-shift-enter", FinishReview, Some(CONTEXT)),
-        KeyBinding::new("alt-down", NextFile, Some(CONTEXT)),
-        KeyBinding::new("alt-up", PrevFile, Some(CONTEXT)),
-        KeyBinding::new("cmd-shift-m", ToggleMode, Some(CONTEXT)),
-        KeyBinding::new("cmd-shift-h", ToggleNoise, Some(CONTEXT)),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-alt-shift-p", ToggleFrameStats, Some(CONTEXT)),
-    ]);
+    // `secondary` is ⌘ on macOS and Ctrl elsewhere.
+    fn binding(cx: &App, keys: &str, action: impl Action, context: Option<&str>) -> KeyBinding {
+        let context = context.map(|c| KeyBindingContextPredicate::parse(c).unwrap().into());
+        KeyBinding::load(keys, Box::new(action), context, false, None, cx).unwrap()
+    }
+    let keys = [
+        binding(cx, "ctrl--", GoBack, Some(CONTEXT)),
+        binding(cx, "ctrl-shift--", GoForward, Some(CONTEXT)),
+        // Linux reports the character that Shift makes, without Shift.
+        binding(cx, "ctrl-_", GoForward, Some(CONTEXT)),
+        binding(cx, "secondary-[", GoBack, Some(CONTEXT)),
+        binding(cx, "secondary-]", GoForward, Some(CONTEXT)),
+        binding(cx, "secondary-shift-f", SearchRepo, Some(CONTEXT)),
+        binding(cx, "secondary-f", FindInView, Some(CONTEXT)),
+        binding(cx, "secondary-p", FileFinder, Some(CONTEXT)),
+        binding(cx, "secondary-t", SymbolSearch, Some(CONTEXT)),
+        binding(cx, "secondary-r", Refresh, Some(CONTEXT)),
+        binding(cx, "f12", GoToDefinition, Some(CONTEXT)),
+        binding(cx, "shift-f12", FindUsages, Some(CONTEXT)),
+        binding(cx, "secondary-w", CloseTab, Some(CONTEXT)),
+        binding(cx, "escape", Dismiss, Some(CONTEXT)),
+        binding(cx, "secondary-b", ToggleSidebar, Some(CONTEXT)),
+        binding(cx, "secondary-j", TogglePanel, Some(CONTEXT)),
+        binding(cx, "secondary-shift-enter", FinishReview, Some(CONTEXT)),
+        binding(cx, "alt-down", NextFile, Some(CONTEXT)),
+        binding(cx, "alt-up", PrevFile, Some(CONTEXT)),
+        binding(cx, "secondary-shift-m", ToggleMode, Some(CONTEXT)),
+        binding(cx, "secondary-shift-h", ToggleNoise, Some(CONTEXT)),
+        binding(cx, "secondary-q", Quit, None),
+        binding(cx, "secondary-alt-shift-p", ToggleFrameStats, Some(CONTEXT)),
+    ];
+    cx.bind_keys(keys);
+    // Back and forward as in the platform's browsers, and back as in VS Code on Linux.
+    let keys = if cfg!(target_os = "macos") {
+        // In a text field, these move the cursor instead.
+        vec![binding(cx, "cmd-left", GoBack, Some(CONTEXT)), binding(cx, "cmd-right", GoForward, Some(CONTEXT))]
+    } else {
+        vec![
+            binding(cx, "alt-left", GoBack, Some(CONTEXT)),
+            binding(cx, "alt-right", GoForward, Some(CONTEXT)),
+            binding(cx, "ctrl-alt--", GoBack, Some(CONTEXT)),
+        ]
+    };
+    cx.bind_keys(keys);
     cx.on_action(|_: &Quit, cx| cx.quit());
     apply_theme(cx);
+}
+
+/// A shortcut as the platform writes it, from its macOS spelling: `⌘⇧F` is `Ctrl+Shift+F` on Linux.
+pub fn shortcut(mac: &str) -> String {
+    if cfg!(target_os = "macos") { mac.into() } else { mac.replace('⌘', "Ctrl+").replace('⇧', "Shift+") }
 }
 
 /// Colours used by the code surfaces, derived from the active theme so light/dark both work.
@@ -163,16 +189,16 @@ pub const LINE_HEIGHT: gpui::Pixels = px(20.);
 /// - [`inline_button`] inside a header row (Open file, Edit, Apply): 20 px tall, 6 px each side
 ///   and label text, like the Viewed toggle and the tags beside them.
 /// Buttons side by side are 8 px apart.
-pub fn action_button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) -> gpui_component::button::Button {
+pub fn action_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui_component::button::Button {
     sized_button(id, label.into(), px(24.), px(8.), UI_SIZE)
 }
 
 /// See [`action_button`].
-pub fn inline_button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) -> gpui_component::button::Button {
+pub fn inline_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui_component::button::Button {
     sized_button(id, label.into(), px(20.), px(6.), LABEL_SIZE)
 }
 
-fn sized_button(id: impl Into<gpui::ElementId>, label: gpui::SharedString, height: gpui::Pixels, side: gpui::Pixels, text: gpui::Pixels) -> gpui_component::button::Button {
+fn sized_button(id: impl Into<gpui::ElementId>, label: SharedString, height: gpui::Pixels, side: gpui::Pixels, text: gpui::Pixels) -> gpui_component::button::Button {
     use gpui::{ParentElement as _, Styled as _};
     use gpui_component::Sizable as _;
     // A pixel size makes the button pad its sides by a fifth of it and leave the height alone.
@@ -324,14 +350,14 @@ pub fn track(cx: &App) -> gpui::Div {
 
 /// One option in a [`track`]: raised when `selected`, dimmed when not `enabled`. In a toggle
 /// group several can be selected at once.
-pub fn segment(id: &'static str, label: &'static str, selected: bool, enabled: bool, tip: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
-    segment_base(id, label, None, selected, enabled, tip, selected, cx)
+pub fn segment(id: &'static str, label: &'static str, selected: bool, enabled: bool, tip: impl Into<SharedString>, cx: &App) -> gpui::Stateful<gpui::Div> {
+    segment_base(id, label, None, selected, enabled, tip.into(), selected, cx)
 }
 
 /// A [`segment`] whose raised background is drawn only when `raised`: a sliding switch draws
 /// its own block underneath instead.
 #[allow(clippy::too_many_arguments)]
-fn segment_base(id: &'static str, label: &'static str, icon: Option<&'static str>, selected: bool, enabled: bool, tip: &'static str, raised: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+fn segment_base(id: &'static str, label: &'static str, icon: Option<&'static str>, selected: bool, enabled: bool, tip: SharedString, raised: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
     use gpui::prelude::FluentBuilder as _;
     use gpui::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _};
     let p = palette(cx);
@@ -348,10 +374,10 @@ fn segment_base(id: &'static str, label: &'static str, icon: Option<&'static str
         .when(raised, |d| d.bg(p.track_selected).shadow_xs())
         .when(!selected && enabled, |d| d.text_color(p.muted).cursor_pointer().hover(|s| s.text_color(p.fg)))
         .when(!enabled, |d| d.text_color(p.muted.opacity(0.5)))
-        .when(!tip.is_empty(), |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx)))
+        .when(!tip.is_empty(), |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         // An SVG is drawn in its own colour, not the text's: brighter when chosen or hovered.
         .when_some(icon, |d, icon| {
-            let group: gpui::SharedString = format!("seg-{id}").into();
+            let group: SharedString = format!("seg-{id}").into();
             let color = if selected { p.fg } else if enabled { p.muted } else { p.muted.opacity(0.5) };
             d.group(group.clone()).px_1p5().child(gpui::svg().path(icon).size(px(14.)).flex_none().text_color(color).group_hover(group, move |s| s.text_color(if enabled { p.fg } else { color })))
         })

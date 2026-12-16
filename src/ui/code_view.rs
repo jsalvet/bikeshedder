@@ -1080,7 +1080,7 @@ impl CodeView {
 
     fn on_text_hover(&mut self, row: usize, ix: Option<usize>, modifiers: Modifiers, cx: &mut Context<Self>) {
         self.hovered = ix.map(|i| (row, i));
-        let word = if modifiers.platform {
+        let word = if modifiers.secondary(cx) {
             ix.and_then(|i| match self.rows.get(row) {
                 Some(Row::Line(l)) if l.kind != LineKind::Removed => word_at(l.text.as_str(), i).map(|(r, _)| (row, r)),
                 _ => None,
@@ -1098,7 +1098,7 @@ impl CodeView {
         let Some((r, ix)) = self.hovered.filter(|(r, _)| *r == row) else { return };
         self.menu = None;
         match ev.button {
-            MouseButton::Left if ev.modifiers.platform => {
+            MouseButton::Left if ev.modifiers.secondary(cx) => {
                 cx.stop_propagation();
                 self.cursor = Some((r, ix));
                 self.definition_at(r, ix, ev.modifiers.shift, window, cx);
@@ -1866,7 +1866,7 @@ impl CodeView {
                     v.menu = None;
                     v.definition_at(row, ix, true, window, cx);
                 })))
-                .child(item("m-usages", "Find usages   ⇧F12".into()).on_click(cx.listener(move |v, _, window, cx| {
+                .child(item("m-usages", format!("Find usages   {}", super::shortcut("⇧F12"))).on_click(cx.listener(move |v, _, window, cx| {
                     v.menu = None;
                     v.usages_at(row, ix, window, cx);
                 })))

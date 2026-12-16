@@ -52,14 +52,14 @@ fn hide_noise_toggles_everything_back() {
     let repo = noisy_repo();
     let mut review = Review::open(&repo, "main", "feature");
     assert_eq!(review.read(|app| app.noise), Level::Tests, "the default");
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     assert_eq!(review.read(|app| app.noise), Level::Off);
     assert!(review.diff_lines("src/helpers.rs").starts_with(&["- use std::fmt;".to_string(), "+ use std::fmt::{self, Display};".to_string()]));
     assert!(!review.diff_lines("tests/it.rs").is_empty());
     assert!(review.diff_lines("src/lib.rs").contains(&"+ use std::io;".to_string()));
     assert!(folds(&review).is_empty());
 
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     assert_eq!(review.read(|app| app.noise), Level::Tests, "⌘⇧H goes back to the last level");
     review.finish_animations();
     assert!(review.diff_lines("src/helpers.rs").is_empty());
@@ -101,7 +101,7 @@ fn a_block_moved_with_an_edit_shows_the_edit_where_it_went() {
     assert!(rows[at + 1].2.contains(".filter(|left| !left.is_zero())"));
     assert!(folds(&review).iter().any(|l| l == "moved from src/client.rs"), "{:?}", folds(&review));
 
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     assert!(review.read_view(|v| !v.rows.iter().any(|r| matches!(r, Row::Line(l) if l.moved_from))), "no borrowed lines with noise shown");
 }
 
@@ -245,8 +245,8 @@ fn hide_noise_is_remembered() {
     assert_eq!(review.read(|app| app.noise), Level::Mechanical, "a new window keeps the level");
     assert!(!review.diff_lines("tests/it.rs").is_empty(), "tests open at Mechanical");
     assert!(review.changed_files().contains(&"tests/it.rs".to_string()), "and listed");
-    review.keys("cmd-shift-h");
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
+    review.keys("secondary-shift-h");
     assert_eq!(review.read(|app| app.noise), Level::Mechanical, "⌘⇧H twice comes back to it");
 }
 
@@ -274,7 +274,7 @@ fn a_file_slides_shut_and_open_again() {
     let repo = noisy_repo();
     let mut review = Review::open(&repo, "main", "feature");
     review.animate();
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     let lines = review.diff_lines("src/lib.rs");
     let below = |review: &mut Review| review.bounds("file-header:tests/it.rs").unwrap().origin.y;
@@ -304,14 +304,14 @@ fn files_slide_together_when_the_level_changes() {
     let repo = noisy_repo();
     let mut review = Review::open(&repo, "main", "feature");
     review.animate();
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     let helpers = review.diff_lines("src/helpers.rs");
     let tests = review.diff_lines("tests/it.rs");
     assert!(!helpers.is_empty() && !tests.is_empty(), "everything is open at Off");
 
     // Back to High: the imports-only file and the test file both slide shut at once.
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     assert_eq!(review.diff_lines("src/helpers.rs"), helpers, "still sliding");
     assert_eq!(review.diff_lines("tests/it.rs"), tests, "still sliding");
     review.finish_animations();
@@ -319,7 +319,7 @@ fn files_slide_together_when_the_level_changes() {
     assert!(review.diff_lines("tests/it.rs").is_empty());
 
     // And open together again.
-    review.keys("cmd-shift-h");
+    review.keys("secondary-shift-h");
     review.finish_animations();
     assert_eq!(review.diff_lines("src/helpers.rs"), helpers);
     assert_eq!(review.diff_lines("tests/it.rs"), tests);

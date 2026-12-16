@@ -33,7 +33,7 @@ fn cancel_closes_the_dialog_without_submitting() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
 
-    review.keys("cmd-shift-enter");
+    review.keys("secondary-shift-enter");
     assert!(review.read(|app| app.finish_open()), "cmd-shift-enter opens the dialog");
     review.click("o-approve");
     review.click("finish-cancel");
@@ -70,7 +70,7 @@ fn since_my_last_review_shows_only_newer_changes() {
     assert_eq!(review.changed_files(), ["CHANGELOG.md", "src/new.rs"]);
     assert_eq!(review.diff_lines("src/new.rs"), ["- pub const NEW: bool = true;", "+ pub const NEW: bool = false;"]);
 
-    review.keys("cmd-shift-m");
+    review.keys("secondary-shift-m");
     assert_eq!(review.read(|app| app.mode), DiffMode::All, "cmd-shift-m toggles back");
 }
 
@@ -161,7 +161,7 @@ fn marking_reviewed_moves_the_starting_point_at_once() {
     review.click("mark-reviewed");
     assert_eq!(review.read(|app| app.mode), DiffMode::All, "nothing is newer than the version just reviewed");
     review.click("mode-since");
-    review.keys("cmd-shift-m");
+    review.keys("secondary-shift-m");
     assert_eq!(review.read(|app| app.mode), DiffMode::All);
 
     repo.write("CHANGELOG.md", "- new stuff\n");

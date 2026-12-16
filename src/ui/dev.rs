@@ -194,7 +194,7 @@ pub fn run_script(window: AnyWindowHandle, app: WeakEntity<ReviewApp>, cx: &mut 
                 }
                 "key" => {
                     let _ = window.update(cx, |_, window, cx| {
-                        let parsed = Keystroke::parse_with_os(&arg, OperatingSystem::Mac).ok();
+                        let parsed = Keystroke::parse_with_os(&arg, cx.platform_info().os).ok();
                         if let Some(k) = parsed {
                             window.dispatch_keystroke(k, cx);
                         }

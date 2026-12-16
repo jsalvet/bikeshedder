@@ -26,7 +26,13 @@ pub const NOISE: &str = "icons/noise.svg";
 /// Back to the default: an arrow curling round anticlockwise.
 pub const RESET: &str = "icons/reset.svg";
 
-const ALL: [&str; 10] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET];
+/// The window buttons that the app draws where the desktop doesn't.
+pub const WINDOW_MINIMIZE: &str = "icons/window-minimize.svg";
+pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
+pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
+pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
+
+const ALL: [&str; 14] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
 
 fn source(path: &str) -> Option<String> {
     let body = match path {
@@ -41,6 +47,10 @@ fn source(path: &str) -> Option<String> {
         SIGNAL => r#"<path d="M1.5 8c1.6-4.5 3.2-4.5 4.8 0s3.2 4.5 4.8 0c.9-2.5 2-3.5 3.4-3"/>"#,
         NOISE => r#"<path d="M1.5 8.5l1.3-3 1.3 5 1.3-6.5 1.3 7.5 1.3-5.5 1.3 4 1.3-6 1.3 5 1.3-3 1.2 1.5"/>"#,
         RESET => r#"<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/>"#,
+        WINDOW_MINIMIZE => r#"<path d="M3.5 11.5h9"/>"#,
+        WINDOW_MAXIMIZE => r#"<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>"#,
+        WINDOW_RESTORE => r#"<rect x="3" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M5.5 3H12a1 1 0 0 1 1 1v6.5"/>"#,
+        WINDOW_CLOSE => r#"<path d="m4 4 8 8m0-8-8 8"/>"#,
         _ => return None,
     };
     Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" {STROKE}>{body}</svg>"#))
