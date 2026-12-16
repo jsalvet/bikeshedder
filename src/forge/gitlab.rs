@@ -112,8 +112,7 @@ impl GitLab {
         for d in discussions_res? {
             let notes: Vec<Note> = d.get("notes").and_then(Value::as_array).map(|a| a.iter().map(note).collect()).unwrap_or_default();
             for n in &notes {
-                let b = n.body.to_ascii_lowercase();
-                if n.system && n.author.username == me.username && (b.starts_with("approved this merge request") || b.starts_with("requested changes")) {
+                if n.system && n.author.username == me.username && is_review_note(&n.body) {
                     my_last_review = my_last_review.max(Some(n.created_at));
                 }
             }
@@ -362,6 +361,13 @@ fn note(v: &Value) -> Note {
     }
 }
 
+/// Whether a system note records a finished review: an approval, a request for changes, or
+/// a review with comments only.
+fn is_review_note(body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    ["approved this merge request", "requested changes", "left review comments"].iter().any(|n| body.starts_with(n))
+}
+
 impl Forge for GitLab {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitLab
@@ -541,6 +547,21 @@ fn note_marker(out: &[u8]) -> Option<String> {
     let notes: Vec<Value> = serde_json::from_str(body.trim()).ok()?;
     let (id, updated) = notes.first().map(|n| (n.get("id").map(|i| i.to_string()).unwrap_or_default(), s(n, "updated_at"))).unwrap_or_default();
     Some(format!("{}:{id}:{updated}", total.unwrap_or_default()))
+}
+
+#[cfg(test)]
+mod review_note_tests {
+    use super::is_review_note;
+
+    #[test]
+    fn every_outcome_of_a_review_counts() {
+        assert!(is_review_note("approved this merge request"));
+        assert!(is_review_note("requested changes"));
+        assert!(is_review_note("left review comments"));
+        assert!(!is_review_note("unapproved this merge request"));
+        assert!(!is_review_note("requested review from @someone"));
+        assert!(!is_review_note("resolved all threads"));
+    }
 }
 
 #[cfg(test)]

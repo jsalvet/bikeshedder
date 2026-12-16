@@ -5,6 +5,7 @@ use super::motion::{self, Ease, Tween, mix};
 use super::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use crate::classify::Level;
 use std::cell::Cell;
@@ -53,6 +54,8 @@ pub struct Sidebar {
     tree_len: usize,
     expanded: HashSet<String>,
     list: ListState,
+    /// The list's width when its undrawn rows were last given a height; see `watch_list_width`.
+    list_width: Pixels,
     built_gen: u64,
     /// One fade per hidable category (Generated, Mechanical, Tests, Peripheral, in level order):
     /// moving the noise level takes files out, or brings them back, a category at a time.
@@ -84,6 +87,7 @@ impl Sidebar {
             tree_len: usize::MAX,
             expanded: HashSet::new(),
             list: ListState::new(0, ListAlignment::Top, px(200.)),
+            list_width: px(0.),
             built_gen: 0,
             fades: [fade(0), fade(1), fade(2), fade(3)],
             gone: std::array::from_fn(|k| if hidden(k) { 1. } else { 0. }),
@@ -124,11 +128,34 @@ impl Sidebar {
         items.push(Item::Header("Repository".into()));
         flatten(&self.tree, "", 0, &self.expanded, &mut items);
         self.items = items;
-        // Keep the scroll position: this runs whenever comments refresh.
-        let top = self.list.logical_scroll_top();
-        self.list.reset(self.items.len());
-        self.list.scroll_to(ListOffset { item_ix: top.item_ix.min(self.items.len().saturating_sub(1)), offset_in_item: top.offset_in_item });
+        self.reset_list(cx);
         cx.notify();
+    }
+
+    /// Have the list measure its rows again, keeping the scroll position: this runs whenever
+    /// comments refresh. Until a row is drawn the scrollbar counts it as `ROW` high, or as
+    /// nothing if it is hidden.
+    fn reset_list(&mut self, cx: &App) {
+        let top = self.list.logical_scroll_top();
+        self.list.reset_with_uniform_height(self.items.len(), px(ROW));
+        if let Some(app) = self.app.upgrade() {
+            let app = app.read(cx);
+            for (ix, f) in self.changed.clone().zip(app.diff().iter().flat_map(|d| &d.files)) {
+                if self.shown(f, app) <= 0. {
+                    self.list.splice(ix..ix + 1, 1);
+                }
+            }
+        }
+        self.list.scroll_to(ListOffset { item_ix: top.item_ix.min(self.items.len().saturating_sub(1)), offset_in_item: top.offset_in_item });
+    }
+
+    /// How much of a changed file's row shows: hidden noise is gone from the list, shrinking and
+    /// fading on the way out.
+    fn shown(&self, f: &crate::session::ChangedFile, app: &ReviewApp) -> f32 {
+        match f.class.category.hidden_from() {
+            Some(l) if super::code_view::may_hide_as_noise(f, app) => 1. - self.gone[l.index() - 1],
+            _ => 1.,
+        }
     }
 
     fn toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
@@ -210,11 +237,7 @@ impl Sidebar {
                 let Some(app) = self.app.upgrade() else { return div().into_any_element() };
                 let app = app.read(cx);
                 let Some(f) = app.diff().and_then(|d| d.files.get(i)) else { return div().into_any_element() };
-                // Hidden noise: gone from the list, shrinking and fading on the way out.
-                let shown = match f.class.category.hidden_from() {
-                    Some(l) if super::code_view::may_hide_as_noise(f, app) => 1. - self.gone[l.index() - 1],
-                    _ => 1.,
-                };
+                let shown = self.shown(f, app);
                 if shown <= 0. {
                     return div().into_any_element();
                 }
@@ -373,11 +396,12 @@ impl Render for Sidebar {
             }
         }
         let gone: [f32; 4] = std::array::from_fn(|k| self.fades[k].at(now));
-        if gone != self.gone {
+        let width = self.list.viewport_bounds().size.width;
+        if gone != self.gone || width != self.list_width {
+            self.list_width = width;
             // The changed files' rows change height: have the list measure them again.
             self.gone = gone;
-            let n = self.changed.len();
-            self.list.splice(self.changed.clone(), n);
+            self.reset_list(cx);
         }
         if self.fades.iter().any(|f| !f.tween.done(now)) {
             window.request_animation_frame();
@@ -395,6 +419,14 @@ impl Render for Sidebar {
             .size_full()
             .children(header)
             .children(popover)
-            .child(list(self.list.clone(), move |ix, _window, cx| view.update(cx, |s, cx| s.render_item(ix, cx)).unwrap_or_else(|_| div().into_any_element())).flex_1().min_h_0().pb_1())
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list(self.list.clone(), move |ix, _window, cx| view.update(cx, |s, cx| s.render_item(ix, cx)).unwrap_or_else(|_| div().into_any_element())).size_full().pb_1())
+                    .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
+                    .vertical_scrollbar(&ListBar(self.list.clone())),
+            )
     }
 }

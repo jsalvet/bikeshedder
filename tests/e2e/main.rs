@@ -13,6 +13,7 @@ mod lsp;
 mod motion;
 mod navigation;
 mod noise;
+mod scrollbar;
 mod search;
 mod viewed;
 

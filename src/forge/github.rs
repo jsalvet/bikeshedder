@@ -1,6 +1,6 @@
 use super::*;
 use crate::util::{run_bytes, run_output};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
@@ -309,6 +309,24 @@ fn ci_state(status: Option<&Value>, runs: Option<&Value>) -> Option<String> {
     ["failure", "pending", "success"].into_iter().find(|s| states.contains(s)).map(str::to_string)
 }
 
+/// When `me` last reviewed the PR, and the commit they reviewed. GitHub wraps every reply to
+/// a thread in a review of its own, often on another commit than the one last reviewed, so
+/// a review holding nothing but replies doesn't count.
+fn last_review(reviews: &[Value], threads: &[Value], me: &str) -> Option<(DateTime<Utc>, String)> {
+    // Reviews that opened a thread.
+    let opened: HashSet<&str> = threads.iter().filter_map(|t| t["comments"]["nodes"][0]["pullRequestReview"]["id"].as_str()).collect();
+    reviews
+        .iter()
+        .filter(|r| r["user"]["login"].as_str() == Some(me))
+        .filter(|r| match r["state"].as_str() {
+            Some("PENDING") => false,
+            Some("COMMENTED") => !s(r, "body").trim().is_empty() || r["node_id"].as_str().is_some_and(|id| opened.contains(id)),
+            _ => true,
+        })
+        .map(|r| (parse_time(r["submitted_at"].as_str()), s(r, "commit_id")))
+        .max_by_key(|(t, _)| *t)
+}
+
 impl Forge for GitHub {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitHub
@@ -351,8 +369,8 @@ impl Forge for GitHub {
 
         let reviews = reviews_res?;
         let mut approved: Vec<(String, User)> = vec![];
-        let mut my_last_review = None;
-        let mut my_last_review_sha = None;
+        let threads = threads_res?;
+        let (my_last_review, my_last_review_sha) = last_review(&reviews, &threads, &me.username).unzip();
         for r in &reviews {
             let state = s(r, "state");
             let u = user(r.get("user").unwrap_or(&Value::Null));
@@ -360,13 +378,6 @@ impl Forge for GitHub {
                 approved.retain(|(login, _)| *login != u.username);
                 if state == "APPROVED" {
                     approved.push((u.username.clone(), u.clone()));
-                }
-            }
-            if u.username == me.username && state != "PENDING" {
-                let t = parse_time(r.get("submitted_at").and_then(Value::as_str));
-                if my_last_review.is_none_or(|p| t > p) {
-                    my_last_review = Some(t);
-                    my_last_review_sha = Some(s(r, "commit_id"));
                 }
             }
         }
@@ -392,7 +403,7 @@ impl Forge for GitHub {
                 draft_only: false,
             });
         }
-        for t in &threads_res? {
+        for t in &threads {
             let comments: Vec<&Value> = t["comments"]["nodes"].as_array().into_iter().flatten().collect();
             let notes: Vec<Note> = comments
                 .iter()
@@ -699,6 +710,51 @@ mod marker_tests {
         assert_eq!(pr_digest(&pr), pr_digest(&other));
         other["head"]["sha"] = json!("def");
         assert_ne!(pr_digest(&pr), pr_digest(&other));
+    }
+}
+
+#[cfg(test)]
+mod last_review_tests {
+    use super::*;
+
+    fn review(id: &str, login: &str, state: &str, body: &str, minute: u32, commit: &str) -> Value {
+        json!({"node_id": id, "user": {"login": login}, "state": state, "body": body, "submitted_at": format!("2026-01-01T00:{minute:02}:00Z"), "commit_id": commit})
+    }
+
+    /// A thread whose comments belong to these reviews, the first one having opened it.
+    fn thread(reviews: &[&str]) -> Value {
+        json!({"comments": {"nodes": reviews.iter().map(|id| json!({"pullRequestReview": {"id": id}})).collect::<Vec<_>>()}})
+    }
+
+    fn commit(reviews: &[Value], threads: &[Value]) -> Option<String> {
+        last_review(reviews, threads, "me").map(|(_, sha)| sha)
+    }
+
+    #[test]
+    fn replies_do_not_move_the_last_review() {
+        let mut reviews = vec![review("R1", "me", "COMMENTED", "", 1, "a"), review("R2", "author", "COMMENTED", "", 2, "b"), review("R3", "me", "COMMENTED", "", 3, "b")];
+        let threads = [thread(&["R1", "R2", "R3"])];
+        assert_eq!(commit(&reviews, &threads).as_deref(), Some("a"), "my reply on a newer commit is not a review of it");
+        reviews.push(review("R4", "me", "APPROVED", "", 4, "c"));
+        reviews.push(review("R5", "me", "COMMENTED", "", 5, "a"));
+        assert_eq!(commit(&reviews, &threads).as_deref(), Some("c"), "nor does a reply on an older one move it back");
+    }
+
+    #[test]
+    fn comments_verdicts_and_summaries_count() {
+        let first = review("R1", "me", "APPROVED", "", 1, "a");
+        let second = |state, body| [first.clone(), review("R2", "me", state, body, 2, "b")];
+        assert_eq!(commit(&second("COMMENTED", ""), &[thread(&["R0", "R2"]), thread(&["R2"])]).as_deref(), Some("b"), "it opened a thread besides replying");
+        assert_eq!(commit(&second("COMMENTED", "Looks fine"), &[]).as_deref(), Some("b"));
+        assert_eq!(commit(&second("CHANGES_REQUESTED", ""), &[]).as_deref(), Some("b"));
+        assert_eq!(commit(&second("DISMISSED", ""), &[]).as_deref(), Some("b"));
+        assert_eq!(commit(&second("PENDING", "Draft"), &[thread(&["R2"])]).as_deref(), Some("a"), "not submitted yet");
+    }
+
+    #[test]
+    fn only_replies_or_others_reviews_is_no_review() {
+        let reviews = [review("R1", "someone", "APPROVED", "", 1, "a"), review("R2", "me", "COMMENTED", "", 2, "b")];
+        assert_eq!(commit(&reviews, &[thread(&["R1", "R2"])]), None);
     }
 }
 

@@ -5,6 +5,7 @@ use super::*;
 use crate::search::{self, FileMatches, SearchOptions};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use std::path::PathBuf;
@@ -424,11 +425,18 @@ impl Render for Panel {
             .bg(p.panel)
             .child(div().border_b_1().border_color(p.border).child(header))
             .child(
-                uniform_list("panel-rows", self.rows.len(), move |range, _window, cx| {
-                    range.map(|ix| view.update(cx, |pn, cx| pn.render_row(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
-                })
-                .track_scroll(&self.scroll)
-                .flex_1(),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list("panel-rows", self.rows.len(), move |range, _window, cx| {
+                            range.map(|ix| view.update(cx, |pn, cx| pn.render_row(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
+                        })
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }

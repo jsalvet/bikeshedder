@@ -1,6 +1,6 @@
 //! Thin wrappers around the `git` CLI. All functions block; call them off the UI thread.
 
-use crate::util::{run, run_bytes};
+use crate::util::{run, run_bytes, run_env, run_output};
 use anyhow::{Context as _, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,61 @@ pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<String> {
     Ok(git(repo, &["merge-base", a, b])?.trim().to_string())
 }
 
+pub fn is_ancestor(repo: &Path, ancestor: &str, of: &str) -> bool {
+    git(repo, &["merge-base", "--is-ancestor", ancestor, of]).is_ok()
+}
+
+/// The tree `reviewed` would have if `base` were merged into it: what it looks like once
+/// the target branch's newer commits are there too. Where the two conflict, `reviewed` wins.
+/// Writes only loose objects; no ref, index or working tree changes. Needs Git 2.38.
+pub fn tree_on_base(repo: &Path, reviewed: &str, base: &str) -> Result<String> {
+    let dir = repo.to_string_lossy();
+    // Follow files into directories the other side renamed, instead of calling it a conflict.
+    let merge = |options: &[&str]| {
+        let mut args = vec!["-C", &*dir, "-c", "merge.directoryRenames=true", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages"];
+        args.extend_from_slice(options);
+        args.extend_from_slice(&[reviewed, base]);
+        run_output("git", args)
+    };
+    // 0 is a clean merge, 1 one with conflicts. Before Git 2.43 there is no `-X`; then every
+    // file with a conflict is handled as a whole below.
+    let merged = |o: &std::process::Output| matches!(o.status.code(), Some(0 | 1)) && !o.stdout.is_empty();
+    let mut out = merge(&["-X", "ours"])?;
+    if !merged(&out) {
+        out = merge(&[])?;
+    }
+    if !merged(&out) {
+        bail!("git merge-tree failed ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let mut fields = out.stdout.split(|&b| b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned());
+    let tree = fields.next().context("git merge-tree printed no tree")?.trim().to_string();
+    let conflicts: Vec<String> = fields.collect();
+    if conflicts.is_empty() { Ok(tree) } else { restore_paths(repo, &tree, reviewed, &conflicts) }
+}
+
+/// `tree` with `paths` as they are in `from` (absent where `from` lacks them).
+fn restore_paths(repo: &Path, tree: &str, from: &str, paths: &[String]) -> Result<String> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let index = std::env::temp_dir().join(format!("review-index-{}-{n}", std::process::id()));
+    let git = |args: &[&str], stdin: Option<&[u8]>| run_env("git", args, &[("GIT_INDEX_FILE", index.as_os_str())], Some(repo), stdin);
+    let restore = || -> Result<String> {
+        git(&["read-tree", tree], None)?;
+        let mut entries = Vec::new();
+        for p in paths {
+            entries.extend_from_slice(format!("0 {}\t{p}\0", "0".repeat(tree.len())).as_bytes());
+        }
+        let mut ls = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", from, "--"];
+        ls.extend(paths.iter().map(String::as_str));
+        entries.extend(git(&ls, None)?);
+        git(&["update-index", "-z", "--index-info"], Some(&entries))?;
+        Ok(String::from_utf8_lossy(&git(&["write-tree"], None)?).trim().to_string())
+    };
+    let res = restore();
+    let _ = std::fs::remove_file(&index);
+    res
+}
+
 /// Create (or reuse) a detached worktree at `path` checked out at `sha`.
 pub fn ensure_worktree(repo: &Path, path: &Path, sha: &str) -> Result<()> {
     let path_str = path.to_string_lossy().to_string();
@@ -100,7 +155,7 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
     git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]).map(|_| ())
 }
 
-/// Unified diff between two commits, with rename detection and full blob ids.
+/// Unified diff between two commits (or trees), with rename detection and full blob ids.
 pub fn diff(repo: &Path, from: &str, to: &str) -> Result<String> {
     git(
         repo,

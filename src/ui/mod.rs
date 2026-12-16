@@ -264,6 +264,57 @@ fn apply_typography(cx: &mut App) {
     });
 }
 
+/// A list as its scrollbar sees it. Rows not drawn yet only have an estimated height, so the
+/// bar's end can fall short of the list's: dragged all the way, it goes to the real end.
+#[derive(Clone)]
+pub struct ListBar(pub gpui::ListState);
+
+impl gpui_component::scroll::ScrollbarHandle for ListBar {
+    fn viewport_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.0.viewport_bounds()
+    }
+    fn offset(&self) -> gpui::Point<gpui::Pixels> {
+        self.0.scroll_px_offset_for_scrollbar()
+    }
+    fn set_offset(&self, offset: gpui::Point<gpui::Pixels>) {
+        let end = self.0.max_offset_for_scrollbar().y;
+        if end > px(0.) && -offset.y >= end - px(1.) {
+            self.0.scroll_to_end();
+        } else {
+            self.0.set_offset_from_scrollbar(offset);
+        }
+    }
+    fn content_size(&self) -> gpui::Size<gpui::Pixels> {
+        self.viewport_bounds().size + self.0.max_offset_for_scrollbar().into()
+    }
+    fn start_drag(&self) {
+        self.0.scrollbar_drag_started();
+    }
+    fn end_drag(&self) {
+        self.0.scrollbar_drag_ended();
+    }
+}
+
+/// Draws nothing; renders `view` once more after `list` was laid out at another width than
+/// `seen`. A list forgets the heights of all its rows then (and when first drawn), also the
+/// estimated ones that size the scrollbar, so the view has to give it those again.
+pub fn watch_list_width<V: 'static>(list: &gpui::ListState, seen: gpui::Pixels, view: gpui::WeakEntity<V>) -> impl gpui::IntoElement {
+    use gpui::Styled as _;
+    let list = list.clone();
+    gpui::canvas(
+        move |_, _, cx| {
+            if list.viewport_bounds().size.width != seen {
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 /// The recessed track of a segmented switch or toggle group, like Claude's.
 pub fn track(cx: &App) -> gpui::Div {
     use gpui::Styled as _;
