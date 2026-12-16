@@ -90,7 +90,10 @@ pub struct ReviewApp {
     pub snap: Option<Arc<Snapshot>>,
     pub full: Option<Arc<DiffSet>>,
     pub since: Option<Arc<DiffSet>>,
+    /// The head at the user's last review, if any; see `since_baseline`.
     pub baseline: Option<String>,
+    /// Counts what makes a running since-last-review comparison outdated, so its result is dropped.
+    since_job: u64,
     pub mode: DiffMode,
     /// How much to hide: files of the categories this level covers collapse (and leave the
     /// sidebar), and lines it covers fold in the rest.
@@ -209,6 +212,7 @@ impl ReviewApp {
             full: None,
             since: None,
             baseline: None,
+            since_job: 0,
             mode: DiffMode::All,
             noise: Store::load().noise().0,
             animate: true,
@@ -440,7 +444,7 @@ impl ReviewApp {
     #[allow(clippy::too_many_arguments)]
     fn loaded(&mut self, repo: Repo, snap: Snapshot, diff: DiffSet, files: Vec<String>, baseline: Option<String>, viewed_seq: u64, window: &mut Window, cx: &mut Context<Self>) {
         let repo = Arc::new(repo);
-        self.baseline = baseline.filter(|b| *b != snap.info.head_sha);
+        self.baseline = baseline;
         self.repo = Some(repo.clone());
         let author = snap.info.author.clone();
         self.full = Some(Arc::new(diff));
@@ -736,9 +740,12 @@ impl ReviewApp {
 
     /// Reload after new commits were pushed.
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // At once, not when the load first reports: nothing may start on the old version now.
+        self.state = LoadState::Loading("Loading merge request…".into());
         self.new_head = None;
         self.outdated_at = Arc::default();
         self.since = None;
+        self.since_job += 1;
         self.mode = DiffMode::All;
         self.highlights.clear();
         self.file_texts.clear();
@@ -847,9 +854,12 @@ impl ReviewApp {
     }
 
     pub fn toggle_viewed(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some(full) = &self.full else { return };
-        let Some(f) = full.files.iter().find(|f| f.path() == path) else { return };
-        let fp = f.fingerprint.clone();
+        let find = |d: &Option<Arc<DiffSet>>| d.as_ref().and_then(|d| d.files.iter().find(|f| f.path() == path)).map(|f| f.fingerprint.clone());
+        // A file changed back to how the target branch has it is only in the since-last-review
+        // diff. The platform doesn't know it as a changed file, so its mark stays local.
+        let in_full = find(&self.full);
+        let on_platform = in_full.is_some();
+        let Some(fp) = in_full.or_else(|| find(&self.since)) else { return };
         let now_viewed = !self.is_viewed(path, &fp);
         if now_viewed {
             self.viewed.insert(path.to_string(), fp.clone());
@@ -866,7 +876,7 @@ impl ReviewApp {
                 st.viewed.remove(&path);
             }
         });
-        if self.snap.as_ref().is_some_and(|s| s.viewed.is_some()) {
+        if on_platform && self.snap.as_ref().is_some_and(|s| s.viewed.is_some()) {
             *self.viewed_saving.entry(path.clone()).or_default() += 1;
             let _ = self.viewed_tx.unbounded_send((path, now_viewed));
         }
@@ -971,34 +981,49 @@ impl ReviewApp {
 
     // ---------------------------------------------------------------- modes
 
+    /// The version "Since my last review" starts from: the one last reviewed, unless that is
+    /// the version on screen.
+    pub fn since_baseline(&self) -> Option<&String> {
+        self.baseline.as_ref().filter(|b| self.snap.as_ref().is_some_and(|s| **b != s.info.head_sha))
+    }
+
     pub fn set_mode(&mut self, mode: DiffMode, window: &mut Window, cx: &mut Context<Self>) {
-        if mode == self.mode {
+        if mode == self.mode || !matches!(self.state, LoadState::Ready) {
             return;
         }
         if mode == DiffMode::Since {
-            let Some(baseline) = self.baseline.clone() else {
-                self.notify_info("No earlier review of yours found for this MR.", cx);
+            let Some(baseline) = self.since_baseline().cloned() else {
+                let msg = if self.baseline.is_some() { "Nothing new since your last review." } else { "No earlier review of yours found for this MR." };
+                self.notify_info(msg, cx);
                 return;
             };
             if self.since.is_none() {
                 let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else { return };
+                self.since_job += 1;
+                let job = self.since_job;
                 self.busy = Some("Computing changes since your last review…".into());
                 cx.notify();
                 let task = cx.spawn_in(window, async move |this, cx| {
                     let res = cx
                         .background_executor()
-                        .spawn(async move { session::build_diff(&repo, &baseline, &snap.info.head_sha, &snap.generated) })
+                        .spawn(async move { session::build_since(&repo, &snap, &baseline) })
                         .await;
                     let _ = this.update_in(cx, |app, window, cx| {
                         app.busy = None;
+                        cx.notify();
+                        if job != app.since_job {
+                            return;
+                        }
                         match res {
-                            Ok(d) => {
+                            Ok(mut d) => {
+                                if let Some(full) = &app.full {
+                                    d.share_fingerprints(full);
+                                }
                                 app.since = Some(Arc::new(d));
                                 app.set_mode(DiffMode::Since, window, cx);
                             }
                             Err(e) => app.notify_error(&format!("Could not compute changes since your last review: {e:#}"), cx),
                         }
-                        cx.notify();
                     });
                 });
                 self._tasks.push(task);
@@ -1015,11 +1040,26 @@ impl ReviewApp {
     pub fn mark_reviewed(&mut self, cx: &mut Context<Self>) {
         let Some(snap) = &self.snap else { return };
         let head = snap.info.head_sha.clone();
+        self.reviewed_up_to(head, cx);
+        self.notify_info("Marked as reviewed up to the current version.", cx);
+    }
+
+    /// Remember `head` as the version last reviewed. A since-last-review diff from an earlier
+    /// one is over.
+    fn reviewed_up_to(&mut self, head: String, cx: &mut Context<Self>) {
         let key = self.target.key();
         Store::update(|s| {
-            s.mrs.entry(key).or_default().reviewed = Some((head, chrono::Utc::now()));
+            s.mrs.entry(key).or_default().reviewed = Some((head.clone(), chrono::Utc::now()));
         });
-        self.notify_info("Marked as reviewed up to the current version.", cx);
+        self.baseline = Some(head);
+        self.since = None;
+        self.since_job += 1;
+        if self.mode == DiffMode::Since {
+            self.mode = DiffMode::All;
+            self.request_diff_highlights(cx);
+            self.rebuild_views(cx);
+        }
+        cx.notify();
     }
 
     // ---------------------------------------------------------------- navigation
@@ -1654,15 +1694,12 @@ impl ReviewApp {
 
     pub fn submit_review(&mut self, outcome: ReviewOutcome, summary: String, cx: &mut Context<Self>) {
         let Some(head) = self.snap.as_ref().map(|s| s.info.head_sha.clone()) else { return };
-        let key = self.target.key();
-        let h2 = head.clone();
+        let reviewed = head.clone();
         self.forge_action(
             "Submitting review…",
             move |f| f.submit_review(outcome, &summary, &head),
             move |app, cx| {
-                Store::update(|s| {
-                    s.mrs.entry(key).or_default().reviewed = Some((h2, chrono::Utc::now()));
-                });
+                app.reviewed_up_to(reviewed, cx);
                 app.finish = None;
                 let msg = match outcome {
                     ReviewOutcome::Approve => "Approved.",
@@ -1858,7 +1895,12 @@ impl ReviewApp {
         let badge_color = badge.color(&p);
         let approved = self.i_approved();
         let approvals = info.approved_by.len();
-        let has_baseline = self.baseline.is_some();
+        let has_baseline = self.since_baseline().is_some();
+        let since_tip = match (has_baseline, &self.baseline) {
+            (true, _) => "Only what changed since you last reviewed (⌘⇧M)",
+            (false, Some(_)) => "Nothing new since your last review",
+            (false, None) => "No earlier review of yours",
+        };
         let mode = self.mode;
         let web_url = info.web_url.clone();
 
@@ -1927,7 +1969,7 @@ impl ReviewApp {
                             label: "Since my last review",
                             icon: None,
                             enabled: has_baseline,
-                            tip: if has_baseline { "Only what changed since you last reviewed (⌘⇧M)" } else { "No earlier review of yours" },
+                            tip: since_tip,
                             on_click: Box::new(cx.listener(|app, _, window, cx| app.set_mode(DiffMode::Since, window, cx))),
                         },
                     ],

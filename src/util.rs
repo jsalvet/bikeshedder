@@ -19,9 +19,18 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_env(program, args, &[], cwd, stdin)
+}
+
+/// Like `run_bytes`, with extra environment variables.
+pub fn run_env<I, S>(program: &str, args: I, env: &[(&str, &OsStr)], cwd: Option<&Path>, stdin: Option<&[u8]>) -> Result<Vec<u8>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
     let mut cmd = Command::new(program);
-    cmd.args(&args);
+    cmd.args(&args).envs(env.iter().copied());
     if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }

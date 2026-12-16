@@ -545,6 +545,7 @@ pub fn render_overview(view: &mut CodeView, _window: &mut Window, cx: &mut Conte
                 })
                 .child(
                     action_button("mark-reviewed", "Mark reviewed up to here")
+                        .debug_selector(|| "mark-reviewed".into())
                         .outline()
                         .tooltip("“Since my last review” will start from the current version")
                         .on_click(cx.listener(|v, _, _, cx| {

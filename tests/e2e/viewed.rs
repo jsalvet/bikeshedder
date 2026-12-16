@@ -1,5 +1,6 @@
 use crate::feature_repo;
 use crate::harness::Review;
+use review::ui::app::DiffMode;
 
 fn is_viewed(review: &Review, path: &str) -> bool {
     review.read(|app| {
@@ -211,4 +212,36 @@ fn a_refresh_fetched_before_a_toggle_was_saved_does_not_undo_it() {
     assert!(is_viewed(&review, "src/lib.rs"));
     review.refresh();
     assert!(is_viewed(&review, "src/lib.rs"), "and a later refresh agrees");
+}
+
+#[test]
+fn files_can_be_marked_viewed_since_the_last_review() {
+    let repo = feature_repo();
+    let platform = Platform::with(&[]);
+    let mut review = Review::open_with(&repo, "main", "feature", platform.forge());
+    review.click("finish");
+    review.click("o-approve");
+    review.click("finish-submit");
+
+    // One file goes back to how `main` has it, one the branch had edited is deleted.
+    repo.write("old.txt", "going away\n").remove("src/lib.rs");
+    repo.commit("revert and delete");
+    review.advance(61_000);
+    review.click("reload");
+    review.click("mode-since");
+    review.wait_until("the since-last-review diff", |r| r.read(|app| app.mode) == DiffMode::Since);
+    assert_eq!(review.changed_files(), ["old.txt", "src/lib.rs"]);
+
+    for path in ["old.txt", "src/lib.rs"] {
+        review.click(&format!("viewed:{path}"));
+        review.settle();
+        assert!(is_viewed(&review, path), "{path}");
+    }
+    assert_eq!(*platform.saves.lock().unwrap(), [("src/lib.rs".to_string(), true)], "old.txt is not among the files the platform knows");
+    review.keys("cmd-shift-m");
+    assert!(is_viewed(&review, "src/lib.rs"), "in the whole change too");
+
+    review.keys("cmd-shift-m");
+    review.click("viewed:old.txt");
+    assert!(!is_viewed(&review, "old.txt"), "and unmarked again");
 }

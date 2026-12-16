@@ -80,6 +80,18 @@ pub struct DiffSet {
     pub has_core: bool,
 }
 
+impl DiffSet {
+    /// Identify files as `full`, the whole change, does, so that "viewed" means the same in
+    /// both. They differ for a deleted file, known by the content it had in the older version.
+    pub fn share_fingerprints(&mut self, full: &DiffSet) {
+        for f in &mut self.files {
+            if let Some(same) = full.files.iter().find(|x| x.path() == f.path()) {
+                f.fingerprint = same.fingerprint.clone();
+            }
+        }
+    }
+}
+
 pub struct Repo {
     pub main: PathBuf,
     pub remote: String,
@@ -174,6 +186,28 @@ pub fn prepare_repo(main: &Path, target: &Target, snap: &mut Snapshot, local: bo
 pub fn build_diff(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> Result<DiffSet> {
     git::ensure_commit(&repo.main, &repo.remote, from)?;
     git::ensure_commit(&repo.main, &repo.remote, to)?;
+    diff_trees(repo, from, to, forge_generated)
+}
+
+/// What the author changed since `reviewed`, the head at the last review. After a rebase or
+/// a merge from the target branch, that version is first brought onto the current base, so
+/// the target branch's own commits don't show up as changes.
+pub fn build_since(repo: &Repo, snap: &Snapshot, reviewed: &str) -> Result<DiffSet> {
+    let (base, head) = (&snap.info.base_sha, &snap.info.head_sha);
+    git::ensure_commit(&repo.main, &repo.remote, reviewed)?;
+    git::ensure_commit(&repo.main, &repo.remote, head)?;
+    if !git::is_ancestor(&repo.main, base, reviewed) {
+        match git::tree_on_base(&repo.main, reviewed, base) {
+            Ok(tree) => return diff_trees(repo, &tree, head, &snap.generated),
+            // Too old a Git, or no common history: show more rather than nothing.
+            Err(e) => log::warn!("comparing with the reviewed version as it was, target branch changes included: {e:#}"),
+        }
+    }
+    diff_trees(repo, reviewed, head, &snap.generated)
+}
+
+/// `build_diff` for commits or trees that are known to be here.
+fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> Result<DiffSet> {
     let patch = git::diff(&repo.main, from, to)?;
     let diffs = diff_model::parse(&patch);
     let paths: Vec<String> = diffs.iter().map(|d| d.path().to_string()).collect();
