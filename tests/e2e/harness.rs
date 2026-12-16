@@ -261,7 +261,8 @@ impl Review {
         self.settle();
     }
 
-    /// Type keystrokes into the focused element, e.g. `"alt-down"` or `"cmd-shift-f"`.
+    /// Type keystrokes into the focused element, e.g. `"alt-down"` or `"secondary-shift-f"`
+    /// (`secondary` is ⌘ on macOS and Ctrl elsewhere).
     pub fn keys(&mut self, keystrokes: &str) {
         self.cx.simulate_keystrokes(keystrokes);
         self.settle();

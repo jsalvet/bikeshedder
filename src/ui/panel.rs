@@ -297,7 +297,7 @@ impl Panel {
                     .hover(|s| s.bg(p.hover))
                     .child(div().text_color(p.muted).child(format!("{}:{}", it.display, it.line)))
                     .child(div().font_family(mono).text_size(CODE_SIZE).text_color(p.fg).child(it.text.trim().to_string()))
-                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(it.path.clone(), it.line, it.col, ev.modifiers().platform, window, cx)))
+                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(it.path.clone(), it.line, it.col, ev.modifiers().secondary(cx), window, cx)))
                     .into_any_element()
             }
             Row::SearchFile(fi) => {
@@ -332,7 +332,7 @@ impl Panel {
                     .hover(|s| s.bg(p.hover))
                     .child(div().w(px(40.)).text_right().text_color(p.gutter).child(line.to_string()))
                     .child(div().font_family(mono).text_size(CODE_SIZE).child(StyledText::new(text).with_highlights(hl)))
-                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(abs.clone(), line, col, ev.modifiers().platform, window, cx)))
+                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(abs.clone(), line, col, ev.modifiers().secondary(cx), window, cx)))
                     .into_any_element()
             }
         }
@@ -388,7 +388,7 @@ impl Render for Panel {
                                 label: "This MR",
                                 icon: None,
                                 enabled: true,
-                                tip: "",
+                                tip: "".into(),
                                 on_click: Box::new(cx.listener(|p, _, _, cx| {
                                     p.scope = Scope::Mr;
                                     p.start_background_search(cx);
@@ -399,7 +399,7 @@ impl Render for Panel {
                                 label: "Whole repo",
                                 icon: None,
                                 enabled: true,
-                                tip: "",
+                                tip: "".into(),
                                 on_click: Box::new(cx.listener(|p, _, _, cx| {
                                     p.scope = Scope::Repo;
                                     p.start_background_search(cx);

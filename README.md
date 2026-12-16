@@ -209,14 +209,17 @@ It keeps local reviews and lists their paths.
 ## Keyboard shortcuts
 
 <details>
-<summary><strong>Navigation, search and review controls</strong> · macOS</summary>
+<summary><strong>Navigation, search and review controls</strong></summary>
+
+These are the macOS keys. On Linux, use Ctrl for ⌘ and ⌃, Alt for ⌥ and Shift for ⇧.
+To go back and forward there, use Alt+← / Alt+→ as in browsers, or Ctrl+Alt+- / Ctrl+Shift+- as in VS Code.
 
 | Action | Shortcut |
 | --- | --- |
 | Go to definition | ⌘-click or F12 |
 | Find usages | ⇧F12 |
 | Open the context menu | Right-click |
-| Go back / forward | ⌘[ / ⌘] or ⌃- / ⌃⇧- |
+| Go back / forward | ⌘← / ⌘→, ⌘[ / ⌘] or ⌃- / ⌃⇧- |
 | Next / previous changed file | ⌥↓ / ⌥↑ |
 | Go to file / symbol | ⌘P / ⌘T |
 | Find in current view | ⌘F |

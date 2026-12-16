@@ -42,7 +42,7 @@ fn word(review: &Review, path: &str, line: u32, word: &str) -> (usize, usize) {
 }
 
 fn symbols(review: &mut Review, query: &str) -> Vec<String> {
-    review.keys("cmd-t");
+    review.keys("secondary-t");
     review.type_text(query);
     let picker = review.read(|app| app.picker().cloned()).unwrap();
     review.wait_until("symbols", |r| r.cx.read(|cx| !picker.read(cx).entries().is_empty()));
@@ -65,7 +65,7 @@ fn go_to_definition_and_usages_in_a_go_module() {
     review.wait_until("gopls to be ready", |r| status(r, "gopls") == Some(Status::Ready));
     assert!(review.bounds("server:gopls").is_some(), "the status bar shows the server");
 
-    review.keys("cmd-[");
+    review.keys("secondary-[");
     let view = review.view();
     review.cx.update(|window, cx| view.update(cx, |v, cx| v.usages_at(row, at, window, cx)));
     let panel = review.read(|app| app.panel.clone());
@@ -406,7 +406,7 @@ fn follow(sample: &Sample) -> Result<String, String> {
                 return true;
             }
             seen = format!(", only {place:?}");
-            r.keys("cmd-[");
+            r.keys("secondary-[");
         }
         if asks % 100 == 0 {
             let view = r.view();
@@ -417,7 +417,7 @@ fn follow(sample: &Sample) -> Result<String, String> {
     });
     right.map_err(|e| e + &seen)?;
 
-    review.keys("cmd-[");
+    review.keys("secondary-[");
     wait(&mut review, "ready server", &mut |r| matches!(state(r), Some((_, Status::Ready | Status::Limited(_)))))?;
     let view = review.view();
     review.cx.update(|window, cx| view.update(cx, |v, cx| v.usages_at(row, at, window, cx)));
@@ -430,7 +430,7 @@ fn follow(sample: &Sample) -> Result<String, String> {
         }
     }
 
-    review.keys("cmd-t");
+    review.keys("secondary-t");
     review.type_text(sample.symbol);
     let picker = review.read(|app| app.picker().cloned()).unwrap();
     wait(&mut review, "symbols", &mut |r| r.cx.read(|cx| !picker.read(cx).entries().is_empty()))?;

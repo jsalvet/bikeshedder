@@ -117,7 +117,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ### 4.10 Look and feel
 - Minimal. The code is the main thing on screen and the chrome is quiet.
 - The diff, files, sidebar, search results and pickers have a scrollbar that follows the system's setting: it shows while scrolling, or on hover. Rows not drawn yet count at an estimated height, so it spans the whole list from the start.
-- macOS-native chrome: no separate title bar. The sidebar runs the full window height on a frosted (blurred, translucent) background with the traffic lights in its top strip; the header, diff and status bar to its right are opaque. The header and the sidebar's top strip drag the window and zoom it on double-click.
+- macOS-native chrome: no separate title bar. The sidebar runs the full window height on a frosted (blurred, translucent) background with the traffic lights in its top strip; the header, diff and status bar to its right are opaque. The header and the sidebar's top strip drag the window and zoom it on double-click. On Linux desktops that leave the window buttons to the app (GNOME on Wayland), they go in the header or the sidebar's top strip, as the desktop's settings say.
 
 ## 5. Behaviour details
 

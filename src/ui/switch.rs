@@ -47,7 +47,7 @@ pub struct Choice {
     /// Shown before the label; an option may be an icon alone (`label: ""`).
     pub icon: Option<&'static str>,
     pub enabled: bool,
-    pub tip: &'static str,
+    pub tip: SharedString,
     pub on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 

@@ -199,7 +199,7 @@ impl Picker {
             .when(selected, |d| d.bg(p.highlight))
             .hover(|s| s.bg(p.hover))
             .child(content)
-            .on_click(cx.listener(move |p, ev: &ClickEvent, window, cx| p.open(ix, ev.modifiers().platform, window, cx)))
+            .on_click(cx.listener(move |p, ev: &ClickEvent, window, cx| p.open(ix, ev.modifiers().secondary(cx), window, cx)))
             .into_any_element()
     }
 }
