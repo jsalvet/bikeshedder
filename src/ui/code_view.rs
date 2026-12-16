@@ -11,6 +11,7 @@ use crate::search::{SearchOptions, find_in_text};
 use crate::session::{ChangedFile, TextFile};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use std::collections::{HashMap, HashSet};
@@ -317,6 +318,8 @@ pub struct CodeView {
     pub kind: ViewKind,
     pub rows: Vec<Row>,
     list: ListState,
+    /// The list's width when its undrawn rows were last given a height; see `watch_list_width`.
+    list_width: Pixels,
     collapsed: HashMap<String, bool>,
     /// Lines opened in a gap, (path, gap) -> (from its top, from its bottom).
     expanded_gaps: HashMap<(String, usize), (u32, u32)>,
@@ -394,6 +397,7 @@ impl CodeView {
             kind,
             rows: vec![],
             list: ListState::new(0, ListAlignment::Top, px(600.)),
+            list_width: px(0.),
             collapsed: HashMap::new(),
             expanded_gaps: HashMap::new(),
             expanded_folds: HashSet::new(),
@@ -508,7 +512,9 @@ impl CodeView {
             (self.listed, self.open, self.noise) = (listed, open, noise);
         }
         self.rows = rows;
-        self.list.reset(self.rows.len());
+        // Rows not drawn yet count as a line of code, so the scrollbar is about right from the
+        // start; their own height replaces that once they are drawn.
+        self.list.reset_with_uniform_height(self.rows.len(), LINE_HEIGHT);
         if let Some(anchor) = anchor {
             let ix = (0..self.rows.len()).find(|&i| self.row_key(i, cx) == anchor);
             if let Some(ix) = ix {
@@ -1941,6 +1947,12 @@ impl Render for CodeView {
         if self.stale(cx) {
             self.rebuild(cx);
         }
+        let width = self.list.viewport_bounds().size.width;
+        if width != self.list_width {
+            self.list_width = width;
+            // Leaves the heights it knows as they are.
+            let _ = self.list.clone().with_uniform_item_height(LINE_HEIGHT);
+        }
         self.step_slides(window, cx);
         self.step_grows(window, cx);
         let p = palette(cx);
@@ -1958,6 +1970,8 @@ impl Render for CodeView {
                 })
                 .size_full(),
             )
+            .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
+            .vertical_scrollbar(&ListBar(self.list.clone()))
             .children(find_bar)
             .children(menu)
     }

@@ -5,6 +5,7 @@ use super::*;
 use crate::lsp::Symbol;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, v_flex};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -225,11 +226,17 @@ impl Render for Picker {
             .child(Input::new(&self.input))
             .children(self.status.clone().map(|s| div().px_2().text_size(UI_SIZE).text_color(p.muted).child(s)))
             .child(
-                uniform_list("picker", self.entries.len(), move |range, _, cx| {
-                    range.map(|ix| view.update(cx, |p, cx| p.render_entry(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
-                })
-                .track_scroll(&self.scroll)
-                .h(px(400.)),
+                div()
+                    .relative()
+                    .h(px(400.))
+                    .child(
+                        uniform_list("picker", self.entries.len(), move |range, _, cx| {
+                            range.map(|ix| view.update(cx, |p, cx| p.render_entry(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
+                        })
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }
