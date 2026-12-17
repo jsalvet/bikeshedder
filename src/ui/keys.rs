@@ -509,23 +509,33 @@ impl Keymap {
         self.os
     }
 
-    fn bindings(&self, cx: &App) -> Vec<KeyBinding> {
+    /// The bindings that work everywhere, and those that only work outside text fields.
+    fn bindings(&self, cx: &App) -> (Vec<KeyBinding>, Vec<KeyBinding>) {
         let context = |c: &str| Some(KeyBindingContextPredicate::parse(c).unwrap().into());
-        let mut bindings = vec![];
+        let (mut everywhere, mut outside_text) = (vec![], vec![]);
         for (command, (keys, _)) in COMMANDS.iter().zip(&self.keys) {
             for key in keys {
                 let action = (command.action)();
-                let context = if key.edits_text(self.os) {
+                let edits_text = key.edits_text(self.os);
+                let context = if edits_text {
                     context(&format!("{CONTEXT} && !Input && !{SETTINGS_CONTEXT}"))
                 } else if action.partial_eq(&Quit) {
                     None
                 } else {
                     context(CONTEXT)
                 };
-                bindings.push(KeyBinding::load(&key.source(self.os), action, context, false, None, cx).unwrap());
+                let binding = KeyBinding::load(&key.source(self.os), action, context, false, None, cx).unwrap();
+                if edits_text { &mut outside_text } else { &mut everywhere }.push(binding);
             }
         }
-        bindings
+        (everywhere, outside_text)
+    }
+
+    /// Whether an action has the shortcut `source`, or one that starts with it.
+    #[cfg(target_os = "macos")]
+    fn uses(&self, source: &str) -> bool {
+        let key = Keystroke::parse_with_os(source, self.os).unwrap();
+        self.keys.iter().flat_map(|(keys, _)| keys).any(|k| k.0[0] == key)
     }
 
     fn label(&self, action: &dyn Action) -> Option<String> {
@@ -583,9 +593,16 @@ pub fn init(cx: &mut App) {
 
 fn apply(map: Keymap, cx: &mut App) {
     let mut bindings = cx.global::<ControlBindings>().0.clone();
-    bindings.extend(map.bindings(cx));
+    let (everywhere, outside_text) = map.bindings(cx);
+    bindings.extend(everywhere);
+    #[cfg(target_os = "macos")]
+    bindings.extend(menu::system_bindings(|key| map.uses(key), cx));
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
+    // The menu bar shows the keys bound so far. See `menu::set` for why not the others.
+    #[cfg(target_os = "macos")]
+    menu::set(cx);
+    cx.bind_keys(outside_text);
     cx.set_global(map);
 }
 
@@ -763,6 +780,31 @@ mod tests {
                 assert_eq!(all.len(), count, "{layout} on {os:?} uses a key twice");
             }
         }
+    }
+
+    /// The menu bar is built from the first of the two lists, and macOS runs a menu item's
+    /// shortcut also while the user types.
+    #[test]
+    fn keys_that_type_are_bound_apart() {
+        let cx = gpui::TestAppContext::single();
+        let map = Keymap::parse("layout = 'vim'\n[keys]\ntoggle-panel = ['p', 'alt-p', 'f9']", Mac);
+        let (everywhere, outside_text) = cx.read(|cx| map.bindings(cx));
+        let keys = |bindings: &[KeyBinding], action: &dyn Action| -> Vec<String> {
+            let of_action = bindings.iter().filter(|b| b.action().partial_eq(action));
+            of_action.map(|b| b.keystrokes().iter().map(|k| k.unparse(Mac)).collect::<Vec<_>>().join(" ")).collect()
+        };
+        assert_eq!(keys(&everywhere, &TogglePanel), ["f9"]);
+        assert_eq!(keys(&outside_text, &TogglePanel), ["p", "alt-p"]);
+        assert_eq!(keys(&everywhere, &FindInView), ["cmd-f"]);
+        assert_eq!(keys(&outside_text, &FindInView), ["/"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_systems_shortcuts_give_way_to_the_users() {
+        assert!(!Keymap::parse("", Mac).uses("cmd-alt-h"));
+        assert!(Keymap::parse("[keys]\nfind = 'alt-cmd-h'", Mac).uses("cmd-alt-h"));
+        assert!(Keymap::parse("[keys]\nfind = 'cmd-m f'", Mac).uses("cmd-m"));
     }
 
     #[test]

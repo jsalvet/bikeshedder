@@ -8,6 +8,8 @@ pub mod icons;
 pub mod noise;
 pub mod images;
 pub mod keys;
+#[cfg(target_os = "macos")]
+pub mod menu;
 pub mod motion;
 pub mod panel;
 pub mod picker;
@@ -70,6 +72,8 @@ pub fn init(cx: &mut App) {
     cx.set_global(ThemeMono(cx.theme().mono_font_family.clone()));
     crate::settings::init(cx);
     keys::init(cx);
+    #[cfg(target_os = "macos")]
+    menu::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     apply_theme(cx);
 }

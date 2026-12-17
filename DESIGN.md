@@ -122,6 +122,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ## 5. Behaviour details
 
 - **Keyboard:** Zed/VS Code habits. cmd-click or F12 for definition; shift-F12 for usages; cmd-shift-click or middle-click to open in a new tab; ctrl-minus / ctrl-shift-minus for back/forward; cmd-shift-F for search; cmd-F to find in view; cmd-P for the file finder; cmd-T for symbol search; a refresh key. The settings (cmd-,) can switch to a JetBrains or Vim layout and set the keys of each action. They are saved in `~/.config/bikeshedder/keys.toml`, keeping what else the user wrote there; tooltips and menus show the keys in use.
+- **Menu bar (macOS):** runs the same actions as the shortcuts (`src/ui/menu.rs`). Its items don't show keys that type, such as `j`: macOS would run them while the user types in a text field.
 - **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use a project → clone path remembered from earlier runs. Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
 - **Fetching the MR head:** use `refs/merge-requests/<iid>/head` on GitLab and `refs/pull/<n>/head` on GitHub, so MRs from forks work too.
 - **Worktree location:** under the tool's data directory, keyed by host/project/MR number (macOS: `~/Library/Application Support/bikeshedder/worktrees/...`). A cleanup command removes worktrees for merged or closed MRs. No automatic deletion.
@@ -139,7 +140,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 - **Theme:** dark and light, following the system setting unless the settings say otherwise.
 - **Settings:** a dialog with sections, on top of two files in `~/.config/bikeshedder`: `settings.toml` (`src/settings.rs`) and `keys.toml`. Changes keep the comments in them, apply at once, and reach other windows when they get the focus. Only what many people would change gets a setting.
 - **Libraries:** tree-sitter for syntax highlighting; ripgrep's `ignore` and `grep-*` crates for text search; a GFM-capable markdown parser, extended for GitLab-specific syntax; a stdio LSP client.
-- **Distribution:** a single binary, installable with Homebrew or `cargo install`. A packaged macOS `.app` can come later.
+- **Distribution:** a single binary, installable with Homebrew or `cargo install`. On macOS it has an `Info.plist` inside (`build.rs`), so the menu bar shows the app's name instead of `bs`. A packaged macOS `.app` can come later.
 
 ## 6. Performance expectations
 
