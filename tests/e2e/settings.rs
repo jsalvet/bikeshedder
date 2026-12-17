@@ -155,6 +155,8 @@ fn language_servers_stop_and_start_with_their_settings() {
 fn a_language_server_runs_from_the_path_in_the_settings() {
     let mut repo = go_repo();
     repo.gopls = None;
+    // So that Rust is listed too, whether or not its server is installed.
+    repo.write("tool.rs", "fn main() {}\n").commit("tool");
     let mut review = Review::open(&repo, "main", "feature");
     open(&mut review, "section-servers");
     assert!(review.bounds("server-path:go").is_none(), "only when it is asked for");
