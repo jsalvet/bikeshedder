@@ -1,5 +1,6 @@
 use anyhow::{Context as _, Result, anyhow};
-use bikeshedder::cli::{self, Arg, Target};
+use bikeshedder::cleanup::{self, State};
+use bikeshedder::cli::{self, Arg, LOCAL_HOST, Target};
 use bikeshedder::ui::app::ReviewApp;
 use bikeshedder::ui::reviews::ReviewPicker;
 use bikeshedder::{forge, git, instance, session, util};
@@ -20,9 +21,6 @@ const USAGE: &str =
 Run without arguments to pick a review from a list, with a number from inside a
 clone of the project, or with a GitLab MR / GitHub PR URL from anywhere. Uses
 your existing `glab` / `gh` login.";
-
-/// Host name `--local` reviews are keyed under (also the first part of their worktree path).
-const LOCAL_HOST: &str = "local";
 
 fn main() {
     // gpui warns about each font that isn't installed, which is how we find out which ones are.
@@ -360,51 +358,28 @@ fn open_review(
 
 /// Remove worktrees whose MR is merged or closed.
 fn cleanup() -> Result<()> {
-    let root = util::data_dir().join("worktrees");
     let mut removed = 0;
-    let mut local = vec![];
-    let mut dirs = vec![];
-    collect_worktrees(&root, &mut dirs);
-    for dir in dirs {
-        let rel = util::slashes(dir.strip_prefix(&root).unwrap_or(&dir));
-        let mut parts: Vec<&str> = rel.split('/').collect();
-        let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else {
-            continue;
-        };
-        if parts.len() < 2 {
-            continue;
-        }
-        // `--local` reviews have no server to ask whether they are finished.
-        if parts[0] == LOCAL_HOST {
-            local.push(dir);
-            continue;
-        }
-        let host = parts[0].replace('_', ":");
-        let project = parts[1..].join("/");
-        let target = Target {
-            kind: cli::kind_for_host(&host),
-            host,
-            project,
-            number,
-        };
-        let state = forge::connect(&target)
-            .mr_state()
-            .with_context(|| format!("checking {}", target.key()));
-        let result = match state {
-            Ok(s) if s == "merged" || s == "closed" => git::common_repo_root(&dir)
-                .context("worktree has no repository")
-                .and_then(|main| git::remove_worktree(&main, &dir))
-                .map(|_| Some(s)),
-            Ok(_) => Ok(None),
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(Some(s)) => {
-                println!("removed {} ({s})", target.key());
+    let (local, reviews): (Vec<_>, Vec<_>) =
+        cleanup::worktrees().into_iter().partition(|w| w.is_local());
+    for review in reviews {
+        let name = review.target.key();
+        let state = review
+            .state(forge::connect(&review.target).as_ref())
+            .with_context(|| format!("checking {name}"));
+        match state.and_then(|state| {
+            if matches!(state, State::Finished(_)) {
+                review.remove().map(|()| state)
+            } else {
+                Ok(state)
+            }
+        }) {
+            Ok(State::Finished(state)) => {
+                println!("removed {name} ({state})");
                 removed += 1;
             }
-            Ok(None) => {}
-            Err(e) => eprintln!("skipping {}: {e:#}", dir.display()),
+            Ok(State::InUse) => println!("kept {name}, which is open in a window"),
+            Ok(State::Open) => {}
+            Err(e) => eprintln!("skipping {}: {e:#}", review.dir.display()),
         }
     }
     if removed == 0 {
@@ -415,23 +390,9 @@ fn cleanup() -> Result<()> {
             "kept {} local review worktree(s); remove one with `git worktree remove <path>`:",
             local.len()
         );
-        for dir in local {
-            println!("  {}", dir.display());
+        for review in local {
+            println!("  {}", review.dir.display());
         }
     }
     Ok(())
-}
-
-fn collect_worktrees(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
-    if dir.join(".git").exists() {
-        out.push(dir.to_path_buf());
-        return;
-    }
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            if e.file_type().is_ok_and(|t| t.is_dir()) {
-                collect_worktrees(&e.path(), out);
-            }
-        }
-    }
 }

@@ -118,11 +118,13 @@ pub fn find_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
         && git::remote_for(&root, &target.host, &target.project).is_some()
     {
         Store::update(|s| {
-            s.clones.insert(target.project_key(), root.clone());
+            s.add_clone(target.project_key(), root.clone());
         });
         return Some(root);
     }
-    for (key, clone) in Store::load().clones {
+    let store = Store::load();
+    let removed = store.removed.keys().cloned().collect::<Vec<_>>();
+    for (key, clone) in store.clones.into_iter().chain(store.removed) {
         let is_it = key
             .split_once('/')
             .is_some_and(|(host, project)| target.is_in(host, project));
@@ -130,12 +132,16 @@ pub fn find_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
             && clone.exists()
             && git::remote_for(&clone, &target.host, &target.project).is_some()
         {
+            // Reviewing it puts it back on the list.
+            if removed.contains(&key) {
+                Store::update(|s| s.add_clone(key, clone.clone()));
+            }
             return Some(clone);
         }
     }
     let dest = own_clone(target)?;
     Store::update(|s| {
-        s.clones.insert(target.project_key(), dest.clone());
+        s.add_clone(target.project_key(), dest.clone());
     });
     Some(dest)
 }
@@ -161,7 +167,7 @@ pub fn clone_project(target: &Target, forge: &dyn Forge) -> Result<PathBuf> {
     eprintln!("Cloning {url} …");
     git::clone_partial(&url, &dest)?;
     Store::update(|s| {
-        s.clones.insert(target.project_key(), dest.clone());
+        s.add_clone(target.project_key(), dest.clone());
     });
     Ok(dest)
 }

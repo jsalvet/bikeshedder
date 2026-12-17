@@ -40,7 +40,7 @@ pub enum Problem {
 pub trait Services: Send + Sync {
     /// The hosts of a kind that the user is signed in to.
     fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem>;
-    /// A list of reviews there, of `projects` if it is `All`.
+    /// A list of reviews there, of `projects` if it is `Projects`.
     fn list(
         &self,
         list: List,
@@ -68,30 +68,40 @@ pub enum List {
     ForReview,
     /// Those the user opened.
     Mine,
-    /// Those in the user's projects.
-    All,
+    /// Those in the projects that are asked for.
+    Projects,
+    /// Those in every project the user is a member of.
+    Member,
 }
 
 impl List {
-    pub const ALL: [List; 3] = [List::ForReview, List::Mine, List::All];
+    pub const COUNT: usize = 4;
 
     /// What a list has when a service has more than it lists at once.
-    pub fn limits(self) -> String {
-        match self {
-            List::All => format!("the newest {LIMIT} of each project"),
+    pub fn limits(self, kind: ForgeKind) -> String {
+        match (self, kind) {
+            (List::Projects, _) => format!("the newest {LIMIT} of each project"),
+            (List::Member, ForgeKind::GitHub) => format!(
+                "the newest {GITHUB_PER_REPOSITORY} of each of your {LIMIT} most active repositories"
+            ),
+            (List::Member, ForgeKind::GitLab) => {
+                format!("the newest {LIMIT} of each of your {LIMIT} most active projects")
+            }
             _ => format!("the newest {LIMIT}"),
         }
     }
 }
 
-/// The most reviews that both services give at once.
+/// The most that both services give at once.
 const LIMIT: usize = 100;
 /// How many projects to ask for in one request. GitHub runs out of time with many large ones, and
 /// GitLab takes no more.
 const GITHUB_PROJECTS: usize = 10;
 const GITLAB_PROJECTS: usize = 50;
+/// For `Member`, which asks for all repositories at once, GitHub has no time for more of each.
+const GITHUB_PER_REPOSITORY: usize = 30;
 
-/// The query for a list, of `projects` if it is `All`. It calls every list of reviews in it
+/// The query for a list, of `projects` if it is `Projects`. It calls every list of reviews in it
 /// `list`, for `parse` to find.
 fn github_query(list: List, projects: &[String]) -> String {
     let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt author { login } repository { nameWithOwner } } }";
@@ -100,14 +110,24 @@ fn github_query(list: List, projects: &[String]) -> String {
             "query {{ list: search(type: ISSUE, first: {LIMIT}, query: \"is:pr is:open archived:false {who} sort:created-desc\") {{ {reviews} }} }}"
         )
     };
+    let list_of = |first: usize| {
+        format!(
+            "isArchived list: pullRequests(states: OPEN, first: {first}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ {reviews} }}"
+        )
+    };
     match list {
         // Includes requests to the user's teams, and leaves out reviews they have since given.
         List::ForReview => search("review-requested:@me"),
         List::Mine => search("author:@me"),
-        List::All => {
-            let list = format!(
-                "isArchived list: pullRequests(states: OPEN, first: {LIMIT}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ {reviews} }}"
-            );
+        List::Member => {
+            let who = "[OWNER, COLLABORATOR, ORGANIZATION_MEMBER]";
+            let list = list_of(GITHUB_PER_REPOSITORY);
+            format!(
+                "query {{ viewer {{ projects: repositories(first: {LIMIT}, affiliations: {who}, ownerAffiliations: {who}, orderBy: {{field: PUSHED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ {list} }} }} }} }}"
+            )
+        }
+        List::Projects => {
+            let list = list_of(LIMIT);
             let projects = projects
                 .iter()
                 .filter_map(|p| p.split_once('/'))
@@ -143,13 +163,19 @@ fn gitlab_query(list: List, projects: &[String], states: bool) -> String {
         List::Mine => format!(
             "query {{ currentUser {{ list: authoredMergeRequests({args}) {{ {reviews} }} }} }}"
         ),
-        List::All => {
-            let paths: Vec<String> = projects.iter().map(|p| quoted(p)).collect();
-            let projects = format!(
-                "projects(fullPaths: [{}], first: {GITLAB_PROJECTS}) {{ nodes {{ archived list: mergeRequests({args}) {{ {reviews} }} }} }}",
-                paths.join(", ")
-            );
-            format!("query {{ currentUser {{ username }} {projects} }}")
+        List::Projects | List::Member => {
+            let which = if list == List::Member {
+                format!("membership: true, sort: \"latest_activity_desc\", first: {LIMIT}")
+            } else {
+                let paths: Vec<String> = projects.iter().map(|p| quoted(p)).collect();
+                format!(
+                    "fullPaths: [{}], first: {GITLAB_PROJECTS}",
+                    paths.join(", ")
+                )
+            };
+            format!(
+                "query {{ currentUser {{ username }} projects({which}) {{ pageInfo {{ hasNextPage }} nodes {{ archived list: mergeRequests({args}) {{ {reviews} }} }} }} }}"
+            )
         }
     }
 }
@@ -189,7 +215,7 @@ impl Services for Cli {
         host: &str,
         projects: &[String],
     ) -> Result<Answer, Problem> {
-        if list != List::All {
+        if list != List::Projects {
             return ask(list, kind, host, &[]);
         }
         let size = match kind {
@@ -354,13 +380,17 @@ fn parse(out: &Output, review: impl Fn(&Value) -> Listed) -> Result<Answer, Prob
         return Err(problem(error.as_deref(), &out.stderr));
     }
     // A node the user may not see comes without its fields.
-    let reviews = found
+    let mut reviews: Vec<Listed> = found
         .reviews
         .into_iter()
         .filter(|n| n.is_object())
         .map(review)
         .filter(|r| r.target.number > 0 && !r.target.project.is_empty())
         .collect();
+    for r in &mut reviews {
+        // GitLab allows line breaks in titles.
+        r.title = r.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     Ok(Answer {
         reviews,
         more: found.more,
@@ -487,7 +517,7 @@ mod tests {
             "gitlab.example.com",
             &out(
                 r#"{"data":{"currentUser":{"list":{"pageInfo":{"hasNextPage":false},"nodes":[
-                    {"iid":"42","title":"Draft: Pay out","draft":true,"createdAt":"2026-12-01T10:00:00Z","author":{"username":"bob"},"project":{"fullPath":"group/sub/proj"}}]}}}}"#,
+                    {"iid":"42","title":"Draft: Pay\n  out","draft":true,"createdAt":"2026-12-01T10:00:00Z","author":{"username":"bob"},"project":{"fullPath":"group/sub/proj"}}]}}}}"#,
                 "",
             ),
         )
@@ -499,6 +529,7 @@ mod tests {
         );
         assert_eq!(answer.reviews[0].target.kind, ForgeKind::GitLab);
         assert!(answer.reviews[0].draft);
+        assert_eq!(answer.reviews[0].title, "Draft: Pay out", "on one line");
     }
 
     #[test]
@@ -567,19 +598,19 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_the_projects_only_for_all() {
+    fn asks_for_the_projects_by_name() {
         let projects = ["group/app".to_string(), "a/\"b".to_string()];
-        let github = github_query(List::All, &projects);
+        let github = github_query(List::Projects, &projects);
         assert!(
             github.contains(r#"project0: repository(owner: "group", name: "app")"#)
                 && github.contains(r#"project1: repository(owner: "a", name: "\"b")"#),
             "{github}"
         );
         assert!(
-            gitlab_query(List::All, &projects, true)
+            gitlab_query(List::Projects, &projects, true)
                 .contains(r#"fullPaths: ["group/app", "a/\"b"]"#)
         );
-        for list in [List::ForReview, List::Mine] {
+        for list in [List::ForReview, List::Mine, List::Member] {
             assert!(
                 !github_query(list, &projects).contains("group")
                     && !gitlab_query(list, &projects, true).contains("group")

@@ -2560,9 +2560,17 @@ impl ReviewApp {
                 let _ = this.update(cx, |app, cx| app.close_settings(window, cx));
             });
             let (clone, files) = (self.clone_path.clone(), self.repo_files.clone());
-            self.settings = Some(
-                cx.new(|cx| Settings::new(close, Section::General, clone, &files, window, cx)),
-            );
+            self.settings = Some(cx.new(|cx| {
+                Settings::new(
+                    close,
+                    Section::General,
+                    Arc::new(crate::forge::listing::Cli),
+                    clone,
+                    &files,
+                    window,
+                    cx,
+                )
+            }));
             cx.notify();
         }
     }

@@ -1,5 +1,5 @@
-//! The user's projects: those they reviewed or added, and where their clones are. The list is
-//! `Store::clones`; here is what changes it and keeps the windows up to date with it.
+//! The user's projects: those cloned in the folders they named, and those they reviewed or added
+//! one by one. The list is in `Store`; here is what changes it and keeps the windows up to date.
 
 use crate::cli::{self, Target};
 use crate::store::Store;
@@ -9,25 +9,51 @@ use gpui::{App, Global};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Each project (host and path, as in `Target::project_key`) with its clone.
+/// What `Store` has about the projects.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Projects(pub BTreeMap<String, PathBuf>);
+pub struct Projects {
+    /// Each project (host and path, as in `Target::project_key`) with its clone.
+    pub clones: BTreeMap<String, PathBuf>,
+    pub folders: Vec<PathBuf>,
+    pub removed: BTreeMap<String, PathBuf>,
+}
 
 impl Global for Projects {}
 
 impl Projects {
     pub fn load() -> Self {
-        Self(Store::load().clones.into_iter().collect())
+        let store = Store::load();
+        Self {
+            clones: store.clones.into_iter().collect(),
+            folders: store.folders,
+            removed: store.removed,
+        }
     }
 
     /// Host and path of each.
     pub fn names(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.keys().filter_map(|key| key.split_once('/'))
+        self.clones.keys().filter_map(|key| key.split_once('/'))
     }
 
     pub fn contains(&self, target: &Target) -> bool {
         self.names()
             .any(|(host, project)| target.is_in(host, project))
+    }
+
+    /// Whether the user took the target's project off the list.
+    pub fn is_removed(&self, target: &Target) -> bool {
+        self.removed
+            .keys()
+            .filter_map(|key| key.split_once('/'))
+            .any(|(host, project)| target.is_in(host, project))
+    }
+
+    /// How many of the projects are in a folder.
+    pub fn count_in(&self, folder: &Path) -> usize {
+        self.clones
+            .values()
+            .filter(|clone| clone.starts_with(folder))
+            .count()
     }
 }
 
@@ -47,38 +73,119 @@ pub fn reload(cx: &mut App) {
     }
 }
 
+/// Look for what is new or gone in the folders, in the background.
+pub fn rescan(cx: &mut App) {
+    let scan = cx.background_executor().spawn(async { scan() });
+    cx.spawn(async move |cx| {
+        scan.await;
+        cx.update(reload);
+    })
+    .detach();
+}
+
+fn scan() {
+    // A folder that isn't there may be on a disk that comes back.
+    let folders: Vec<PathBuf> = Store::load()
+        .folders
+        .into_iter()
+        .filter(|f| f.is_dir())
+        .collect();
+    let found: Vec<_> = folders
+        .iter()
+        .flat_map(|f| projects_of(clones_in(f)))
+        .collect();
+    let refresh = |s: &mut Store| {
+        s.clones
+            .retain(|_, clone| clone.exists() || !folders.iter().any(|f| clone.starts_with(f)));
+        add_new(s, found.clone());
+    };
+    let mut store = Store::load();
+    let before = store.clones.clone();
+    refresh(&mut store);
+    if store.clones != before {
+        Store::update(refresh);
+    }
+}
+
+/// Add those that aren't on the list and weren't taken off it. Of several clones, the one in use
+/// stays. Returns how many are new.
+fn add_new(s: &mut Store, found: Vec<(String, PathBuf)>) -> usize {
+    let mut added = 0;
+    for (key, clone) in found {
+        let known = s.clones.get(&key);
+        if !s.removed.contains_key(&key) && known.is_none_or(|path| !path.exists()) {
+            added += known.is_none() as usize;
+            s.clones.insert(key, clone);
+        }
+    }
+    added
+}
+
+fn projects_of(clones: Vec<PathBuf>) -> Vec<(String, PathBuf)> {
+    clones
+        .into_iter()
+        .filter_map(|clone| Some((project_of(&clone)?, clone)))
+        .collect()
+}
+
 /// Take a project off the list. Its clone stays.
 pub fn remove(key: &str, cx: &mut App) {
     Store::update(|s| {
-        s.clones.remove(key);
+        if let Some(clone) = s.clones.remove(key) {
+            s.removed.insert(key.into(), clone);
+        }
     });
     reload(cx);
 }
 
-/// Add the clone at `folder`, or those in it. Returns how many projects that were not on the
-/// list are now. Blocks; `reload` afterwards.
+/// Put a project back on the list.
+pub fn restore(key: &str, cx: &mut App) {
+    Store::update(|s| {
+        if let Some(clone) = s.removed.get(key).cloned() {
+            s.add_clone(key.into(), clone);
+        }
+    });
+    reload(cx);
+}
+
+/// Stop looking in a folder, and take what is in it off the list. Its clones stay.
+pub fn remove_folder(folder: &Path, cx: &mut App) {
+    Store::update(|s| {
+        s.folders.retain(|f| f != folder);
+        let others = s.folders.clone();
+        let keep = |clone: &PathBuf| {
+            !clone.starts_with(folder) || others.iter().any(|f| clone.starts_with(f))
+        };
+        s.clones.retain(|_, clone| keep(clone));
+        s.removed.retain(|_, clone| keep(clone));
+    });
+    reload(cx);
+}
+
+/// Add the clone at `folder`, or else the folder and the clones in it. Returns how many projects
+/// are new on the list. Blocks; `reload` afterwards.
 pub fn add(folder: &Path) -> Result<usize> {
-    let clones = clones_at(folder);
+    let folder = util::canonicalize(folder).unwrap_or_else(|_| folder.into());
+    let clones = clones_at(&folder);
     // One that isn't just somewhere in the folder.
-    let chosen = matches!(&clones[..], [clone] if util::canonicalize(folder).is_ok_and(|f| f.starts_with(clone)));
-    let found: Vec<_> = clones
-        .into_iter()
-        .filter_map(|clone| Some((project_of(&clone)?, clone)))
-        .collect();
+    let is_clone = matches!(&clones[..], [clone] if folder.starts_with(clone));
+    let mut found = projects_of(clones);
     if found.is_empty() {
         bail!(
             "There are no clones of GitHub or GitLab projects in {}",
-            crate::config::shorten(folder)
+            crate::config::shorten(&folder)
         );
     }
     let mut added = 0;
     Store::update(|s| {
-        for (key, clone) in found {
-            let known = s.clones.get(&key);
-            added += known.is_none() as usize;
-            // Of several clones, the one in use stays unless the user chose another.
-            if chosen || known.is_none_or(|path| !path.exists()) {
-                s.clones.insert(key, clone);
+        if is_clone {
+            let (key, clone) = found.remove(0);
+            added = !s.clones.contains_key(&key) as usize;
+            s.add_clone(key, clone);
+        } else {
+            added = add_new(s, found);
+            if !s.folders.contains(&folder) {
+                s.folders.push(folder);
             }
         }
     });
@@ -97,9 +204,7 @@ pub fn add_for(target: &Target, folder: &Path) -> Result<PathBuf> {
             crate::config::shorten(folder)
         );
     };
-    Store::update(|s| {
-        s.clones.insert(target.project_key(), clone.clone());
-    });
+    Store::update(|s| s.add_clone(target.project_key(), clone.clone()));
     Ok(clone)
 }
 
@@ -236,5 +341,26 @@ mod tests {
             "an SSH alias"
         );
         assert_eq!(project("d", &[]), None);
+    }
+
+    #[test]
+    fn what_was_taken_off_or_is_in_use_stays_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().to_path_buf();
+        let mut s = Store::default();
+        s.clones.insert("h/used".into(), here.clone());
+        s.clones.insert("h/gone".into(), here.join("gone"));
+        s.removed.insert("h/off".into(), here.clone());
+        let other = here.join("other");
+        let found =
+            ["h/used", "h/gone", "h/off", "h/new"].map(|key| (key.to_string(), other.clone()));
+        assert_eq!(add_new(&mut s, found.into()), 1);
+        assert_eq!(
+            (&s.clones["h/used"], &s.clones["h/gone"], &s.clones["h/new"]),
+            (&here, &other, &other)
+        );
+        assert!(!s.clones.contains_key("h/off"));
+        s.add_clone("h/off".into(), here);
+        assert!(s.clones.contains_key("h/off") && s.removed.is_empty());
     }
 }

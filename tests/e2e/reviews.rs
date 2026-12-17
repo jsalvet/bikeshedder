@@ -28,6 +28,8 @@ struct Platforms {
     lists: Arc<Mutex<HashMap<(String, List), Result<Answer, Problem>>>>,
     /// What they were asked: the list, the host and the projects.
     asked: Arc<Mutex<Vec<(List, String, Vec<String>)>>>,
+    /// What becomes of acme/app's reviews, by number.
+    states: Arc<Mutex<HashMap<u64, Result<&'static str, &'static str>>>>,
     /// Where projects are cloned from.
     origin: Arc<Mutex<PathBuf>>,
 }
@@ -63,7 +65,10 @@ impl Platforms {
     }
     /// What was asked since the last time.
     fn take_asked(&self) -> Vec<(List, String, Vec<String>)> {
-        std::mem::take(&mut *self.asked.lock().unwrap())
+        let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
+        // They are asked at the same time.
+        asked.sort_by_key(|(list, host, _)| (*list as usize, host.clone()));
+        asked
     }
     fn fail(&self, host: &str, problem: Problem) {
         self.lists
@@ -101,12 +106,16 @@ impl Services for Platforms {
             .unwrap_or(Ok(Answer::default()))
     }
     fn connect(&self, target: &Target) -> Arc<dyn Forge> {
-        Arc::new(LocalForge::new(
+        let local = LocalForge::new(
             target.clone(),
             self.origin.lock().unwrap().clone(),
             "main".into(),
             "main".into(),
-        ))
+        );
+        match self.states.lock().unwrap().get(&target.number) {
+            Some(state) => crate::viewed::Platform::in_state(*state).forge()(local),
+            None => Arc::new(local),
+        }
     }
 }
 
@@ -267,8 +276,7 @@ impl Picker {
     }
     /// What stands in for an empty list.
     fn placeholder(&self) -> (String, String) {
-        self.cx
-            .read(|cx| self.picker.read(cx).placeholder(cx))
+        self.read(|p| p.placeholder())
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .unwrap_or_default()
     }
@@ -601,13 +609,22 @@ fn says_when_a_list_is_incomplete() {
     );
 }
 
-/// `busy`, with one review of the user's own and everything in their projects.
+/// `busy`, with one review of the user's own, two in acme/app and one in acme/infra.
 fn busy_lists() -> Platforms {
     let p = busy();
     let mine = review(GITHUB, "acme/app", 140, "My change", "me", 2);
     let other = review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20);
     p.answer_list(List::Mine, GITHUB, &[mine.clone()]);
-    p.answer_list(List::All, GITHUB, &[mine, other]);
+    p.answer_list(List::Projects, GITHUB, &[mine.clone(), other.clone()]);
+    p.answer_list(
+        List::Member,
+        GITHUB,
+        &[
+            review(GITHUB, "acme/infra", 5, "Bump images", "bot", 4),
+            mine,
+            other,
+        ],
+    );
     p
 }
 
@@ -644,9 +661,15 @@ fn switches_to_the_users_own_and_all() {
     picker.click("list-all");
     assert_eq!(
         picker.lines(),
-        ["acme/app#140 My change", "acme/app#99 Someone's change"]
+        [
+            "On this computer",
+            "acme/app#140 My change",
+            "acme/app#99 Someone's change",
+            "Not cloned: 1 (closed)"
+        ]
     );
-    assert_eq!(platforms.take_asked().len(), 4);
+    // Mine from both, then of All the projects from GitHub, where there are any, and the rest from both.
+    assert_eq!(platforms.take_asked().len(), 5);
 
     picker.click("list-for-review");
     assert_eq!(picker.lines().len(), 3);
@@ -664,7 +687,10 @@ fn shortcuts_switch_and_keep_the_filter() {
     picker.type_text("someone");
     assert_eq!(picker.placeholder().0, "No reviews match");
     picker.keys("secondary-3");
-    assert_eq!(picker.lines(), ["acme/app#99 Someone's change"]);
+    assert_eq!(
+        picker.lines(),
+        ["On this computer", "acme/app#99 Someone's change"]
+    );
     picker.keys("secondary-2");
     assert_eq!(picker.placeholder().0, "No reviews match");
     picker.keys("secondary-1 secondary-a backspace");
@@ -709,14 +735,15 @@ fn all_includes_the_project_of_this_clone() {
     assert_eq!(
         platforms.take_asked(),
         [
-            (List::All, GITHUB.into(), vec!["rust-lang/rust".into()]),
-            (List::All, GITLAB.into(), vec![])
+            (List::Projects, GITHUB.into(), vec!["rust-lang/rust".into()]),
+            (List::Member, GITHUB.into(), vec![]),
+            (List::Member, GITLAB.into(), vec![])
         ]
     );
 }
 
 #[test]
-fn all_asks_for_the_users_projects() {
+fn all_puts_what_is_cloned_first() {
     let platforms = busy_lists();
     let (_repo, mut picker) = with_project(&platforms);
     platforms.take_asked();
@@ -724,31 +751,88 @@ fn all_asks_for_the_users_projects() {
     assert_eq!(
         platforms.take_asked(),
         [
-            (List::All, GITHUB.into(), vec!["acme/app".into()]),
-            (List::All, GITLAB.into(), vec![])
+            (List::Projects, GITHUB.into(), vec!["acme/app".into()]),
+            (List::Member, GITHUB.into(), vec![]),
+            (List::Member, GITLAB.into(), vec![])
         ]
+    );
+    let closed = [
+        "On this computer",
+        "acme/app#140 My change",
+        "acme/app#99 Someone's change",
+        "Not cloned: 1 (closed)",
+    ];
+    assert_eq!(
+        picker.lines(),
+        closed,
+        "each once, though both lists have them"
+    );
+    assert_eq!(picker.selected(), "github.com/acme/app!140");
+
+    picker.click("not-cloned");
+    assert_eq!(
+        picker.lines()[3..],
+        ["Not cloned: 1", "acme/infra#5 Bump images"]
+    );
+    // With the keyboard: from the heading down to the review and back up to close it.
+    picker.keys("down");
+    assert_eq!(picker.selected(), "github.com/acme/infra!5");
+    picker.keys("up enter");
+    assert_eq!(picker.lines(), closed);
+    picker.keys("enter down");
+    assert_eq!(
+        picker.selected(),
+        "github.com/acme/infra!5",
+        "the heading stays selected"
+    );
+    picker.keys("up enter");
+    picker.type_text("images");
+    assert_eq!(
+        picker.lines(),
+        ["Not cloned: 1", "acme/infra#5 Bump images"],
+        "the filter looks in both"
+    );
+    picker.keys("enter");
+    assert!(
+        picker.has("clone-choose"),
+        "it opens the one that was found"
     );
 }
 
-#[test]
-fn without_projects_all_asks_for_a_folder() {
-    let platforms = busy_lists();
-    let mut picker = Picker::open(&platforms);
-    picker.click("list-all");
-    assert_eq!(picker.placeholder().0, "Which projects are yours?");
-
+/// A folder with clones of acme/app and pay/core, and a repository of no project.
+fn work() -> TempDir {
     let work = tempfile::tempdir().unwrap();
     for (folder, url) in [
         ("app", "git@github.com:acme/app.git"),
         ("pay/core", "https://gitlab.example.com/pay/core.git"),
         ("notes", "/somewhere/else"),
     ] {
-        let folder = work.path().join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        bikeshedder::git::git(&folder, &["init", "-q"]).unwrap();
-        bikeshedder::git::git(&folder, &["remote", "add", "origin", url]).unwrap();
+        clone_at(&work.path().join(folder), url);
     }
-    platforms.take_asked();
+    work
+}
+
+fn clone_at(folder: &Path, url: &str) {
+    std::fs::create_dir_all(folder).unwrap();
+    bikeshedder::git::git(folder, &["init", "-q"]).unwrap();
+    bikeshedder::git::git(folder, &["remote", "add", "origin", url]).unwrap();
+}
+
+#[test]
+fn without_projects_all_still_lists_everything() {
+    let mut picker = Picker::open(&busy_lists());
+    picker.click("list-all");
+    assert_eq!(
+        picker.lines(),
+        [
+            "Not cloned: 3",
+            "acme/app#140 My change",
+            "acme/infra#5 Bump images",
+            "acme/app#99 Someone's change"
+        ]
+    );
+
+    let work = work();
     picker.click("reviews-add");
     picker.choose(work.path());
     assert_eq!(
@@ -763,34 +847,131 @@ fn without_projects_all_asks_for_a_folder() {
     assert!(!picker.is_closed(), "only the settings close");
     assert_eq!(
         picker.lines(),
-        ["acme/app#140 My change", "acme/app#99 Someone's change"]
+        [
+            "On this computer",
+            "acme/app#140 My change",
+            "acme/app#99 Someone's change",
+            "Not cloned: 1 (closed)"
+        ]
     );
-    let asked = platforms.take_asked();
-    assert!(
-        asked.contains(&(List::All, GITHUB.into(), vec!["acme/app".into()]))
-            && asked.contains(&(List::All, GITLAB.into(), vec!["pay/core".into()])),
-        "{asked:?}"
-    );
+    assert!(!picker.has("reviews-add"), "it has served its purpose");
 }
 
 #[test]
-fn a_project_taken_off_the_list_leaves_all_but_not_the_disk() {
+fn folders_are_watched() {
+    let work = work();
+    let platforms = busy_lists();
+    let mut picker = Picker::open(&platforms);
+    picker.click("list-all");
+    picker.click("reviews-add");
+    picker.choose(work.path());
+    picker.click("project-remove:gitlab.example.com/pay/core");
+    let data = picker.data.clone();
+    drop(picker);
+
+    clone_at(&work.path().join("infra"), "git@github.com:acme/infra.git");
+    std::fs::remove_dir_all(work.path().join("app")).unwrap();
+    let cwd = data.path().to_path_buf();
+    let mut picker = Picker::open_in(&platforms, &cwd, data);
+    assert_eq!(
+        picker.projects(),
+        ["github.com/acme/infra"],
+        "what is new joins, what is gone goes, and what was removed stays so"
+    );
+
+    picker.click("reviews-projects");
+    picker.click("projects-removed");
+    picker.click("project-restore:gitlab.example.com/pay/core");
+    assert_eq!(
+        picker.projects(),
+        ["github.com/acme/infra", "gitlab.example.com/pay/core"]
+    );
+    let folder = bikeshedder::config::shorten(&canonicalize(work.path()).unwrap());
+    picker.click(&format!("folder-remove:{folder}"));
+    assert!(picker.projects().is_empty());
+    assert!(work.path().join("infra/.git").exists());
+}
+
+#[test]
+fn a_removed_project_leaves_all_until_it_is_reviewed() {
     let platforms = busy_lists();
     let (repo, mut picker) = with_project(&platforms);
     picker.click("list-all");
-    assert_eq!(picker.lines().len(), 2);
     picker.click("reviews-projects");
     picker.click("project-remove:github.com/acme/app");
     picker.click("settings-done");
-    assert!(picker.projects().is_empty());
-    assert_eq!(picker.placeholder().0, "Which projects are yours?");
-    assert!(repo.path().join(".git").exists());
-
-    // What waits for the user still shows, and opening it would ask for a clone again.
-    picker.click("list-for-review");
     assert_eq!(
-        picker.notes()[0],
-        "acme/app#128 Show moved code (not cloned)"
+        picker.lines(),
+        ["Not cloned: 1", "acme/infra#5 Bump images"]
+    );
+
+    // What waits for the user still shows, and opens with the clone it had.
+    picker.click("list-for-review");
+    assert_eq!(picker.notes()[0], "acme/app#128 Show moved code");
+    picker.keys("enter");
+    assert_eq!(
+        picker.opened(),
+        [(
+            "github.com/acme/app!128".to_string(),
+            repo.path().to_path_buf()
+        )]
+    );
+    assert_eq!(picker.projects(), ["github.com/acme/app"]);
+}
+
+/// Put worktrees for these reviews of acme/app where the app keeps them. The first one is merged.
+fn with_worktrees(repo: &TestRepo, data: &Path, numbers: &[u64]) -> Vec<PathBuf> {
+    let at = |n: &u64| {
+        let dir = data.join(format!("worktrees/github.com/acme/app/{n}"));
+        bikeshedder::git::ensure_worktree(repo.path(), &dir, "HEAD").unwrap();
+        std::fs::write(dir.join("build"), vec![7; 3_000_000]).unwrap();
+        dir
+    };
+    numbers.iter().map(at).collect()
+}
+
+#[test]
+fn cleaning_up_removes_the_worktrees_of_finished_reviews() {
+    let platforms = busy();
+    platforms.states.lock().unwrap().extend([
+        (1, Ok("merged")),
+        (2, Ok("opened")),
+        (3, Ok("closed")),
+        (4, Err("offline")),
+    ]);
+    let (repo, mut picker) = with_project(&platforms);
+    let dirs = with_worktrees(&repo, picker.data.path(), &[1, 2, 3, 4]);
+    // The third one's window is open.
+    let address = instance::address("github.com/acme/app!3");
+    std::fs::create_dir_all(address.parent().unwrap()).unwrap();
+    let window = instance::Listener::bind(&address).unwrap();
+    std::thread::spawn(move || window.listen(|| panic!("it should stay where it is")));
+
+    picker.click("reviews-projects");
+    picker.click("section-disk");
+    picker.click("disk-clean");
+    assert!(
+        picker.has("disk:github.com/acme/app!1")
+            && !picker.has("disk:github.com/acme/app!2")
+            && !picker.has("disk:github.com/acme/app!3")
+    );
+    picker.click("disk-cancel");
+    assert!(
+        dirs.iter().all(|d| d.exists()),
+        "nothing goes without a yes"
+    );
+
+    picker.click("disk-clean");
+    picker.click("disk-remove");
+    assert_eq!(
+        dirs.iter().map(|d| d.exists()).collect::<Vec<_>>(),
+        [false, true, true, true]
+    );
+    assert!(repo.path().join("a.txt").exists());
+    assert_eq!(
+        repo.git(&["worktree", "list"]).lines().count(),
+        4,
+        "Git knows that it is gone"
     );
 }
 

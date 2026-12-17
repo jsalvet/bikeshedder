@@ -1,5 +1,6 @@
 //! The window `bs` opens without arguments: the reviews waiting for the user, their own or all
-//! in their projects, to pick one. The projects are those in the settings.
+//! in their projects, to pick one. Those in the projects
+//! of the settings, which have a clone, come before the others.
 
 use super::app::modal_layer;
 use super::badge::Badge;
@@ -20,21 +21,79 @@ use gpui::*;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 const KINDS: [ForgeKind; 2] = [ForgeKind::GitHub, ForgeKind::GitLab];
 
+/// What the switch at the top chooses from.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    ForReview,
+    Mine,
+    All,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::ForReview, Tab::Mine, Tab::All];
+
+    /// What to ask the services for. For All, the projects with a clone are the quicker answer.
+    fn lists(self) -> &'static [List] {
+        match self {
+            Tab::ForReview => &[List::ForReview],
+            Tab::Mine => &[List::Mine],
+            Tab::All => &[List::Projects, List::Member],
+        }
+    }
+}
+
+/// A line of the list.
+enum Row {
+    /// Heading of those with a clone.
+    Cloned,
+    /// Heading of those without, which opens and closes them.
+    NotCloned {
+        count: usize,
+        open: bool,
+    },
+    Review(Listed),
+}
+
+/// What the user can move to in the list.
+#[derive(Clone, PartialEq)]
+enum Spot {
+    Review(Target),
+    NotCloned,
+}
+
+impl Row {
+    fn spot(&self) -> Option<Spot> {
+        match self {
+            Row::Cloned => None,
+            Row::NotCloned { .. } => Some(Spot::NotCloned),
+            Row::Review(r) => Some(Spot::Review(r.target.clone())),
+        }
+    }
+    fn height(&self) -> Pixels {
+        if matches!(self, Row::Review(_)) {
+            ROW_HEIGHT
+        } else {
+            HEADING_HEIGHT
+        }
+    }
+}
+
 /// A host the user is signed in to, and its reviews in each `List`.
 struct Service {
     kind: ForgeKind,
     host: String,
-    lists: [Reviews; List::ALL.len()],
+    lists: [Reviews; List::COUNT],
 }
 
 /// One service's share of a list.
@@ -64,8 +123,10 @@ pub struct ReviewPicker {
     cwd: PathBuf,
     open_review: OpenReview,
     input: Entity<InputState>,
+    /// What was last typed in it.
+    filter: SharedString,
     services: Vec<Service>,
-    list: List,
+    tab: Tab,
     /// Finding out where the user is signed in.
     finding: Vec<(ForgeKind, Task<()>)>,
     /// Why a kind of service can't be asked at all.
@@ -76,13 +137,18 @@ pub struct ReviewPicker {
     own_clones: HashSet<String>,
     settings: Option<Entity<Settings>>,
     /// What the list shows.
-    rows: Vec<Listed>,
-    /// The review the user moved to, which Enter opens, also once others arrive around it.
-    /// Until they move, it is the first one.
-    moved_to: Option<Target>,
+    rows: Vec<Row>,
+    heights: Rc<Vec<Size<Pixels>>>,
+    /// How many reviews match the filter, and how many there are.
+    count: (usize, usize),
+    /// Whether All shows those without a clone, once the user has said so.
+    not_cloned_open: Option<bool>,
+    /// What the user moved to, which Enter opens, also once others arrive around it. Until they
+    /// move, it is the first review.
+    moved_to: Option<Spot>,
     chosen: Option<Chosen>,
     open_error: Option<SharedString>,
-    scroll: UniformListScrollHandle,
+    scroll: VirtualListScrollHandle,
     drag: WindowDrag,
     _here: Task<()>,
     opening: Option<Task<()>>,
@@ -106,7 +172,11 @@ impl ReviewPicker {
                 &input,
                 window,
                 |p, _, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::Change => p.filter_changed(cx),
+                    // Enter says so as well, though it changes nothing.
+                    InputEvent::Change if p.input.read(cx).value() != p.filter => {
+                        p.filter = p.input.read(cx).value();
+                        p.filter_changed(cx)
+                    }
                     InputEvent::PressEnter { .. } => p.confirm(window, cx),
                     _ => {}
                 },
@@ -147,18 +217,22 @@ impl ReviewPicker {
             cwd,
             open_review,
             input,
+            filter: "".into(),
             services: vec![],
-            list: List::ForReview,
+            tab: Tab::ForReview,
             finding: vec![],
             unusable: vec![],
             here: vec![],
             own_clones: HashSet::new(),
             settings: None,
             rows: vec![],
+            heights: Rc::default(),
+            count: (0, 0),
+            not_cloned_open: None,
             moved_to: None,
             chosen: None,
             open_error: None,
-            scroll: UniformListScrollHandle::new(),
+            scroll: VirtualListScrollHandle::new(),
             drag: WindowDrag::default(),
             _here: here,
             opening: None,
@@ -170,6 +244,7 @@ impl ReviewPicker {
             p.ask(kind, host, cx);
         }
         p.find_services(cx);
+        projects::rescan(cx);
         p
     }
 
@@ -236,43 +311,8 @@ impl ReviewPicker {
         self.update_rows(cx);
     }
 
-    /// Ask a service for the list that shows. What it answered before shows until then.
+    /// Ask a service for what the tab shows. What it answered before shows until then.
     fn ask(&mut self, kind: ForgeKind, host: String, cx: &mut Context<Self>) {
-        let (platform, list, h) = (self.platform.clone(), self.list, host.clone());
-        let projects = self.projects_on(&host, cx);
-        let asking = cx.spawn(async move |this, cx| {
-            let host = h.clone();
-            let (answer, own_clones) = cx
-                .background_executor()
-                .spawn(async move {
-                    let answer = platform.list(list, kind, &host, &projects);
-                    let found: HashSet<String> = answer
-                        .iter()
-                        .flat_map(|a| &a.reviews)
-                        .filter(|r| session::own_clone(&r.target).is_some())
-                        .map(|r| r.target.project_key())
-                        .collect();
-                    (answer, found)
-                })
-                .await;
-            let _ = this.update(cx, |p, cx| {
-                let Some(service) = p
-                    .services
-                    .iter_mut()
-                    .find(|s| s.kind == kind && s.host == h)
-                else {
-                    return;
-                };
-                let reviews = &mut service.lists[list as usize];
-                reviews.asking = None;
-                p.own_clones.extend(own_clones);
-                match answer {
-                    Ok(answer) => (reviews.answer, reviews.problem) = (answer, None),
-                    Err(problem) => reviews.problem = Some(problem),
-                }
-                p.update_rows(cx);
-            });
-        });
         let ix = self
             .services
             .iter()
@@ -280,25 +320,74 @@ impl ReviewPicker {
             .unwrap_or_else(|| {
                 self.services.push(Service {
                     kind,
-                    host,
+                    host: host.clone(),
                     lists: Default::default(),
                 });
                 self.services.len() - 1
             });
-        let reviews = &mut self.services[ix].lists[list as usize];
-        reviews.asking = Some(asking);
-        reviews.asked = true;
+        for &list in self.tab.lists() {
+            if self.services[ix].lists[list as usize].asked {
+                continue;
+            }
+            let projects = if list == List::Projects {
+                self.projects_on(&host, cx)
+            } else {
+                vec![]
+            };
+            let reviews = &mut self.services[ix].lists[list as usize];
+            reviews.asked = true;
+            if list == List::Projects && projects.is_empty() {
+                *reviews = Reviews {
+                    asked: true,
+                    ..Default::default()
+                };
+                continue;
+            }
+            let (platform, h) = (self.platform.clone(), host.clone());
+            reviews.asking = Some(cx.spawn(async move |this, cx| {
+                let host = h.clone();
+                let (answer, own_clones) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let answer = platform.list(list, kind, &host, &projects);
+                        let found: HashSet<String> = answer
+                            .iter()
+                            .flat_map(|a| &a.reviews)
+                            .filter(|r| session::own_clone(&r.target).is_some())
+                            .map(|r| r.target.project_key())
+                            .collect();
+                        (answer, found)
+                    })
+                    .await;
+                let _ = this.update(cx, |p, cx| {
+                    let Some(service) = p
+                        .services
+                        .iter_mut()
+                        .find(|s| s.kind == kind && s.host == h)
+                    else {
+                        return;
+                    };
+                    let reviews = &mut service.lists[list as usize];
+                    reviews.asking = None;
+                    p.own_clones.extend(own_clones);
+                    match answer {
+                        Ok(answer) => (reviews.answer, reviews.problem) = (answer, None),
+                        Err(problem) => reviews.problem = Some(problem),
+                    }
+                    p.update_rows(cx);
+                });
+            }));
+        }
     }
 
-    /// Ask the services that weren't yet for the list that shows.
+    /// Ask the services for what they weren't asked yet of what the tab shows.
     fn ask_rest(&mut self, cx: &mut Context<Self>) {
-        let rest: Vec<_> = self
+        let services: Vec<_> = self
             .services
             .iter()
-            .filter(|s| !s.lists[self.list as usize].asked)
             .map(|s| (s.kind, s.host.clone()))
             .collect();
-        for (kind, host) in rest {
+        for (kind, host) in services {
             self.ask(kind, host, cx);
         }
     }
@@ -322,27 +411,31 @@ impl ReviewPicker {
         projects
     }
 
-    /// All lists others now.
     fn projects_changed(&mut self, cx: &mut Context<Self>) {
         for service in &mut self.services {
-            service.lists[List::All as usize].asked = false;
+            service.lists[List::Projects as usize].asked = false;
         }
-        if self.list == List::All {
+        if self.tab == Tab::All {
             self.ask_rest(cx);
         }
         self.update_rows(cx);
     }
 
-    /// Whether All has no projects to list.
-    fn lacks_projects(&self, cx: &App) -> bool {
-        self.list == List::All && self.here.is_empty() && projects::get(cx).0.is_empty()
+    /// Whether a review's project is one of those with a clone.
+    fn is_cloned(&self, target: &Target, cx: &App) -> bool {
+        self.is_here(target) || projects::get(cx).contains(target)
     }
 
     /// Whether a review opens without asking for a clone first.
     fn has_clone(&self, target: &Target, cx: &App) -> bool {
-        self.is_here(target)
-            || projects::get(cx).contains(target)
+        self.is_cloned(target, cx)
+            || projects::get(cx).is_removed(target)
             || self.own_clones.contains(&target.project_key())
+    }
+
+    /// Whether to say so on its row. In All, its heading does.
+    fn lacks_clone(&self, target: &Target, cx: &App) -> bool {
+        self.tab != Tab::All && !self.has_clone(target, cx)
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -352,32 +445,37 @@ impl ReviewPicker {
         }
         self.ask_rest(cx);
         self.find_services(cx);
+        projects::rescan(cx);
         cx.notify();
     }
 
-    fn show_list(&mut self, list: List, cx: &mut Context<Self>) {
-        if self.list == list || matches!(self.chosen, Some(Chosen::Opening(_))) {
+    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab || matches!(self.chosen, Some(Chosen::Opening(_))) {
             return;
         }
-        self.list = list;
+        self.tab = tab;
         self.ask_rest(cx);
         self.filter_changed(cx);
     }
 
-    /// Each service with its share of the list that shows.
-    fn shown(&self) -> impl Iterator<Item = (&Service, &Reviews)> {
-        self.services
-            .iter()
-            .map(|s| (s, &s.lists[self.list as usize]))
+    /// What the tab shows of each service.
+    fn shown(&self) -> impl Iterator<Item = (&Service, List, &Reviews)> {
+        self.services.iter().flat_map(|s| {
+            self.tab
+                .lists()
+                .iter()
+                .map(move |&list| (s, list, &s.lists[list as usize]))
+        })
     }
 
     /// What is still missing from the list, or `None` if nothing is.
     fn waiting_for(&self) -> Option<String> {
-        let hosts: Vec<&str> = self
+        let mut hosts: Vec<&str> = self
             .shown()
-            .filter(|(_, r)| r.asking.is_some())
-            .map(|(s, _)| s.host.as_str())
+            .filter(|(_, _, r)| r.asking.is_some())
+            .map(|(s, ..)| s.host.as_str())
             .collect();
+        hosts.dedup();
         if !hosts.is_empty() {
             return Some(format!("Asking {}…", hosts.join(", ")));
         }
@@ -408,21 +506,31 @@ impl ReviewPicker {
         })
     }
 
-    /// List what matches the filter: this clone's project first, then the newest.
+    /// List what matches the filter: this clone's project first, then the newest. In All, those
+    /// with a clone come before the others.
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).value().to_string();
+        let query = self.input.read(cx).value().trim().to_string();
         // Words in any order, each in one piece: a fuzzy match of short titles finds too much.
         let pattern = Pattern::new(
-            query.trim(),
+            &query,
             CaseMatching::Ignore,
             Normalization::Smart,
             AtomKind::Substring,
         );
         let mut matcher = Matcher::new(Config::DEFAULT);
         let mut buf = vec![];
-        let mut rows: Vec<Listed> = self
+        let all = self.tab == Tab::All;
+        let projects = projects::get(cx);
+        // The projects with a clone are usually among those the user is a member of.
+        let mut seen = HashSet::new();
+        let reviews: Vec<&Listed> = self
             .shown()
-            .flat_map(|(_, r)| &r.answer.reviews)
+            .flat_map(|(_, _, r)| &r.answer.reviews)
+            .filter(|r| !(all && projects.is_removed(&r.target)) && seen.insert(&r.target))
+            .collect();
+        let total = reviews.len();
+        let mut found: Vec<Listed> = reviews
+            .into_iter()
             .filter(|r| {
                 let text = format!(
                     "{} {}{} {}",
@@ -437,10 +545,51 @@ impl ReviewPicker {
             })
             .cloned()
             .collect();
-        rows.sort_by_key(|r| (!self.is_here(&r.target), std::cmp::Reverse(r.created_at)));
-        self.rows = rows;
+        found.sort_by_key(|r| (!self.is_here(&r.target), std::cmp::Reverse(r.created_at)));
+        self.count = (found.len(), total);
+        self.rows = if all {
+            let (cloned, others): (Vec<_>, Vec<_>) = found
+                .into_iter()
+                .partition(|r| self.is_cloned(&r.target, cx));
+            // Closed, they would hide that the filter found something, or that there is anything.
+            let nothing_cloned = cloned.is_empty()
+                && !self
+                    .shown()
+                    .any(|(_, list, r)| list == List::Projects && r.asking.is_some());
+            let open = !query.is_empty() || self.not_cloned_open.unwrap_or(nothing_cloned);
+            let heading = (!cloned.is_empty()).then_some(Row::Cloned);
+            let not_cloned = (!others.is_empty()).then_some(Row::NotCloned {
+                count: others.len(),
+                open,
+            });
+            let others = if open { others } else { vec![] };
+            heading
+                .into_iter()
+                .chain(cloned.into_iter().map(Row::Review))
+                .chain(not_cloned)
+                .chain(others.into_iter().map(Row::Review))
+                .collect()
+        } else {
+            found.into_iter().map(Row::Review).collect()
+        };
+        self.heights = Rc::new(self.rows.iter().map(|r| size(px(0.), r.height())).collect());
         self.show_selected();
         cx.notify();
+    }
+
+    fn toggle_not_cloned(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .rows
+            .iter()
+            .any(|r| matches!(r, Row::NotCloned { open: true, .. }));
+        self.not_cloned_open = Some(!open);
+        self.moved_to = Some(Spot::NotCloned);
+        self.update_rows(cx);
+        if let (false, Some(ix)) = (open, self.selected_row()) {
+            // It is often the last line: bring some of what it opened into view.
+            self.scroll
+                .scroll_to_item((ix + 5).min(self.rows.len() - 1), ScrollStrategy::Nearest);
+        }
     }
 
     fn filter_changed(&mut self, cx: &mut Context<Self>) {
@@ -452,25 +601,43 @@ impl ReviewPicker {
     }
 
     fn selected_row(&self) -> Option<usize> {
-        let moved_to = self
-            .rows
-            .iter()
-            .position(|r| Some(&r.target) == self.moved_to.as_ref());
-        moved_to.or((!self.rows.is_empty()).then_some(0))
+        let find = |spot: &Spot| {
+            self.rows
+                .iter()
+                .position(|r| r.spot().as_ref() == Some(spot))
+        };
+        let first = || {
+            self.rows
+                .iter()
+                .position(|r| matches!(r, Row::Review(_)))
+                .or_else(|| find(&Spot::NotCloned))
+        };
+        self.moved_to.as_ref().and_then(find).or_else(first)
     }
 
     fn show_selected(&self) {
         if let Some(ix) = self.selected_row() {
+            // With the heading above the first one.
+            let ix = if ix == 1 && matches!(self.rows[0], Row::Cloned) {
+                0
+            } else {
+                ix
+            };
             self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
     }
 
     fn move_selection(&mut self, d: isize, cx: &mut Context<Self>) {
-        let (Some(ix), None) = (self.selected_row(), &self.chosen) else {
+        let (Some(row), None) = (self.selected_row(), &self.chosen) else {
             return;
         };
-        let ix = ix.saturating_add_signed(d).min(self.rows.len() - 1);
-        self.moved_to = Some(self.rows[ix].target.clone());
+        let spots: Vec<usize> = (0..self.rows.len())
+            .filter(|&ix| self.rows[ix].spot().is_some())
+            .collect();
+        let Some(at) = spots.iter().position(|&ix| ix == row) else {
+            return;
+        };
+        self.moved_to = self.rows[spots[at.saturating_add_signed(d).min(spots.len() - 1)]].spot();
         self.show_selected();
         cx.notify();
     }
@@ -481,17 +648,17 @@ impl ReviewPicker {
         match &self.chosen {
             Some(Chosen::Opening(_)) => {}
             Some(Chosen::AskToClone(..)) => self.clone_and_open(window, cx),
-            None => {
-                if let Some(target) = self.selected().cloned() {
-                    self.choose(target, window, cx);
-                }
-            }
+            None => match self.selected_row().and_then(|ix| self.rows[ix].spot()) {
+                Some(Spot::Review(target)) => self.choose(target, window, cx),
+                Some(Spot::NotCloned) => self.toggle_not_cloned(cx),
+                None => {}
+            },
         }
     }
 
     /// Open a review as `bs <url>` does, or come to its window if it is open.
     fn choose(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        self.moved_to = Some(target.clone());
+        self.moved_to = Some(Spot::Review(target.clone()));
         self.open_error = None;
         self.chosen = Some(Chosen::Opening(
             format!("Opening {}{}…", target.project, target.label()).into(),
@@ -602,8 +769,9 @@ impl ReviewPicker {
             let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |p, cx| p.close_settings(window, cx));
             });
-            let cwd = self.cwd.clone();
-            self.settings = Some(cx.new(|cx| Settings::new(close, section, cwd, &[], window, cx)));
+            let (platform, cwd) = (self.platform.clone(), self.cwd.clone());
+            self.settings =
+                Some(cx.new(|cx| Settings::new(close, section, platform, cwd, &[], window, cx)));
             cx.notify();
         }
     }
@@ -636,64 +804,65 @@ impl ReviewPicker {
 
     // ---------------------------------------------------------------- what it says
 
-    /// What the list shows, a line for each review.
+    /// What the list shows, line by line.
     pub fn lines(&self, cx: &App) -> Vec<String> {
         let notes = |r: &Listed| {
             [
                 (r.draft, " (draft)"),
-                (!self.has_clone(&r.target, cx), " (not cloned)"),
+                (self.lacks_clone(&r.target, cx), " (not cloned)"),
             ]
             .into_iter()
             .filter_map(|(is, note)| is.then_some(note))
             .collect::<String>()
         };
-        self.rows
-            .iter()
-            .map(|r| {
-                format!(
-                    "{}{} {}{}",
-                    r.target.project,
-                    r.target.label(),
-                    r.title,
-                    notes(r)
-                )
-            })
-            .collect()
+        let line = |row: &Row| match row {
+            Row::Cloned => "On this computer".into(),
+            Row::NotCloned { count, open } => format!(
+                "Not cloned: {count}{}",
+                if *open { "" } else { " (closed)" }
+            ),
+            Row::Review(r) => format!(
+                "{}{} {}{}",
+                r.target.project,
+                r.target.label(),
+                r.title,
+                notes(r)
+            ),
+        };
+        self.rows.iter().map(line).collect()
     }
 
     pub fn selected(&self) -> Option<&Target> {
-        self.selected_row().map(|ix| &self.rows[ix].target)
+        match &self.rows[self.selected_row()?] {
+            Row::Review(r) => Some(&r.target),
+            _ => None,
+        }
     }
 
     /// What stands in for the list while it is empty: a heading and, below it, more about it.
-    pub fn placeholder(&self, cx: &App) -> Option<(SharedString, SharedString)> {
-        if self.lacks_projects(cx) {
-            return Some((
-                "Which projects are yours?".into(),
-                "Add the folder you keep your code in to see what’s open there.".into(),
-            ));
-        }
+    pub fn placeholder(&self) -> Option<(SharedString, SharedString)> {
         if !self.rows.is_empty() {
             return None;
         }
-        if self.shown().any(|(_, r)| !r.answer.reviews.is_empty()) {
+        if self.count.1 > 0 {
             return Some(("No reviews match".into(), "".into()));
         }
         if let Some(waiting) = self.waiting_for() {
             return Some(("Looking for reviews…".into(), waiting.into()));
         }
-        let asked: Vec<&str> = self
+        let mut asked: Vec<&str> = self
             .shown()
-            .filter(|(_, r)| r.problem.is_none())
-            .map(|(s, _)| s.host.as_str())
+            .filter(|(_, _, r)| r.problem.is_none())
+            .map(|(s, ..)| s.host.as_str())
             .collect();
+        asked.dedup();
         if asked.is_empty() {
             return Some(("Couldn’t look for reviews".into(), "".into()));
         }
-        let nothing = match self.list {
-            List::ForReview => "Nothing is waiting for your review",
-            List::Mine => "You have nothing open",
-            List::All => "Nothing is open in your projects",
+        let nothing = match self.tab {
+            Tab::ForReview => "Nothing is waiting for your review",
+            Tab::Mine => "You have nothing open",
+            Tab::All => "Nothing is open in your projects",
         };
         Some((nothing.into(), format!("On {}", asked.join(" and ")).into()))
     }
@@ -721,7 +890,7 @@ impl ReviewPicker {
                 _ => format!("For {reviews}, sign in with `{cli} auth login`."),
             });
         }
-        if self.list == List::All && self.finding.is_empty() && !self.services.is_empty() {
+        if self.tab == Tab::All && self.finding.is_empty() && !self.services.is_empty() {
             let hosts: BTreeSet<&str> = projects::get(cx)
                 .names()
                 .map(|(host, _)| host)
@@ -729,7 +898,7 @@ impl ReviewPicker {
                 .collect();
             out.extend(hosts.into_iter().map(|host| format!("Some of your projects are on {host}. Sign in there with `{} auth login --hostname {host}`.", program(cli::kind_for_host(host)))));
         }
-        for (s, reviews) in self.shown() {
+        for (s, list, reviews) in self.shown() {
             let cli = program(s.kind);
             match &reviews.problem {
                 Some(Problem::NotInstalled) => {
@@ -750,10 +919,13 @@ impl ReviewPicker {
                 out.push(format!(
                     "{} has more than these: the list has {}.",
                     s.host,
-                    self.list.limits()
+                    list.limits(s.kind)
                 ));
             }
         }
+        // All asks each service twice, and often both have the same problem.
+        let mut seen = HashSet::new();
+        out.retain(|e| seen.insert(e.clone()));
         out
     }
 
@@ -761,16 +933,21 @@ impl ReviewPicker {
 
     fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let Some(r) = self.rows.get(ix) else {
-            return div().into_any_element();
-        };
         let selected = self.selected_row() == Some(ix);
+        let r = match self.rows.get(ix) {
+            Some(Row::Review(r)) => r,
+            Some(Row::Cloned) => return heading(&p).child("On this computer").into_any_element(),
+            Some(Row::NotCloned { count, open }) => {
+                return self.render_not_cloned(*count, *open, selected, cx);
+            }
+            None => return div().into_any_element(),
+        };
         let badge = Badge::of("open", r.draft, None);
         let target = r.target.clone();
-        let note = if self.has_clone(&r.target, cx) {
-            ""
-        } else {
+        let note = if self.lacks_clone(&r.target, cx) {
             " · not cloned"
+        } else {
+            ""
         };
         let by = if r.author.is_empty() {
             String::new()
@@ -833,13 +1010,48 @@ impl ReviewPicker {
             .into_any_element()
     }
 
+    fn render_not_cloned(
+        &self,
+        count: usize,
+        open: bool,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = palette(cx);
+        let no_folders = projects::get(cx).folders.is_empty();
+        heading(&p)
+            .id("not-cloned")
+            .debug_selector(|| "not-cloned".into())
+            .rounded_md()
+            .cursor_pointer()
+            .when(selected, |d| d.bg(p.highlight))
+            .hover(|s| s.text_color(p.fg))
+            .child(icons::chevron(open, p.muted))
+            .child("Not cloned")
+            .child(div().flex_1().text_color(p.subtle).child(count.to_string()))
+            // Until they say where their clones are, some of these may be among them.
+            .when(no_folders, |d| {
+                d.child(
+                    inline_button("reviews-add", "Add folder of clones…")
+                        .debug_selector(|| "reviews-add".into())
+                        .outline()
+                        .on_click(cx.listener(|p, _, window, cx| {
+                            cx.stop_propagation();
+                            p.add_projects(window, cx)
+                        })),
+                )
+            })
+            .on_click(cx.listener(|p, _, _, cx| p.toggle_not_cloned(cx)))
+            .into_any_element()
+    }
+
     /// The switch between the lists.
     fn render_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let choice = |(ix, list): (usize, List)| {
-            let (id, label, tip) = match list {
-                List::ForReview => ("list-for-review", "For review", "Waiting for your review"),
-                List::Mine => ("list-mine", "Mine", "Opened by you"),
-                List::All => ("list-all", "All", "Everything open in your projects"),
+        let choice = |(ix, tab): (usize, Tab)| {
+            let (id, label, tip) = match tab {
+                Tab::ForReview => ("list-for-review", "For review", "Waiting for your review"),
+                Tab::Mine => ("list-mine", "Mine", "Opened by you"),
+                Tab::All => ("list-all", "All", "Everything open in your projects"),
             };
             let key = if cfg!(target_os = "macos") {
                 "⌘"
@@ -852,14 +1064,14 @@ impl ReviewPicker {
                 icon: None,
                 enabled: true,
                 tip: format!("{tip} ({key}{})", ix + 1).into(),
-                on_click: Box::new(cx.listener(move |p, _, _, cx| p.show_list(list, cx))),
+                on_click: Box::new(cx.listener(move |p, _, _, cx| p.show_tab(tab, cx))),
             }
         };
-        let choices = List::ALL.into_iter().enumerate().map(choice).collect();
+        let choices = Tab::ALL.into_iter().enumerate().map(choice).collect();
         in_title_bar(switch::sliding(
             cx.entity_id(),
             "reviews",
-            self.list as usize,
+            self.tab as usize,
             choices,
             cx,
         ))
@@ -871,19 +1083,18 @@ impl ReviewPicker {
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
         div()
             .relative()
             .size_full()
             .child(
-                uniform_list("reviews", self.rows.len(), move |range, _, cx| {
-                    range
-                        .map(|ix| {
-                            view.update(cx, |p, cx| p.render_row(ix, cx))
-                                .unwrap_or_else(|_| div().into_any_element())
-                        })
-                        .collect::<Vec<_>>()
-                })
+                v_virtual_list(
+                    cx.entity(),
+                    "reviews",
+                    self.heights.clone(),
+                    |p, range: Range<usize>, _, cx| {
+                        range.map(|ix| p.render_row(ix, cx)).collect::<Vec<_>>()
+                    },
+                )
                 .track_scroll(&self.scroll)
                 .size_full(),
             )
@@ -922,6 +1133,17 @@ impl ReviewPicker {
 }
 
 const ROW_HEIGHT: Pixels = px(46.);
+const HEADING_HEIGHT: Pixels = px(30.);
+
+fn heading(p: &Palette) -> Div {
+    h_flex()
+        .w_full()
+        .h(HEADING_HEIGHT)
+        .px_3()
+        .gap_1()
+        .text_size(LABEL_SIZE)
+        .text_color(p.muted)
+}
 
 fn centered() -> Div {
     v_flex()
@@ -937,8 +1159,7 @@ impl Render for ReviewPicker {
         let p = palette(cx);
         let problems = self.problems(cx);
         let waiting = self.waiting_for();
-        let lacks_projects = self.lacks_projects(cx);
-        let content = match (&self.chosen, self.placeholder(cx)) {
+        let content = match (&self.chosen, self.placeholder()) {
             (Some(Chosen::AskToClone(target, _, error)), _) => {
                 self.render_question(target, error.clone(), cx)
             }
@@ -954,27 +1175,34 @@ impl Render for ReviewPicker {
                             .child(more),
                     )
                 })
-                .when(lacks_projects, |d| {
-                    d.child(
-                        div().pt_2().child(
-                            action_button("reviews-add", "Add folder…")
-                                .debug_selector(|| "reviews-add".into())
-                                .primary()
-                                .on_click(
-                                    cx.listener(|p, _, window, cx| p.add_projects(window, cx)),
-                                ),
-                        ),
-                    )
-                })
                 .into_any_element(),
             _ => self.render_list(cx),
         };
-        let all: usize = self.shown().map(|(_, r)| r.answer.reviews.len()).sum();
-        let status: SharedString = match (&self.chosen, &waiting, self.rows.len()) {
+        let (found, all) = self.count;
+        let status: SharedString = match (&self.chosen, &waiting, found) {
             (Some(Chosen::Opening(what)), ..) => what.clone(),
             // With an empty list, its place says so.
             (_, Some(waiting), 1..) => waiting.clone().into(),
             (_, _, 0) => "".into(),
+            (_, _, n)
+                if self
+                    .rows
+                    .iter()
+                    .any(|r| matches!(r, Row::NotCloned { open: false, .. })) =>
+            {
+                let closed: usize = self
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        if let Row::NotCloned { count, .. } = r {
+                            *count
+                        } else {
+                            0
+                        }
+                    })
+                    .sum();
+                format!("{} reviews, and {closed} not cloned", n - closed).into()
+            }
             (_, _, n) if n < all => format!("{n} of {all} reviews").into(),
             (_, _, 1) => "1 review".into(),
             (_, _, n) => format!("{n} reviews").into(),
@@ -999,7 +1227,7 @@ impl Render for ReviewPicker {
                     _ if p.settings.is_some() => {}
                     "1" | "2" | "3" if ev.keystroke.modifiers == Modifiers::secondary_key(cx) => {
                         let ix = ev.keystroke.key.parse::<usize>().map_or(0, |n| n - 1);
-                        p.show_list(List::ALL[ix], cx);
+                        p.show_tab(Tab::ALL[ix], cx);
                         cx.stop_propagation();
                     }
                     "up" => p.move_selection(-1, cx),

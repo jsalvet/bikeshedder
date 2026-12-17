@@ -1,6 +1,7 @@
 //! The settings dialog: its sections on the left, the chosen one on the right. Changes apply
 //! at once and go to the files in `util::config_dir`.
 
+mod disk;
 mod general;
 mod keyboard;
 pub mod projects;
@@ -8,6 +9,8 @@ mod servers;
 
 use super::*;
 use crate::config;
+use crate::forge::listing::Services;
+use disk::Disk;
 use general::General;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -20,6 +23,7 @@ use projects::Projects;
 use servers::Servers;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -27,14 +31,16 @@ pub enum Section {
     Projects,
     Keyboard,
     Servers,
+    Disk,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, &'static str); 4] = [
+    const ALL: [(Section, &'static str, &'static str); 5] = [
         (Section::General, "section-general", "General"),
         (Section::Projects, "section-projects", "Projects"),
         (Section::Keyboard, "section-keyboard", "Keyboard"),
         (Section::Servers, "section-servers", "Language servers"),
+        (Section::Disk, "section-disk", "Disk space"),
     ];
 }
 
@@ -49,6 +55,7 @@ pub struct Settings {
     projects: Entity<Projects>,
     keyboard: Entity<Keyboard>,
     servers: Entity<Servers>,
+    disk: Entity<Disk>,
     scroll: ScrollHandle,
 }
 
@@ -58,6 +65,7 @@ impl Settings {
     pub fn new(
         close: Close,
         section: Section,
+        platform: Arc<dyn Services>,
         clone: PathBuf,
         files: &[String],
         window: &mut Window,
@@ -71,6 +79,7 @@ impl Settings {
             general: cx.new(|cx| General::new(window, cx)),
             projects: cx.new(Projects::new),
             keyboard: cx.new(|_| Keyboard::new(focus.clone())),
+            disk: cx.new(|_| Disk::new(platform)),
             servers: cx.new(|cx| Servers::new(clone, files, window, cx)),
             focus,
             scroll: ScrollHandle::new(),
@@ -86,8 +95,10 @@ impl Settings {
             Section::Projects => {
                 // Reviews that opened since may have added some.
                 crate::projects::reload(cx);
-                self.projects.update(cx, |s, cx| s.look(cx));
+                crate::projects::rescan(cx);
+                self.projects.update(cx, |s, cx| s.find_missing(cx));
             }
+            Section::Disk => self.disk.update(cx, |d, cx| d.measure(cx)),
             Section::General | Section::Keyboard => {}
         }
         self.scroll = ScrollHandle::new();
@@ -194,6 +205,10 @@ impl Render for Settings {
             Section::Projects => (self.projects.clone().into(), crate::store::path()),
             Section::Keyboard => (self.keyboard.clone().into(), keys::path()),
             Section::Servers => (self.servers.clone().into(), crate::settings::path()),
+            Section::Disk => (
+                self.disk.clone().into(),
+                crate::util::data_dir().join("worktrees"),
+            ),
         };
         let sections = Section::ALL.map(|(section, id, label)| {
             let current = section == self.section;

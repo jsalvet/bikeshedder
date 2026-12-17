@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -11,6 +11,12 @@ pub struct Store {
     /// settings list (see `projects`).
     #[serde(default)]
     pub clones: HashMap<String, PathBuf>,
+    /// Folders the user keeps clones in. What is cloned there joins the projects.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+    /// Projects the user took off the list, with their clones, so `folders` don't bring them back.
+    #[serde(default)]
+    pub removed: BTreeMap<String, PathBuf>,
     /// MR key -> per-MR state
     #[serde(default)]
     pub mrs: HashMap<String, MrState>,
@@ -36,6 +42,12 @@ pub struct Store {
 }
 
 impl Store {
+    /// Put a project on the list, also one that was taken off.
+    pub fn add_clone(&mut self, project: String, clone: PathBuf) {
+        self.removed.remove(&project);
+        self.clones.insert(project, clone);
+    }
+
     /// The saved noise level and the last one other than Off, with their defaults.
     pub fn noise(&self) -> (crate::classify::Level, crate::classify::Level) {
         use crate::classify::Level;
