@@ -77,7 +77,7 @@ impl TestRepo {
 
 /// A gpui test app that shapes text with the platform's real text system and the
 /// installed fonts, so layout, wrapping and hit-testing behave as in the app.
-fn test_app_context() -> TestAppContext {
+pub fn test_app_context() -> TestAppContext {
     #[cfg(target_os = "macos")]
     let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
     // The same text system and fallback font gpui's Linux platform uses.
@@ -94,7 +94,7 @@ fn test_app_context() -> TestAppContext {
 
 /// Tests share process-wide state (`BIKESHEDDER_DATA_DIR`, gpui thread-locals), so they
 /// run one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
+pub static SERIAL: Mutex<()> = Mutex::new(());
 
 /// The review app open on a local commit range.
 pub struct Review {
