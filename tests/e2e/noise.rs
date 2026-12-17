@@ -99,10 +99,12 @@ fn a_block_moved_with_an_edit_shows_the_edit_where_it_went() {
     let at = rows.iter().position(|(f, moved, t)| *f == client && *moved && t.contains("saturating_duration_since(now()))")).expect("the old line, shown in transport.rs");
     assert_eq!(rows[at + 1].0, transport, "{:#?}", &rows[at.saturating_sub(2)..(at + 3).min(rows.len())]);
     assert!(rows[at + 1].2.contains(".filter(|left| !left.is_zero())"));
+    assert_eq!(review.changed_words(), ["+ .filter(|left| !left.is_zero())"], "only the edit made on the way is marked");
     assert!(folds(&review).iter().any(|l| l == "moved from src/client.rs"), "{:?}", folds(&review));
 
     review.keys("secondary-shift-h");
     assert!(review.read_view(|v| !v.rows.iter().any(|r| matches!(r, Row::Line(l) if l.moved_from))), "no borrowed lines with noise shown");
+    assert_eq!(review.changed_words(), [""; 0], "without the old line there is nothing to compare with");
 }
 
 #[test]
