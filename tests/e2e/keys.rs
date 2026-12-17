@@ -1,7 +1,7 @@
 use crate::harness::Review;
 use crate::{feature_repo, long_files_repo};
+use bikeshedder::ui::{FindUsages, GoToDefinition, SearchRepo, keys};
 use gpui_component::WindowExt as _;
-use review::ui::{FindUsages, GoToDefinition, SearchRepo, keys};
 
 fn label(review: &Review, action: &dyn gpui::Action) -> Option<String> {
     review.cx.read(|cx| keys::label(action, cx))

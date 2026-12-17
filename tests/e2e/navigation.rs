@@ -1,6 +1,6 @@
 use crate::harness::{Review, TestRepo};
 use crate::{feature_repo, long_files_repo};
-use review::ui::code_view::{Row, ViewKind};
+use bikeshedder::ui::code_view::{Row, ViewKind};
 
 fn top_row(review: &Review) -> usize {
     review.read_view(|v| v.scroll_top().item_ix)
@@ -73,7 +73,7 @@ fn dragging_the_sidebar_edge_resizes_it_and_remembers_the_width() {
     assert!((after - before - gpui::px(120.)).abs() < gpui::px(4.), "{before:?} -> {after:?}");
     let row = review.bounds("sidebar-changed:a.txt").expect("row is drawn");
     assert!(row.size.width > before, "rows follow the new width");
-    assert_eq!(review::store::Store::load().sidebar_width, Some(f32::from(after)));
+    assert_eq!(bikeshedder::store::Store::load().sidebar_width, Some(f32::from(after)));
 }
 
 #[test]
@@ -195,12 +195,12 @@ fn dragging_the_panel_edge_resizes_it_and_remembers_the_height() {
     review.drag_by("panel-resize", gpui::px(0.), gpui::px(-80.));
     let after = review.read(|app| app.panel_height);
     assert!((after - before - gpui::px(80.)).abs() < gpui::px(4.), "dragging up grows it: {before:?} -> {after:?}");
-    assert_eq!(review::store::Store::load().panel_height, Some(f32::from(after)));
+    assert_eq!(bikeshedder::store::Store::load().panel_height, Some(f32::from(after)));
 }
 
 #[test]
 fn open_file_and_show_in_changes_navigate_without_crashing() {
-    use review::ui::app::LocKind;
+    use bikeshedder::ui::app::LocKind;
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
 
@@ -322,7 +322,7 @@ fn a_sideways_swipe_does_not_scroll_the_text() {
 
 #[test]
 fn swiping_sideways_goes_back_and_forward() {
-    use review::ui::app::LocKind;
+    use bikeshedder::ui::app::LocKind;
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
     let at_file = |r: &Review| matches!(r.read(|app| app.current_loc().kind.clone()), LocKind::File(_));
@@ -340,7 +340,7 @@ fn swiping_sideways_goes_back_and_forward() {
 #[test]
 fn mid_swipe_the_page_follows_the_fingers_and_springs_back() {
     use gpui::{ScrollDelta, ScrollEvent, TouchPhase, point, px};
-    use review::ui::app::LocKind;
+    use bikeshedder::ui::app::LocKind;
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
     review.click("open-file:src/new.rs");

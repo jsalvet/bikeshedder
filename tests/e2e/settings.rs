@@ -2,8 +2,8 @@ use crate::feature_repo;
 use crate::harness::Review;
 use crate::lsp::{go_repo, gopls, status};
 use crate::viewed::Platform;
+use bikeshedder::lsp::Status;
 use gpui_component::ActiveTheme as _;
-use review::lsp::Status;
 
 fn open(review: &mut Review, section: &str) {
     review.click("open-settings");
@@ -66,7 +66,7 @@ fn a_font_is_chosen_from_those_installed() {
     let font = |review: &Review| review.cx.read(|cx| cx.theme().mono_font_family.to_string());
     let before = font(&review);
     let wanted = if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
-    if !review.cx.read(|cx| review::ui::font_installed(wanted, cx)) {
+    if !review.cx.read(|cx| bikeshedder::ui::font_installed(wanted, cx)) {
         return;
     }
     open(&mut review, "section-general");
@@ -87,7 +87,7 @@ fn a_font_is_chosen_from_those_installed() {
 
     // Those that aren't monospaced are there, too.
     let other = if cfg!(target_os = "macos") { "Georgia" } else { "DejaVu Serif" };
-    if review.cx.read(|cx| review::ui::font_installed(other, cx)) {
+    if review.cx.read(|cx| bikeshedder::ui::font_installed(other, cx)) {
         review.click("code-font");
         review.type_text(other);
         review.keys("enter");
@@ -197,7 +197,7 @@ fn clicking_an_install_command_copies_it() {
     open(&mut review, "section-servers");
     // The repository has Rust files, so that is listed whether or not its server is installed.
     assert!(review.bounds("server-row:rust").is_some());
-    let servers = review::lsp::SERVERS;
+    let servers = bikeshedder::lsp::SERVERS;
     // Those that aren't installed here are listed once asked for, after looking for all.
     let mut done = false;
     for _ in 0..500 {

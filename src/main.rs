@@ -1,9 +1,9 @@
 use anyhow::{Context as _, Result, anyhow};
+use bikeshedder::cli::{self, Arg, Target};
+use bikeshedder::ui::app::ReviewApp;
+use bikeshedder::{forge, git, session, util};
 use gpui::*;
 use gpui_component::Root;
-use review::cli::{self, Arg, Target};
-use review::ui::app::ReviewApp;
-use review::{forge, git, session, util};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ fn run() -> Result<()> {
         }
         Some("--cleanup") => return cleanup(),
         Some("--keys") => {
-            let keys = review::ui::keys::Keymap::load();
+            let keys = bikeshedder::ui::keys::Keymap::load();
             for problem in &keys.problems {
                 eprintln!("bs: {problem}");
             }
@@ -98,10 +98,10 @@ fn target_from_repo(cwd: &std::path::Path, number: u64) -> Result<Target> {
 }
 
 /// Whether to run without showing anything: the `dev` feature's script runner
-/// (`REVIEW_SCRIPT`) works offscreen, so its runs stay out of sight unless
-/// `REVIEW_SHOW=1` asks to watch them.
+/// (`BIKESHEDDER_SCRIPT`) works offscreen, so its runs stay out of sight unless
+/// `BIKESHEDDER_SHOW=1` asks to watch them.
 fn headless() -> bool {
-    cfg!(feature = "dev") && std::env::var_os("REVIEW_SCRIPT").is_some() && std::env::var_os("REVIEW_SHOW").is_none_or(|v| v == "0")
+    cfg!(feature = "dev") && std::env::var_os("BIKESHEDDER_SCRIPT").is_some() && std::env::var_os("BIKESHEDDER_SHOW").is_none_or(|v| v == "0")
 }
 
 /// Give the Dock and the app switcher our icon. A bare binary has no bundle to
@@ -118,14 +118,14 @@ fn set_dock_icon() {
 
 fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<UnixListener>, sock: PathBuf) {
     let headless = headless();
-    let mut app = gpui_platform::application().with_assets(review::ui::icons::Assets);
+    let mut app = gpui_platform::application().with_assets(bikeshedder::ui::icons::Assets);
     if headless {
         // No Dock icon or menu bar on macOS; the window below stays hidden.
         app = app.with_windowing(WindowingRequest::Headless);
     }
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
-        review::ui::init(cx);
+        bikeshedder::ui::init(cx);
         let title = format!("{} {} — Bikeshedder", target.project.rsplit('/').next().unwrap_or(&target.project), target.label());
         let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
         let opts = WindowOptions {
@@ -145,7 +145,7 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
         // gpui 0.3 opens windows asynchronously: everything that needs the
         // handle runs once the open task resolves.
         let open = cx.open_window(opts, move |window, cx| {
-            review::ui::sync_theme(window, cx);
+            bikeshedder::ui::sync_theme(window, cx);
             let view = cx.new(|cx| ReviewApp::new(target.clone(), forge.clone(), clone.clone(), window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
         });
@@ -161,7 +161,7 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
                 let _ = cx.update(|cx| {
                     let app = window.update(cx, |root, _, _| root.view().clone().downcast::<ReviewApp>().ok().map(|e| e.downgrade())).ok().flatten();
                     if let Some(app) = app {
-                        review::ui::dev::run_script(window.into(), app, cx);
+                        bikeshedder::ui::dev::run_script(window.into(), app, cx);
                     }
                 });
             }

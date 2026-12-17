@@ -4,11 +4,11 @@
 //! cargo run --release --example lsp_check -- <clone> <extension> [calls]
 //!
 //! The last few commits that touch the language stand in for the change under review. Set
-//! `REVIEW_DATA_DIR` to keep the worktree away from the app's own.
+//! `BIKESHEDDER_DATA_DIR` to keep the worktree away from the app's own.
 
+use bikeshedder::git;
+use bikeshedder::lsp::{Location, LspClient, Project, Server, Status};
 use futures::executor::block_on;
-use review::git;
-use review::lsp::{Location, LspClient, Project, Server, Status};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,7 @@ fn main() {
     let wanted: usize = args.get(3).map_or(30, |n| n.parse().unwrap());
     let name = main.file_name().unwrap().to_string_lossy().into_owned();
 
-    let root = review::util::data_dir().join("worktrees").join(&name);
+    let root = bikeshedder::util::data_dir().join("worktrees").join(&name);
     let head = git::git(&main, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
     git::ensure_worktree(&main, &root, &head).unwrap();
     let files = Arc::new(git::ls_files(&root).unwrap());

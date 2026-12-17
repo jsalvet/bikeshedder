@@ -21,7 +21,7 @@ use gpui::{Action, App, Hsla, KeyBinding, KeyBindingContextPredicate, SharedStri
 use gpui_component::ActiveTheme as _;
 
 actions!(
-    review,
+    bikeshedder,
     [
         GoBack,
         GoForward,
@@ -293,7 +293,7 @@ pub fn default_code_font(cx: &App) -> Option<SharedString> {
 /// Whether there is such a font family: one there isn't resolves to the text system's fallback.
 pub fn font_installed(family: &str, cx: &App) -> bool {
     let ts = cx.text_system();
-    ts.resolve_font(&gpui::font(family.to_string())) != ts.resolve_font(&gpui::font("review-font-that-is-not-installed"))
+    ts.resolve_font(&gpui::font(family.to_string())) != ts.resolve_font(&gpui::font("bikeshedder-font-that-is-not-installed"))
 }
 
 /// A list as its scrollbar sees it. Rows not drawn yet only have an estimated height, so the
