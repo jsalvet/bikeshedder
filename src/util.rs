@@ -103,6 +103,16 @@ pub fn data_dir() -> std::path::PathBuf {
     if old.is_dir() { old } else { base.join("bikeshedder") }
 }
 
+/// Directory for the files the user writes to configure the tool.
+pub fn config_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("REVIEW_CONFIG_DIR") {
+        return dir.into();
+    }
+    // `~/.config` on macOS too, where people keep the configuration of their command-line tools.
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    base.or_else(|| dirs::home_dir().map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("bikeshedder")
+}
+
 /// Simple stable hash for building file names from keys.
 pub fn short_hash(s: &str) -> String {
     use std::hash::{Hash, Hasher};

@@ -466,6 +466,7 @@ impl Forge for GitHub {
                 pipeline_status,
                 approved_by: approved.into_iter().map(|(_, u)| u).collect(),
                 head_ref: self.target.head_ref(),
+                fork: is_fork(&pr["head"]["repo"]["id"], &pr["base"]["repo"]["id"]),
             },
             versions: vec![],
             discussions,

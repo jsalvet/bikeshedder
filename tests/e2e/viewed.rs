@@ -61,11 +61,13 @@ use std::sync::{Arc, Mutex};
 
 /// The platform's side of the viewed marks, shared with a test.
 #[derive(Clone, Default)]
-struct Platform {
+pub struct Platform {
     viewed: Arc<Mutex<HashMap<String, bool>>>,
     saves: Arc<Mutex<Vec<(String, bool)>>>,
     /// Marks the next load or refresh answers with instead, as if read before a save.
     stale: Arc<Mutex<Option<HashMap<String, bool>>>>,
+    /// Who opened the change from their fork, if it comes from one.
+    fork_of: Option<String>,
 }
 
 impl Platform {
@@ -77,7 +79,11 @@ impl Platform {
     fn set(&self, path: &str, viewed: bool) {
         self.viewed.lock().unwrap().insert(path.into(), viewed);
     }
-    fn forge(&self) -> impl FnOnce(LocalForge) -> Arc<dyn Forge> {
+    /// A change that `author` opened from their fork.
+    pub fn fork_of(author: &str) -> Self {
+        Self { fork_of: Some(author.into()), ..Self::default() }
+    }
+    pub fn forge(&self) -> impl FnOnce(LocalForge) -> Arc<dyn Forge> + use<> {
         let p = self.clone();
         move |inner| Arc::new(SyncingForge { inner, platform: p })
     }
@@ -92,6 +98,10 @@ struct SyncingForge {
 impl SyncingForge {
     fn with_viewed(&self, mut snap: Snapshot) -> Snapshot {
         let stale = self.platform.stale.lock().unwrap().take();
+        if let Some(author) = &self.platform.fork_of {
+            snap.info.fork = true;
+            snap.info.author.username = author.clone();
+        }
         snap.viewed = Some(stale.unwrap_or_else(|| self.platform.viewed.lock().unwrap().clone()));
         snap
     }

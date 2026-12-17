@@ -66,6 +66,11 @@ impl Picker {
             .collect()
     }
 
+    /// What is typed in the search field.
+    pub fn query(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
+    }
+
     pub fn set_query(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |i, cx| i.set_value(q.to_string(), window, cx));
         self.update_query(cx);
