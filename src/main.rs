@@ -20,7 +20,8 @@ GitHub PR URL from anywhere. Uses your existing `glab` / `gh` login.";
 const LOCAL_HOST: &str = "local";
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // gpui warns about each font that isn't installed, which is how we find out which ones are.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
     if let Err(e) = run() {
         eprintln!("bs: {e:#}");
         std::process::exit(1);
@@ -151,7 +152,14 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
             cx.activate(true);
         }
         cx.spawn(async move |cx| {
-            let window = open.await.expect("failed to open window");
+            let window = match open.await {
+                Ok(window) => window,
+                Err(e) => {
+                    // Such as over SSH, where there is no desktop to show it on.
+                    eprintln!("bs: could not open a window: {e:#}");
+                    std::process::exit(1);
+                }
+            };
             #[cfg(feature = "dev")]
             {
                 let _ = cx.update(|cx| {
