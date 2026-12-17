@@ -30,6 +30,18 @@ fn the_jetbrains_layout_moves_the_shortcuts_and_their_labels() {
 }
 
 #[test]
+fn the_jetbrains_layout_compares_the_next_file_with_its_keys() {
+    let repo = long_files_repo();
+    let mut review = Review::open_with_keys(&repo, "main", "feature", "layout = 'jetbrains'");
+    let (next, previous) = if cfg!(target_os = "macos") { ("ctrl-shift-right", "ctrl-shift-left") } else { ("alt-shift-right", "alt-shift-left") };
+    review.keys(next);
+    review.keys(next);
+    assert_eq!(scrolled(&review).0, review.header_row("b.txt"));
+    review.keys(previous);
+    assert_eq!(scrolled(&review).0, review.header_row("a.txt"));
+}
+
+#[test]
 fn own_shortcuts_can_be_plain_keys_and_sequences() {
     let repo = feature_repo();
     let mut review = Review::open_with_keys(&repo, "main", "feature", "[keys]\ntoggle-sidebar = 'g s'\ntoggle-panel = 'p'\nfind-usages = []\ngo-to-file = 'o'");

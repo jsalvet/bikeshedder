@@ -24,7 +24,8 @@ const fn per_os(mac: &'static [&'static str], linux: &'static [&'static str]) ->
     Keys { mac, linux }
 }
 
-/// An action that keys can run.
+/// An action that keys can run. The JetBrains keys are those of the "macOS" and "Windows"
+/// keymaps in JetBrains/intellij-community, under platform/platform-resources/src/keymaps.
 struct Command {
     /// What `keys.toml` calls it.
     name: &'static str,
@@ -60,6 +61,7 @@ const COMMANDS: &[Command] = &[
         action: || Box::new(GoBack),
         // As in the platform's browsers and in VS Code. In a text field, ⌘← moves the cursor instead.
         vscode: per_os(&["cmd-left", "cmd-[", "ctrl--"], &["alt-left", "ctrl-[", "ctrl-alt--", "ctrl--"]),
+        // GNOME takes Ctrl+Alt+← for itself.
         jetbrains: Some(per_os(&["cmd-[", "cmd-alt-left"], &["ctrl-alt-left", "alt-left"])),
         vim: Some(per_os(&["ctrl-o", "cmd-left", "cmd-["], &["ctrl-o", "alt-left"])),
     },
@@ -77,7 +79,8 @@ const COMMANDS: &[Command] = &[
         about: "Next changed file",
         action: || Box::new(NextFile),
         vscode: both(&["alt-down"]),
-        jetbrains: None,
+        // "Compare Next File" in the diff viewer.
+        jetbrains: Some(per_os(&["ctrl-shift-right", "alt-down"], &["alt-shift-right", "alt-down"])),
         vim: Some(both(&["] f", "alt-down"])),
     },
     Command {
@@ -85,7 +88,7 @@ const COMMANDS: &[Command] = &[
         about: "Previous changed file",
         action: || Box::new(PrevFile),
         vscode: both(&["alt-up"]),
-        jetbrains: None,
+        jetbrains: Some(per_os(&["ctrl-shift-left", "alt-up"], &["alt-shift-left", "alt-up"])),
         vim: Some(both(&["[ f", "alt-up"])),
     },
     Command {
@@ -165,7 +168,7 @@ const COMMANDS: &[Command] = &[
         about: "Refresh comments",
         action: || Box::new(Refresh),
         vscode: both(&["secondary-r"]),
-        jetbrains: None,
+        jetbrains: Some(per_os(&["cmd-r"], &["ctrl-f5"])),
         vim: None,
     },
     Command {
@@ -770,6 +773,8 @@ mod tests {
         assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Linux), "go-to-file"), ["ctrl-shift-n"]);
         assert_eq!(keys(&Keymap::parse("layout = 'vim'", Linux), "go-back"), ["ctrl-o", "alt-left"]);
         assert_eq!(keys(&Keymap::parse("layout = 'vim'", Mac), "go-to-file"), ["cmd-p"]);
+        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Mac), "next-file"), ["ctrl-shift-right", "alt-down"]);
+        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Linux), "refresh"), ["ctrl-f5"]);
         // What JetBrains IDEs have no key for stays as it is.
         assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Mac), "toggle-noise"), ["cmd-shift-h"]);
     }
