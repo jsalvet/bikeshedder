@@ -2,6 +2,9 @@
 
 use anyhow::{Result, anyhow, bail};
 
+/// Host name `--local` reviews are keyed under (also the first part of their worktree path).
+pub const LOCAL_HOST: &str = "local";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ForgeKind {
     GitLab,
