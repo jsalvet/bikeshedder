@@ -141,9 +141,15 @@ On macOS or Linux, you can also build it with Cargo. On Debian or Ubuntu, first 
 cargo install bikeshedder --locked
 ```
 
-On Windows 10 or 11, download `bikeshedder-<version>-x86_64-pc-windows-msvc.zip` from the
-[latest release](https://github.com/jsalvet/bikeshedder/releases/latest) and put `bs.exe` in a folder
-on your `PATH`. To build it with the same Cargo command instead, first install the
+On Windows 10 or 11, run this in PowerShell. Run it again to update.
+
+```powershell
+irm https://bikeshedder.app/install.ps1 | iex
+```
+
+It installs `bs` for your user account from the
+[latest release](https://github.com/jsalvet/bikeshedder/releases/latest), which also has the zip.
+To build it with Cargo instead, first install the
 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
 **Desktop development with C++**.
 

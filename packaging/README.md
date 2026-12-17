@@ -12,6 +12,8 @@ Windows and macOS, then publishes in this order:
 
 1. The crate on crates.io, which can't be undone.
 2. A GitHub release with macOS, Linux and Windows binaries and generated notes.
+   `https://bikeshedder.app/install.ps1` installs from it: it finds the Windows zip by its name in
+   `SHA256SUMS`.
 3. The formula in [jsalvet/homebrew-tap](https://github.com/jsalvet/homebrew-tap), made from
    [the template here](homebrew/bikeshedder.rb).
 
