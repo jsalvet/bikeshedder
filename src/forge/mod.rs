@@ -3,6 +3,7 @@
 
 pub mod github;
 pub mod gitlab;
+pub mod listing;
 pub mod local;
 
 use crate::cli::{ForgeKind, Target};

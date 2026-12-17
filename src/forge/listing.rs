@@ -1,0 +1,679 @@
+//! Lists of reviews to pick from, on every service the user is signed in to. Unlike a `Forge`,
+//! this isn't tied to one review.
+
+use super::{Forge, parse_time, s};
+use crate::cli::{ForgeKind, Target};
+use crate::util::run_output;
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub target: Target,
+    pub title: String,
+    /// Login of who opened it; empty when their account is gone.
+    pub author: String,
+    pub created_at: DateTime<Utc>,
+    pub draft: bool,
+}
+
+/// What one service answered.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub reviews: Vec<Listed>,
+    /// There are more than it lists at once.
+    pub more: bool,
+    /// What it said about those it left out, such as of an organization that wants another login.
+    pub partial: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// There is no `gh` or `glab`.
+    NotInstalled,
+    SignedOut,
+    Unreachable,
+    Other(String),
+}
+
+pub trait Services: Send + Sync {
+    /// The hosts of a kind that the user is signed in to.
+    fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem>;
+    /// A list of reviews there. `here`: the projects on that host of the clone the user is in.
+    fn list(
+        &self,
+        list: List,
+        kind: ForgeKind,
+        host: &str,
+        here: &[String],
+    ) -> Result<Answer, Problem>;
+    fn connect(&self, target: &Target) -> Arc<dyn Forge> {
+        super::connect(target)
+    }
+}
+
+/// The program that talks to a kind of service.
+pub fn program(kind: ForgeKind) -> &'static str {
+    match kind {
+        ForgeKind::GitHub => "gh",
+        ForgeKind::GitLab => "glab",
+    }
+}
+
+/// Which reviews to list. All are open ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum List {
+    /// Those waiting for the user's review.
+    ForReview,
+    /// Those the user opened.
+    Mine,
+    /// Those in the user's projects, and in the one of the clone they are in.
+    All,
+}
+
+impl List {
+    pub const ALL: [List; 3] = [List::ForReview, List::Mine, List::All];
+
+    /// What is missing when a service has more than it lists at once.
+    pub fn limits(self, kind: ForgeKind) -> String {
+        match (self, kind) {
+            (List::All, ForgeKind::GitHub) => format!(
+                "the newest {GITHUB_PER_PROJECT} of each of your {LIMIT} most active repositories"
+            ),
+            (List::All, ForgeKind::GitLab) => {
+                format!("the newest {LIMIT} of each of your {LIMIT} most active projects")
+            }
+            _ => format!("the newest {LIMIT}"),
+        }
+    }
+}
+
+/// The most that both services give at once.
+const LIMIT: usize = 100;
+/// GitHub runs out of time with more, in an organization with large repositories.
+const GITHUB_PER_PROJECT: usize = 30;
+
+/// The query for a list. It calls every list of reviews in it `list`, and the projects of the
+/// clone the user is in (`here`) `here0` and so on, for `parse` to find.
+fn github_query(list: List, here: &[String]) -> String {
+    let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt author { login } repository { nameWithOwner } } }";
+    let search = |who: &str| {
+        format!(
+            "query {{ list: search(type: ISSUE, first: {LIMIT}, query: \"is:pr is:open archived:false {who} sort:created-desc\") {{ {reviews} }} }}"
+        )
+    };
+    match list {
+        // Includes requests to the user's teams, and leaves out reviews they have since given.
+        List::ForReview => search("review-requested:@me"),
+        List::Mine => search("author:@me"),
+        List::All => {
+            let list = |first: usize| {
+                format!(
+                    "list: pullRequests(states: OPEN, first: {first}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ {reviews} }}"
+                )
+            };
+            let who = "[OWNER, COLLABORATOR, ORGANIZATION_MEMBER]";
+            let projects = format!(
+                "viewer {{ projects: repositories(first: {LIMIT}, affiliations: {who}, ownerAffiliations: {who}, orderBy: {{field: PUSHED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ isArchived {} }} }} }}",
+                list(GITHUB_PER_PROJECT)
+            );
+            let here = here
+                .iter()
+                .filter_map(|p| p.split_once('/'))
+                .enumerate()
+                .map(|(i, (owner, name))| {
+                    format!(
+                        " here{i}: repository(owner: {}, name: {}) {{ {} }}",
+                        quoted(owner),
+                        quoted(name),
+                        list(LIMIT)
+                    )
+                });
+            format!("query {{ {projects}{} }}", here.collect::<String>())
+        }
+    }
+}
+
+/// See `github_query`. Being a reviewer outlasts the review on GitLab, so `states` asks for those
+/// still to do, as its own "Review requested" list does. Older versions don't know that argument.
+fn gitlab_query(list: List, here: &[String], states: bool) -> String {
+    let reviews = "pageInfo { hasNextPage } nodes { iid title draft createdAt author { username } project { fullPath } }";
+    let args = format!("state: opened, sort: CREATED_DESC, first: {LIMIT}");
+    match list {
+        List::ForReview => {
+            let states = if states {
+                ", reviewStates: [UNREVIEWED, REVIEW_STARTED, UNAPPROVED]"
+            } else {
+                ""
+            };
+            format!(
+                "query {{ currentUser {{ list: reviewRequestedMergeRequests({args}{states}) {{ {reviews} }} }} }}"
+            )
+        }
+        List::Mine => format!(
+            "query {{ currentUser {{ list: authoredMergeRequests({args}) {{ {reviews} }} }} }}"
+        ),
+        List::All => {
+            let list = format!("list: mergeRequests({args}) {{ {reviews} }}");
+            let here = here.iter().enumerate().map(|(i, path)| {
+                format!(" here{i}: project(fullPath: {}) {{ {list} }}", quoted(path))
+            });
+            format!(
+                "query {{ currentUser {{ username }} projects(membership: true, sort: \"latest_activity_desc\", first: {LIMIT}) {{ pageInfo {{ hasNextPage }} nodes {{ archived {list} }} }}{} }}",
+                here.collect::<String>()
+            )
+        }
+    }
+}
+
+/// A string in a query. JSON writes them as GraphQL does.
+fn quoted(text: &str) -> String {
+    Value::from(text).to_string()
+}
+
+/// The real ones, through `gh` and `glab`.
+pub struct Cli;
+
+impl Services for Cli {
+    fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem> {
+        // The text rather than JSON, which older versions don't have. They exit with an error when
+        // any host has a problem, and have moved the text between stdout and stderr.
+        let status = |args: &[&str]| run(kind, args).map(|o| o.stdout + "\n" + &o.stderr);
+        let text = match kind {
+            ForgeKind::GitHub => status(&["auth", "status"])?,
+            ForgeKind::GitLab => {
+                // Without `--all`, newer versions check only the host of the current folder.
+                let text = status(&["auth", "status", "--all"])?;
+                if text.contains("nknown flag") {
+                    status(&["auth", "status"])?
+                } else {
+                    text
+                }
+            }
+        };
+        Ok(parse_hosts(&text))
+    }
+
+    fn list(
+        &self,
+        list: List,
+        kind: ForgeKind,
+        host: &str,
+        here: &[String],
+    ) -> Result<Answer, Problem> {
+        let ask = |query: String| {
+            run(
+                kind,
+                &[
+                    "api",
+                    "--hostname",
+                    host,
+                    "graphql",
+                    "-f",
+                    &format!("query={query}"),
+                ],
+            )
+        };
+        match kind {
+            ForgeKind::GitHub => parse_github(host, &ask(github_query(list, here))?),
+            ForgeKind::GitLab => {
+                let mut out = ask(gitlab_query(list, here, true))?;
+                if out.stdout.contains("\"errors\"") && out.stdout.contains("reviewStates") {
+                    out = ask(gitlab_query(list, here, false))?;
+                }
+                parse_gitlab(host, &out)
+            }
+        }
+    }
+}
+
+struct Output {
+    stdout: String,
+    stderr: String,
+}
+
+fn run(kind: ForgeKind, args: &[&str]) -> Result<Output, Problem> {
+    match run_output(program(kind), args) {
+        Ok(o) => Ok(Output {
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }),
+        Err(e)
+            if e.chain().any(|c| {
+                c.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            }) =>
+        {
+            Err(Problem::NotInstalled)
+        }
+        Err(e) => Err(Problem::Other(format!("{e:#}"))),
+    }
+}
+
+/// The hosts in the output of `gh auth status` or `glab auth status`: a line for each, with what
+/// there is to say about it indented below. One without a token isn't signed in to: `glab` lists
+/// gitlab.com even if it was never used. One whose token was refused, or that can't be reached,
+/// counts: asking it says what is wrong.
+fn parse_hosts(text: &str) -> Vec<String> {
+    let mut hosts: Vec<(String, bool)> = vec![];
+    for line in text.lines() {
+        let name = line.trim_end();
+        if name.starts_with(char::is_alphanumeric) && !name.contains(char::is_whitespace) {
+            hosts.push((name.to_string(), true));
+        } else if line.starts_with(char::is_whitespace) && line.to_lowercase().contains("no token")
+        {
+            if let Some((_, signed_in)) = hosts.last_mut() {
+                *signed_in = false;
+            }
+        }
+    }
+    hosts
+        .into_iter()
+        .filter(|(_, signed_in)| *signed_in)
+        .map(|(host, _)| host)
+        .collect()
+}
+
+fn parse_github(host: &str, out: &Output) -> Result<Answer, Problem> {
+    parse(out, |pr| Listed {
+        target: Target {
+            kind: ForgeKind::GitHub,
+            host: host.into(),
+            project: s(&pr["repository"], "nameWithOwner"),
+            number: pr["number"].as_u64().unwrap_or(0),
+        },
+        title: s(pr, "title"),
+        author: s(&pr["author"], "login"),
+        created_at: parse_time(pr["createdAt"].as_str()),
+        draft: pr["isDraft"].as_bool() == Some(true),
+    })
+}
+
+fn parse_gitlab(host: &str, out: &Output) -> Result<Answer, Problem> {
+    parse(out, |mr| Listed {
+        // GitLab writes the number as a string.
+        target: Target {
+            kind: ForgeKind::GitLab,
+            host: host.into(),
+            project: s(&mr["project"], "fullPath"),
+            number: s(mr, "iid").parse().unwrap_or(0),
+        },
+        title: s(mr, "title"),
+        author: s(&mr["author"], "username"),
+        created_at: parse_time(mr["createdAt"].as_str()),
+        draft: mr["draft"].as_bool() == Some(true),
+    })
+}
+
+/// Read every list in the answer. Some can be there along with errors about the rest.
+fn parse(out: &Output, review: impl Fn(&Value) -> Listed) -> Result<Answer, Problem> {
+    let value: Value = serde_json::from_str(&out.stdout).unwrap_or_default();
+    let errors = value["errors"].as_array().into_iter().flatten();
+    // The clone's project may be gone, or only another one's address.
+    let errors: Vec<String> = errors
+        .filter(|e| !e["path"][0].as_str().is_some_and(|p| p.starts_with("here")))
+        .map(|e| s(e, "message"))
+        .collect();
+    let error = (!errors.is_empty()).then(|| errors.join("; "));
+    // GitLab answers with no user, rather than an error, to a token it doesn't accept.
+    if error.is_none()
+        && value
+            .pointer("/data/currentUser")
+            .is_some_and(Value::is_null)
+    {
+        return Err(Problem::SignedOut);
+    }
+    let mut found = Found::default();
+    found.search(&value["data"]);
+    if !found.any {
+        return Err(problem(error.as_deref(), &out.stderr));
+    }
+    let mut seen = HashSet::new();
+    // A node the user may not see comes without its fields. The clone's project can be in twice.
+    let reviews = found
+        .reviews
+        .into_iter()
+        .filter(|n| n.is_object())
+        .map(review)
+        .filter(|r| {
+            r.target.number > 0 && !r.target.project.is_empty() && seen.insert(r.target.clone())
+        })
+        .collect();
+    Ok(Answer {
+        reviews,
+        more: found.more,
+        partial: error,
+    })
+}
+
+#[derive(Default)]
+struct Found<'a> {
+    reviews: Vec<&'a Value>,
+    /// Whether any list or any projects were there, if only empty ones.
+    any: bool,
+    more: bool,
+}
+
+impl<'a> Found<'a> {
+    fn search(&mut self, value: &'a Value) {
+        let Some(fields) = value.as_object() else {
+            return;
+        };
+        if value["archived"] == true || value["isArchived"] == true {
+            return;
+        }
+        for (name, field) in fields {
+            let Some(nodes) = field["nodes"].as_array() else {
+                self.search(field);
+                continue;
+            };
+            self.any = true;
+            self.more |= field["pageInfo"]["hasNextPage"] == true;
+            if name == "list" {
+                self.reviews.extend(nodes);
+            } else {
+                nodes.iter().for_each(|n| self.search(n));
+            }
+        }
+    }
+}
+
+/// What went wrong, from the error in the answer and what the CLI said.
+fn problem(error: Option<&str>, stderr: &str) -> Problem {
+    let said = stderr.to_lowercase();
+    let says = |any: &[&str]| any.iter().any(|s| said.contains(s));
+    if says(&[
+        "http 401",
+        "401 unauthorized",
+        "bad credentials",
+        "auth login",
+    ]) {
+        Problem::SignedOut
+    } else if says(&[
+        "dial tcp",
+        "error connecting to",
+        "no such host",
+        "connection refused",
+        "connection reset",
+        "network is unreachable",
+        "deadline exceeded",
+        "timeout",
+        "timed out",
+    ]) {
+        Problem::Unreachable
+    } else {
+        let line = || {
+            stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && *l != "ERROR")
+        };
+        Problem::Other(
+            error
+                .or_else(line)
+                .unwrap_or("It gave no answer")
+                .to_string(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out(stdout: &str, stderr: &str) -> Output {
+        Output {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn reads_pull_requests() {
+        let answer = parse_github(
+            "github.com",
+            &out(
+                r#"{"data":{"list":{"pageInfo":{"hasNextPage":true},"nodes":[
+                    {"number":128,"title":"Show moved code","isDraft":false,"createdAt":"2026-12-01T10:00:00Z","author":{"login":"ada"},"repository":{"nameWithOwner":"acme/app"}},
+                    {"number":7,"title":"Try it","isDraft":true,"createdAt":"2026-11-01T10:00:00Z","author":null,"repository":{"nameWithOwner":"acme/lib"}}]}}}"#,
+                "",
+            ),
+        )
+        .unwrap();
+        assert!(answer.more);
+        assert_eq!(answer.partial, None);
+        let [a, b] = &answer.reviews[..] else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(a.target.key(), "github.com/acme/app!128");
+        assert_eq!(a.target.kind, ForgeKind::GitHub);
+        assert_eq!(
+            (a.title.as_str(), a.author.as_str(), a.draft),
+            ("Show moved code", "ada", false)
+        );
+        assert_eq!(a.created_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
+        assert_eq!(
+            (b.author.as_str(), b.draft),
+            ("", true),
+            "the author's account is gone"
+        );
+    }
+
+    #[test]
+    fn reads_merge_requests() {
+        let answer = parse_gitlab(
+            "gitlab.example.com",
+            &out(
+                r#"{"data":{"currentUser":{"list":{"pageInfo":{"hasNextPage":false},"nodes":[
+                    {"iid":"42","title":"Draft: Pay out","draft":true,"createdAt":"2026-12-01T10:00:00Z","author":{"username":"bob"},"project":{"fullPath":"group/sub/proj"}}]}}}}"#,
+                "",
+            ),
+        )
+        .unwrap();
+        assert!(!answer.more);
+        assert_eq!(
+            answer.reviews[0].target.key(),
+            "gitlab.example.com/group/sub/proj!42"
+        );
+        assert_eq!(answer.reviews[0].target.kind, ForgeKind::GitLab);
+        assert!(answer.reviews[0].draft);
+    }
+
+    #[test]
+    fn nothing_waiting_is_no_problem() {
+        let answer = parse_github(
+            "github.com",
+            &out(
+                r#"{"data":{"list":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}"#,
+                "",
+            ),
+        )
+        .unwrap();
+        assert_eq!(answer, Answer::default());
+    }
+
+    #[test]
+    fn keeps_what_came_along_with_an_error() {
+        let answer = parse_github(
+            "github.com",
+            &out(
+                r#"{"data":{"list":{"nodes":[null,{},{"number":1,"title":"t","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},
+                    "errors":[{"message":"Resource protected by organization SAML enforcement."}]}"#,
+                "gh: Resource protected by organization SAML enforcement.",
+            ),
+        )
+        .unwrap();
+        assert_eq!(answer.reviews.len(), 1);
+        assert_eq!(
+            answer.partial.as_deref(),
+            Some("Resource protected by organization SAML enforcement.")
+        );
+    }
+
+    #[test]
+    fn reads_the_projects_and_the_clone() {
+        let answer = parse_github(
+            "github.com",
+            &out(
+                r#"{"data":{"viewer":{"projects":{"pageInfo":{"hasNextPage":false},"nodes":[
+                    {"isArchived":false,"list":{"pageInfo":{"hasNextPage":true},"nodes":[{"number":1,"title":"a","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},
+                    {"isArchived":true,"list":{"nodes":[{"number":2,"title":"b","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/old"}}]}}]}},
+                    "here0":{"list":{"nodes":[{"number":1,"title":"a","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}},
+                        {"number":3,"title":"c","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},"here1":null},
+                    "errors":[{"path":["here1"],"message":"Could not resolve to a Repository with the name 'o/gone'."}]}"#,
+                "gh: Could not resolve to a Repository with the name 'o/gone'.",
+            ),
+        )
+        .unwrap();
+        let mut keys: Vec<_> = answer.reviews.iter().map(|r| r.target.key()).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["github.com/o/r!1", "github.com/o/r!3"],
+            "each once, and none of an archived project"
+        );
+        assert!(answer.more);
+        assert_eq!(
+            answer.partial, None,
+            "the clone's address being wrong is no problem"
+        );
+    }
+
+    #[test]
+    fn having_no_projects_is_no_problem() {
+        let nothing = r#"{"data":{"currentUser":{"username":"ada"},"projects":{"pageInfo":{"hasNextPage":false},"nodes":[]},"here0":null}}"#;
+        assert_eq!(
+            parse_gitlab("gitlab.com", &out(nothing, "")),
+            Ok(Answer::default())
+        );
+    }
+
+    #[test]
+    fn asks_about_the_clone_only_for_all() {
+        let here = ["group/sub/proj".to_string(), "a/\"b".to_string()];
+        assert!(
+            gitlab_query(List::All, &here, true)
+                .contains(r#"here0: project(fullPath: "group/sub/proj")"#)
+        );
+        assert!(
+            gitlab_query(List::All, &here, true).contains(r#"here1: project(fullPath: "a/\"b")"#),
+            "quoted"
+        );
+        assert!(
+            github_query(List::All, &here[..1])
+                .contains(r#"here0: repository(owner: "group", name: "sub/proj")"#)
+        );
+        for list in [List::ForReview, List::Mine] {
+            assert!(
+                !github_query(list, &here).contains("here0")
+                    && !gitlab_query(list, &here, true).contains("here0")
+            );
+        }
+        assert!(!gitlab_query(List::ForReview, &[], false).contains("reviewStates"));
+    }
+
+    #[test]
+    fn tells_problems_apart() {
+        let github = |stdout, stderr| parse_github("github.com", &out(stdout, stderr)).unwrap_err();
+        assert_eq!(
+            github(
+                r#"{"message":"Bad credentials","status":"401"}"#,
+                "gh: Bad credentials (HTTP 401)"
+            ),
+            Problem::SignedOut
+        );
+        assert_eq!(
+            github(
+                "",
+                "To get started with GitHub CLI, please run:  gh auth login"
+            ),
+            Problem::SignedOut
+        );
+        assert_eq!(
+            github(
+                "",
+                "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"
+            ),
+            Problem::Unreachable
+        );
+        assert_eq!(
+            github(
+                "",
+                r#"Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host"#
+            ),
+            Problem::Unreachable
+        );
+        assert_eq!(
+            github("", "gh: Something went wrong (HTTP 502)"),
+            Problem::Other("gh: Something went wrong (HTTP 502)".into())
+        );
+        assert_eq!(github("", ""), Problem::Other("It gave no answer".into()));
+
+        let gitlab = |stdout, stderr| parse_gitlab("gitlab.com", &out(stdout, stderr)).unwrap_err();
+        assert_eq!(
+            gitlab(r#"{"data":{"currentUser":null}}"#, ""),
+            Problem::SignedOut
+        );
+        assert_eq!(
+            gitlab(
+                "",
+                "\n   ERROR\n\n  Get \"https://gitlab.com/api/graphql\": context deadline exceeded.\n"
+            ),
+            Problem::Unreachable
+        );
+        assert_eq!(
+            gitlab(
+                r#"{"errors":[{"message":"Query is too complex"}]}"#,
+                "glab: Query is too complex"
+            ),
+            Problem::Other("Query is too complex".into())
+        );
+    }
+
+    #[test]
+    fn finds_the_hosts_of_gh() {
+        let text = "github.com
+  ✓ Logged in to github.com account ada (keyring)
+  - Active account: true
+  - Token: gho_************************************
+
+  ✓ Logged in to github.com account work (keyring)
+  - Active account: false
+
+github.example.com
+  X Failed to log in to github.example.com account ada (keyring)
+  - The token in keyring is invalid.
+";
+        assert_eq!(parse_hosts(text), ["github.com", "github.example.com"]);
+        assert!(
+            parse_hosts(
+                "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn finds_the_hosts_of_glab() {
+        let text = "gitlab.com
+  x gitlab.com: API call failed: 401 Unauthorized
+  ✓ REST API Endpoint: https://gitlab.com/api/v4/
+  ! No token found (checked config file, keyring, and environment variables).
+gitlab.example.com:8443
+  ✓ Logged in to gitlab.example.com:8443 as ada (keyring)
+  ✓ Token found in operating system keyring: **************************
+git.example.org
+  x git.example.org: API call failed: context deadline exceeded
+
+   ERROR
+
+  x could not authenticate to one or more of the configured GitLab instances.
+";
+        assert_eq!(
+            parse_hosts(text),
+            ["gitlab.example.com:8443", "git.example.org"]
+        );
+    }
+}
