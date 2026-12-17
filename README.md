@@ -91,8 +91,7 @@ To use another copy of a server, set its variable to the executable's path:
 `BIKESHEDDER_RUST_ANALYZER`, `BIKESHEDDER_GOPLS`, `BIKESHEDDER_TYPESCRIPT_LSP`,
 `BIKESHEDDER_PYTHON_LSP`, `BIKESHEDDER_CLANGD`, `BIKESHEDDER_SOURCEKIT_LSP`,
 `BIKESHEDDER_CSHARP_LSP`, `BIKESHEDDER_JDTLS`, `BIKESHEDDER_KOTLIN_LSP`,
-`BIKESHEDDER_RUBY_LSP`, `BIKESHEDDER_PHP_LSP` or `BIKESHEDDER_DART`. The names from
-version 0.1.2 and before, such as `REVIEW_GOPLS`, still work.
+`BIKESHEDDER_RUBY_LSP`, `BIKESHEDDER_PHP_LSP` or `BIKESHEDDER_DART`.
 
 </details>
 
@@ -201,10 +200,6 @@ For GitLab, the app remembers it locally.
 
 Reopening a review reuses its worktree and build outputs. On macOS, the worktrees
 live under `~/Library/Application Support/bikeshedder/worktrees/`.
-
-Versions up to 0.1.2 may have kept them in `review-tool` instead of `bikeshedder`. The
-first start of a newer version moves that folder and updates the links in your
-repositories, once no review is open in an older version.
 
 Run `bs --cleanup` to remove worktrees for merged or closed requests.
 It keeps local reviews and lists their paths.
@@ -373,7 +368,6 @@ Set `BIKESHEDDER_SHOW=1` to watch a run. Toggle frame timings with ⌘⌥⇧P.
 
 Use `BIKESHEDDER_DATA_DIR` to relocate app state, `BIKESHEDDER_CONFIG_DIR` to relocate the
 settings and `BIKESHEDDER_LOCAL_DB` to set the file where local reviews store comments.
-`REVIEW_DATA_DIR` and `REVIEW_LOCAL_DB`, the old names, still work.
 
 </details>
 

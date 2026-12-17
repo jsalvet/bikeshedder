@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result, anyhow};
 use bikeshedder::cli::{self, Arg, Target};
 use bikeshedder::ui::app::ReviewApp;
-use bikeshedder::{forge, git, old_name, session, util};
+use bikeshedder::{forge, git, session, util};
 use gpui::*;
 use gpui_component::Root;
 use std::io::{BufRead, BufReader, Write};
@@ -40,10 +40,7 @@ fn run() -> Result<()> {
             println!("bs {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Some("--cleanup") => {
-            old_name::move_data();
-            return cleanup();
-        }
+        Some("--cleanup") => return cleanup(),
         Some("--keys") => {
             let keys = bikeshedder::ui::keys::Keymap::load();
             for problem in &keys.problems {
@@ -54,8 +51,6 @@ fn run() -> Result<()> {
         }
         _ => {}
     }
-    // Before anything reads the data folder, or finds out where it is.
-    old_name::move_data();
     let cwd = std::env::current_dir()?;
     if args[0] == "--local" {
         let range = args.get(1).ok_or_else(|| anyhow!("usage: bs --local <base>..<head>"))?;
@@ -178,10 +173,7 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
                     for stream in listener.incoming().flatten() {
                         let mut line = String::new();
                         let _ = BufReader::new(stream).read_line(&mut line);
-                        // `old_name::move_data` connects only to see whether a window is open.
-                        if line == "focus\n" {
-                            let _ = tx.unbounded_send(());
-                        }
+                        let _ = tx.unbounded_send(());
                     }
                 });
                 use futures::StreamExt as _;
@@ -213,7 +205,9 @@ fn cleanup() -> Result<()> {
     let root = util::data_dir().join("worktrees");
     let mut removed = 0;
     let mut local = vec![];
-    for dir in git::worktrees_in(&root) {
+    let mut dirs = vec![];
+    collect_worktrees(&root, &mut dirs);
+    for dir in dirs {
         let rel = dir.strip_prefix(&root).unwrap_or(&dir).to_string_lossy().into_owned();
         let mut parts: Vec<&str> = rel.split('/').collect();
         let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else { continue };
@@ -256,4 +250,18 @@ fn cleanup() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn collect_worktrees(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    if dir.join(".git").exists() {
+        out.push(dir.to_path_buf());
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                collect_worktrees(&e.path(), out);
+            }
+        }
+    }
 }

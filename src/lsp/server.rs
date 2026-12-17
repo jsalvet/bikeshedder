@@ -355,15 +355,18 @@ impl Server {
         names.join(", ")
     }
 
-    /// The program its environment variable names, which goes before the settings, and what
-    /// that variable is called.
-    pub fn env_path(&self) -> Option<(PathBuf, String)> {
-        crate::util::env_var(self.env).filter(|(_, p)| !p.is_empty()).map(|(name, p)| (p.into(), name))
+    /// The program its environment variable names, which goes before the settings.
+    pub fn env_path(&self) -> Option<PathBuf> {
+        std::env::var_os(self.env).filter(|p| !p.is_empty()).map(PathBuf::from)
     }
 
     /// The command that installs it.
     pub fn install(&self) -> &'static str {
         self.install
+    }
+
+    pub fn env(&self) -> &'static str {
+        self.env
     }
 
     /// Whether any of `files` is in its language.
@@ -423,7 +426,7 @@ impl Server {
                     .output()
                     .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
         };
-        let from_env = self.env_path().map(|(path, variable)| (path, format!(", set by {variable}")));
+        let from_env = self.env_path().map(|path| (path, format!(", set by {}", self.env)));
         if let Some((path, source)) = from_env.or_else(|| Some((project.programs.get(self.key)?.clone(), SET_IN_SETTINGS.to_string()))) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);

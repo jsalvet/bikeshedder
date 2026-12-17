@@ -207,7 +207,7 @@ impl Render for Servers {
             let key = server.key;
             let on = !set.servers_off.contains(key);
             let path = match server.env_path() {
-                Some((path, variable)) => Some(div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{}, set by {variable}", config::shorten(&path))).into_any_element()),
+                Some(path) => Some(div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{}, set by {}", config::shorten(&path), server.env())).into_any_element()),
                 None if self.editing == Some(ix) || !row.saved.is_empty() => {
                     Some(div().debug_selector(move || format!("server-path:{key}")).child(Input::new(&row.path).small().disabled(!on)).into_any_element())
                 }
