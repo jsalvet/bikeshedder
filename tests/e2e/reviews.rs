@@ -822,7 +822,7 @@ fn a_clone_from_elsewhere_can_be_chosen_to_open_a_review() {
 
     picker.click("clone-choose");
     picker.choose(clone.path());
-    let path = clone.path().canonicalize().unwrap();
+    let path = canonicalize(clone.path()).unwrap();
     assert_eq!(
         picker.opened(),
         [("github.com/acme/app!128".to_string(), path)]
