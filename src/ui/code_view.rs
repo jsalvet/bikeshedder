@@ -5,6 +5,7 @@ use super::motion::{self, Ease, Frames, Tween, mix};
 use super::threads::{self, Composer, ComposerTarget};
 use super::*;
 use crate::classify::{self, Category, Reason};
+use crate::words::Changed;
 use crate::diff_model::LineKind;
 use crate::forge::Discussion;
 use crate::search::{SearchOptions, find_in_text};
@@ -50,6 +51,8 @@ pub struct LineRow {
     pub old: Option<u32>,
     pub new: Option<u32>,
     pub text: Text,
+    /// The words that changed within the line.
+    pub changed: Changed,
     /// A removed line of another file (`file`), shown where its block moved to with edits.
     /// It can't take a comment here.
     pub moved_from: bool,
@@ -853,16 +856,21 @@ impl CodeView {
                 // Lines of other files edited on their way here: shown as removed lines just
                 // before the line they became.
                 // The old lines of code moved with edits show where it went only while its source folds.
-                let edits: Vec<&classify::MovedEdit> =
-                    if fold && app.noise >= classify::Level::Mechanical { f.class.moved_edits.iter().filter(|e| e.hunk == hi).collect() } else { vec![] };
+                let edits: Vec<(&classify::MovedEdit, &(Vec<Changed>, Vec<Changed>))> =
+                    if fold && app.noise >= classify::Level::Mechanical { f.class.moved_edits.iter().zip(&f.words.moved).filter(|(e, _)| e.hunk == hi).collect() } else { vec![] };
                 let runs = if fold { classify::fold_runs(&h.lines, reasons, classify::MIN_FOLD, app.noise) } else { vec![] };
-                let runs = classify::split_runs(runs, &edits.iter().map(|e| e.before).collect::<Vec<_>>());
+                let runs = classify::split_runs(runs, &edits.iter().map(|(e, _)| e.before).collect::<Vec<_>>());
+                // A line edited on its way here is compared with the old line shown above it.
+                let changed = |li: usize| {
+                    let moved = edits.iter().find(|(e, _)| e.became.contains(&li)).and_then(|(e, (_, words))| words.get(li - e.became.start));
+                    moved.or_else(|| f.words.hunks.get(hi)?.get(li)).cloned().flatten()
+                };
                 let mut next_edit = 0;
                 let emit = |rows: &mut Vec<Row>, upto: usize, next_edit: &mut usize| {
-                    while let Some(e) = edits.get(*next_edit).filter(|e| e.before <= upto) {
+                    while let Some((e, (words, _))) = edits.get(*next_edit).filter(|(e, _)| e.before <= upto) {
                         if let Some(src) = diff.files.get(e.from_file).and_then(|s| s.diff.hunks.get(e.from_hunk)) {
-                            for l in src.lines.get(e.lines.clone()).unwrap_or(&[]) {
-                                rows.push(Row::Line(LineRow { file: e.from_file, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), moved_from: true }));
+                            for (l, changed) in src.lines.get(e.lines.clone()).unwrap_or(&[]).iter().zip(words) {
+                                rows.push(Row::Line(LineRow { file: e.from_file, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed.clone(), moved_from: true }));
                             }
                         }
                         *next_edit += 1;
@@ -879,7 +887,7 @@ impl CodeView {
                     }
                     for (li, l) in h.lines.iter().enumerate().take(run.start).skip(next) {
                         emit(&mut rows, li, &mut next_edit);
-                        push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), moved_from: false }, &mut placed);
+                        push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed(li), moved_from: false }, &mut placed);
                     }
                     emit(&mut rows, run.start, &mut next_edit);
                     let label = fold_label(&run, &h.lines[run.start..run.end], &reasons[run.start..run.end.min(reasons.len())], f, &diff);
@@ -888,7 +896,7 @@ impl CodeView {
                 }
                 for (li, l) in h.lines.iter().enumerate().skip(next) {
                     emit(&mut rows, li, &mut next_edit);
-                    push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), moved_from: false }, &mut placed);
+                    push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed(li), moved_from: false }, &mut placed);
                 }
                 emit(&mut rows, usize::MAX, &mut next_edit);
                 next_new = if h.new_count == 0 { h.new_start + 1 } else { h.new_start + h.new_count };
@@ -949,7 +957,7 @@ impl CodeView {
         let bottom = bottom.min(count - top);
         let mut line = |rows: &mut Vec<Row>, n: u32, placed: &mut HashSet<String>| {
             let old = (n as i64 + offset).max(1) as u32;
-            push_line(rows, LineRow { file: fi, kind: LineKind::Context, old: Some(old), new: Some(n), text: Text::File(t.clone(), n), moved_from: false }, placed);
+            push_line(rows, LineRow { file: fi, kind: LineKind::Context, old: Some(old), new: Some(n), text: Text::File(t.clone(), n), changed: None, moved_from: false }, placed);
         };
         for n in new_start..new_start + top {
             line(rows, n, placed);
@@ -996,7 +1004,7 @@ impl CodeView {
         rows.push(Row::FileTop);
         for n in 1..=text.line_count() as u32 {
             let kind = if added.contains(&n) { LineKind::Added } else { LineKind::Context };
-            rows.push(Row::Line(LineRow { file: usize::MAX, kind, old: None, new: Some(n), text: Text::File(text.clone(), n), moved_from: false }));
+            rows.push(Row::Line(LineRow { file: usize::MAX, kind, old: None, new: Some(n), text: Text::File(text.clone(), n), changed: None, moved_from: false }));
             if let Some(ids) = on_line.get(&n) {
                 rows.extend(ids.iter().cloned().map(Row::Thread));
             }
@@ -1528,21 +1536,25 @@ impl CodeView {
                 highlights = hl.into_iter().filter(|(r, _)| r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)).collect();
             }
         }
-        // Find matches and the cmd-hover underline are layered on top.
-        let mut overlays: Vec<(Range<usize>, HighlightStyle)> = vec![];
+        // The changed words, find matches and the cmd-hover underline are layered on top, in this order.
+        if let Some(changed) = &l.changed {
+            let style = HighlightStyle { background_color: Some(if l.kind == LineKind::Removed { p.del_word } else { p.add_word }), ..Default::default() };
+            highlights = layer(highlights, changed.iter().map(|r| (r.clone(), style)).collect());
+        }
         if let Some(ms) = self.match_index.get(&ix) {
             let current = self.find.as_ref().and_then(|f| f.matches.get(f.current)).cloned();
-            for r in ms {
+            let style = |r: &Range<usize>| {
                 let is_current = current.as_ref().is_some_and(|(cr, rr)| *cr == ix && rr == r);
-                overlays.push((r.clone(), HighlightStyle { background_color: Some(if is_current { p.search_current } else { p.search }), ..Default::default() }));
-            }
+                HighlightStyle { background_color: Some(if is_current { p.search_current } else { p.search }), ..Default::default() }
+            };
+            highlights = layer(highlights, ms.iter().map(|r| (r.clone(), style(r))).collect());
         }
         if let Some((row, r)) = &self.cmd_word {
             if *row == ix {
-                overlays.push((r.clone(), HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(p.accent), wavy: false }), color: Some(p.accent), ..Default::default() }));
+                let style = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(p.accent), wavy: false }), color: Some(p.accent), ..Default::default() };
+                highlights = layer(highlights, vec![(r.clone(), style)]);
             }
         }
-        let highlights = merge_highlights(highlights, overlays);
 
         let (bg, sign, sign_color) = match l.kind {
             LineKind::Added => (Some(p.add_bg), "+", p.add_fg),
@@ -1953,31 +1965,30 @@ impl CodeView {
     }
 }
 
-/// Overlay ranges on top of syntax highlights, splitting where they overlap.
-fn merge_highlights(base: Vec<(Range<usize>, HighlightStyle)>, overlays: Vec<(Range<usize>, HighlightStyle)>) -> Vec<(Range<usize>, HighlightStyle)> {
-    if overlays.is_empty() {
+/// Put `top` over `base`, splitting ranges where they overlap. Both are in order and don't
+/// overlap among themselves, and so is the result.
+fn layer(base: Vec<(Range<usize>, HighlightStyle)>, top: Vec<(Range<usize>, HighlightStyle)>) -> Vec<(Range<usize>, HighlightStyle)> {
+    if top.is_empty() {
         return base;
     }
-    let mut points: Vec<usize> = base.iter().chain(overlays.iter()).flat_map(|(r, _)| [r.start, r.end]).collect();
-    points.sort_unstable();
-    points.dedup();
-    let mut out = vec![];
-    for w in points.windows(2) {
-        let seg = w[0]..w[1];
-        let mut style: Option<HighlightStyle> = None;
-        for (r, s) in base.iter().chain(overlays.iter()) {
-            if r.start <= seg.start && seg.end <= r.end {
-                style = Some(match style {
-                    Some(cur) => cur.highlight(*s),
-                    None => *s,
-                });
-            }
-        }
-        if let Some(s) = style {
-            out.push((seg, s));
-        }
+    let mut out = Vec::with_capacity(base.len() + 2 * top.len());
+    let (mut base, mut top) = (base.into_iter().peekable(), top.into_iter().peekable());
+    let mut at = 0;
+    loop {
+        // What covers `at` in each, or comes next.
+        while base.next_if(|(r, _)| r.end <= at).is_some() {}
+        while top.next_if(|(r, _)| r.end <= at).is_some() {}
+        let (b, t) = (base.peek(), top.peek());
+        let Some(start) = b.iter().chain(&t).map(|(r, _)| r.start.max(at)).min() else { return out };
+        let end = b.iter().chain(&t).map(|(r, _)| if r.start > start { r.start } else { r.end }).min().unwrap_or(start);
+        let over = |x: Option<&(Range<usize>, HighlightStyle)>| x.filter(|(r, _)| r.start <= start).map(|(_, s)| *s);
+        let style = match (over(b), over(t)) {
+            (Some(b), Some(t)) => b.highlight(t),
+            (b, t) => b.or(t).unwrap_or_default(),
+        };
+        out.push((start..end, style));
+        at = end;
     }
-    out
 }
 
 impl Focusable for CodeView {
@@ -2154,7 +2165,8 @@ fn fold_label(run: &classify::FoldRun, lines: &[crate::diff_model::DiffLine], re
 
 #[cfg(test)]
 mod tests {
-    use super::{SameRow, changed_rows, word_at};
+    use super::{SameRow, changed_rows, layer, word_at};
+    use gpui::{HighlightStyle, hsla};
 
     /// Rows by letter: lines `a` to `z`, threads `A` to `Z`, and `.` for one never the same.
     fn rows(s: &str) -> Vec<Option<SameRow>> {
@@ -2190,6 +2202,30 @@ mod tests {
     fn a_thread_goes_with_the_line_above_it() {
         assert_eq!(changes("aTb", "aTxb"), pairs(&[("", "x")]), "it stays under its line");
         assert_eq!(changes("abcT", "aTbc"), pairs(&[("", "T"), ("T", "")]), "moved up, it takes nothing with it");
+    }
+
+    #[test]
+    fn layers_split_where_they_overlap() {
+        let text = |h: f32| HighlightStyle { color: Some(hsla(h, 1., 0.5, 1.)), ..Default::default() };
+        let back = |h: f32| HighlightStyle { background_color: Some(hsla(h, 1., 0.5, 1.)), ..Default::default() };
+        let both = |t: f32, b: f32| text(t).highlight(back(b));
+        let base = vec![(0..4, text(0.1)), (4..6, text(0.2)), (10..12, text(0.3))];
+        assert_eq!(layer(base.clone(), vec![]), base);
+        assert_eq!(layer(vec![], vec![(1..3, back(0.5))]), [(1..3, back(0.5))]);
+        assert_eq!(
+            layer(base, vec![(2..5, back(0.5)), (8..11, back(0.6)), (14..15, back(0.7))]),
+            [
+                (0..2, text(0.1)),
+                (2..4, both(0.1, 0.5)),
+                (4..5, both(0.2, 0.5)),
+                (5..6, text(0.2)),
+                (8..10, back(0.6)),
+                (10..11, both(0.3, 0.6)),
+                (11..12, text(0.3)),
+                (14..15, back(0.7)),
+            ]
+        );
+        assert_eq!(layer(vec![(0..6, back(0.5))], vec![(2..4, back(0.6))]), [(0..2, back(0.5)), (2..4, back(0.6)), (4..6, back(0.5))], "the top one wins");
     }
 
     #[test]

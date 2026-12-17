@@ -19,6 +19,7 @@ bs 128
 - **Familiar shortcuts.** Use ⌘P for files, ⌘T for symbols and ⌘⇧F to search the diff or the whole repository. Or switch to the JetBrains or Vim layout, or [set your own](#change-the-shortcuts).
 - **LSP-powered navigation in 16 languages.** With the language’s server installed, ⌘-click to jump to a definition or press ⇧F12 to find usages.
 - **Breadcrumbs and trackpad gestures.** Follow a chain of calls, then swipe back to the exact line you left.
+- **Changed words stand out.** In an edited line, the words that changed are highlighted, even when the line moved to another file.
 - **Hide noise.** A five-step slider, from Off to Max, folds generated files, mechanical changes, tests and, at its top, docs and comments. Files with open discussions stay visible.
 - **Since my last review.** See only what changed after your last review or a checkpoint you set.
 - **Inline feedback.** Suggest code changes, preview Markdown and publish drafts together with **Finish review**.
@@ -296,7 +297,8 @@ To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 
 
 Open **Keyboard** in the [settings](#settings) and choose the
 VS Code, JetBrains or Vim layout, then click a shortcut to change it, or **+** to add one.
-Keys can follow each other, as in `g d`. Changes apply at once.
+Keys can follow each other, as in `g d`. Changes apply at once. On macOS, the menu bar
+shows them too, except for keys that type, such as `j`.
 
 The Vim layout moves around the code as in Vim. It has no modes or text editing, and
 keeps the VS Code keys for everything else.

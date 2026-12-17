@@ -342,6 +342,19 @@ impl Review {
         })
     }
 
+    /// The marked words of each changed line in the active view, as `"+ word"` or `"- word"`.
+    pub fn changed_words(&self) -> Vec<String> {
+        self.read_view(|v| {
+            let lines = v.rows.iter().filter_map(|r| if let Row::Line(l) = r { Some(l) } else { None });
+            lines
+                .flat_map(|l| {
+                    let sign = if l.new.is_some() { '+' } else { '-' };
+                    l.changed.iter().flat_map(|c| c.iter()).map(move |r| format!("{sign} {}", &l.text.as_str()[r.clone()]))
+                })
+                .collect()
+        })
+    }
+
     /// Index of the first row of the view that is the header of `path`.
     pub fn header_row(&self, path: &str) -> usize {
         let file = self.changed_files().iter().position(|p| p == path).unwrap();

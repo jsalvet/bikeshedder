@@ -13,5 +13,6 @@ pub mod session;
 pub mod settings;
 pub mod store;
 pub mod util;
+pub mod words;
 pub mod markdown;
 pub mod ui;

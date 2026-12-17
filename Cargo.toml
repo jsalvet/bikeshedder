@@ -81,11 +81,11 @@ env_logger = "0.11"
 
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 
-# For the Dock icon; the same versions gpui builds.
+# For the Dock icon, the menu bar and the About panel; the same versions gpui builds.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSAttributedString", "NSFont", "NSImage", "NSMenu", "NSMenuItem", "NSParagraphStyle", "NSResponder", "NSText"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAttributedString", "NSData", "NSDictionary", "NSString"] }
 
 # gpui only opens windows on Linux with a display-server backend enabled.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -18,6 +18,24 @@ fn shows_changed_files_and_their_lines() {
 }
 
 #[test]
+fn the_words_that_changed_are_marked() {
+    let repo = TestRepo::new();
+    repo.write("src/client.rs", "fn connect() {\n    let client = Client::new(url, 30);\n    client.open();\n    log(client);\n}\n");
+    repo.commit("base");
+    repo.branch("feature").write("src/client.rs", "fn connect() {\n    let client = Client::new(url, 60);\n    client.open();\n    return Ok(());\n}\n");
+    repo.commit("wait longer");
+
+    let mut review = Review::open(&repo, "main", "feature");
+    assert_eq!(review.changed_words(), ["- 30", "+ 60"], "the rewritten last line stays plain");
+
+    // Searching for a marked word draws the match over the mark.
+    review.keys("secondary-f");
+    review.type_text("60");
+    assert_eq!(review.read_view(|v| v.find_matches()), Some((1, 0)));
+    assert_eq!(review.changed_words(), ["- 30", "+ 60"]);
+}
+
+#[test]
 fn title_and_description_come_from_the_commits() {
     let repo = feature_repo();
     let review = Review::open(&repo, "main", "feature");
