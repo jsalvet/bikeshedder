@@ -156,6 +156,7 @@ impl Forge for LocalForge {
                 pipeline_status: None,
                 approved_by: if db.approved { vec![me.clone()] } else { vec![] },
                 head_ref: head,
+                fork: false,
             },
             versions: vec![],
             discussions,

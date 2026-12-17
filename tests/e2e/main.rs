@@ -9,12 +9,14 @@ mod harness;
 mod comments;
 mod diff;
 mod finish;
+mod keys;
 mod lsp;
 mod motion;
 mod navigation;
 mod noise;
 mod scrollbar;
 mod search;
+mod settings;
 mod viewed;
 
 use harness::TestRepo;

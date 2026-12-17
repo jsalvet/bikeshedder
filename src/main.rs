@@ -10,6 +10,7 @@ const USAGE: &str = "usage: bs <MR/PR number | URL>
        bs --cleanup         remove worktrees of merged or closed MRs
        bs --local <base>..<head>
                             review a local commit range offline (comments stay local)
+       bs --keys            print the keyboard shortcuts, as a file to change them with
        bs --version         print the version
 
 Run with a number from inside a clone of the project, or with a GitLab MR /
@@ -38,6 +39,14 @@ fn run() -> Result<()> {
             return Ok(());
         }
         Some("--cleanup") => return cleanup(),
+        Some("--keys") => {
+            let keys = review::ui::keys::Keymap::load();
+            for problem in &keys.problems {
+                eprintln!("bs: {problem}");
+            }
+            print!("{}", keys.to_toml());
+            return Ok(());
+        }
         _ => {}
     }
     let cwd = std::env::current_dir()?;
@@ -132,8 +141,7 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
         // gpui 0.3 opens windows asynchronously: everything that needs the
         // handle runs once the open task resolves.
         let open = cx.open_window(opts, move |window, cx| {
-            gpui_component::Theme::sync_system_appearance(Some(window), cx);
-            review::ui::apply_theme(cx);
+            review::ui::sync_theme(window, cx);
             let view = cx.new(|cx| ReviewApp::new(target.clone(), forge.clone(), clone.clone(), window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
         });

@@ -305,12 +305,23 @@ struct FindState {
     matches: Vec<(usize, Range<usize>)>,
     current: usize,
     _sub: Subscription,
+    /// What `matches` are for.
+    query: String,
 }
 
 struct ContextMenu {
     position: Point<Pixels>,
     row: usize,
     word: Option<(Range<usize>, String)>,
+}
+
+/// How far a key scrolls.
+#[derive(Clone, Copy)]
+pub enum Scroll {
+    Lines(f32),
+    Pages(f32),
+    Top,
+    Bottom,
 }
 
 pub struct CodeView {
@@ -450,6 +461,18 @@ impl CodeView {
         self.list.scroll_by(d);
     }
 
+    /// Scroll as a key asks to.
+    pub fn scroll(&mut self, to: Scroll, cx: &mut Context<Self>) {
+        match to {
+            Scroll::Lines(n) => self.list.scroll_by(line_height(cx) * n),
+            // A page keeps a line or two of the last one in view.
+            Scroll::Pages(n) => self.list.scroll_by((self.list.viewport_bounds().size.height - line_height(cx) * 2.).max(line_height(cx)) * n),
+            Scroll::Top => self.list.scroll_to(ListOffset::default()),
+            Scroll::Bottom => self.list.scroll_to_end(),
+        }
+        cx.notify();
+    }
+
     pub fn scroll_to_offset(&mut self, off: ListOffset) {
         self.list.scroll_to(off);
     }
@@ -514,7 +537,7 @@ impl CodeView {
         self.rows = rows;
         // Rows not drawn yet count as a line of code, so the scrollbar is about right from the
         // start; their own height replaces that once they are drawn.
-        self.list.reset_with_uniform_height(self.rows.len(), LINE_HEIGHT);
+        self.list.reset_with_uniform_height(self.rows.len(), line_height(cx));
         if let Some(anchor) = anchor {
             let ix = (0..self.rows.len()).find(|&i| self.row_key(i, cx) == anchor);
             if let Some(ix) = ix {
@@ -571,7 +594,7 @@ impl CodeView {
             let slide = match slides.iter().position(|s| s.range == was) {
                 Some(i) if slides[i].now == hash => Some(slides.swap_remove(i)),
                 Some(i) if slides[i].was == Some(hash) => Some(slides.swap_remove(i).turn_back(&self.rows, now)),
-                _ if start => self.new_slide(was, &incoming, new.as_slice().first(), hash, &slides, now),
+                _ if start => self.new_slide(was, &incoming, new.as_slice().first(), hash, &slides, now, line_height(cx)),
                 _ => None,
             };
             let Some(mut s) = slide else {
@@ -597,8 +620,9 @@ impl CodeView {
     }
 
     /// Slide the rows at `was` out and `incoming` in, if that happens on screen. Rows of `slides`
-    /// among them set off from what shows of them now. `below` is the row after them.
-    fn new_slide(&self, was: Range<usize>, incoming: &[Row], below: Option<&Row>, hash: u64, slides: &[Slide], now: Instant) -> Option<Slide> {
+    /// among them set off from what shows of them now. `below` is the row after them, `line` the
+    /// height of a line.
+    fn new_slide(&self, was: Range<usize>, incoming: &[Row], below: Option<&Row>, hash: u64, slides: &[Slide], now: Instant, line: Pixels) -> Option<Slide> {
         let view = self.list.viewport_bounds();
         let bounds = |ix| self.list.bounds_for_item(ix);
         let top = if was.is_empty() { was.start.checked_sub(1).and_then(bounds).map(|b| b.bottom()).or_else(|| Some(bounds(was.end)?.top())) } else { bounds(was.start).map(|b| b.top()) }?;
@@ -626,7 +650,7 @@ impl CodeView {
         let mut sum = px(0.);
         let mut in_heights: Vec<Pixels> = incoming
             .iter()
-            .map(|_| LINE_HEIGHT)
+            .map(|_| line)
             .take_while(|h| {
                 let fits = sum < room;
                 sum += *h;
@@ -1039,7 +1063,7 @@ impl CodeView {
         Some((wt.join(&f.diff.new_path), f.diff.new_path.clone()))
     }
 
-    /// The symbol at the text cursor, used by F12 / shift-F12.
+    /// The symbol at the text cursor, used by the go to definition and find usages keys.
     pub fn selected_word(&self) -> Option<String> {
         let (row, ix) = self.cursor?;
         let Row::Line(l) = self.rows.get(row)? else { return None };
@@ -1333,12 +1357,26 @@ impl CodeView {
             input.update(cx, |i, cx| i.set_value(w, window, cx));
         }
         let sub = cx.subscribe_in(&input, window, |v, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => v.recompute_find(cx),
-            InputEvent::PressEnter { shift, .. } => v.find_step(if *shift { -1 } else { 1 }, window, cx),
+            // Enter can report a change too, without one: that must not go back to the first match.
+            InputEvent::Change => {
+                if v.find.as_ref().is_some_and(|f| *f.input.read(cx).value() != *f.query) {
+                    v.recompute_find(cx);
+                }
+            }
+            // With keys such as Vim's `n` for the next match, Enter goes to the first and leaves
+            // the text field, where they would only type.
+            InputEvent::PressEnter { shift: false, .. } if super::keys::types_in_text_fields(&FindNext, cx) => {
+                v.find_step(0, cx);
+                let app = v.app.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = app.update(cx, |app, cx| app.focus_handle().focus(window, cx));
+                });
+            }
+            InputEvent::PressEnter { shift, .. } => v.find_step(if *shift { -1 } else { 1 }, cx),
             _ => {}
         });
         input.update(cx, |i, cx| i.focus(window, cx));
-        self.find = Some(FindState { input, matches: vec![], current: 0, _sub: sub });
+        self.find = Some(FindState { input, matches: vec![], current: 0, _sub: sub, query: String::new() });
         self.recompute_find(cx);
     }
 
@@ -1360,6 +1398,7 @@ impl CodeView {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value().to_string();
         find.matches.clear();
+        find.query = query.clone();
         if query.is_empty() {
             cx.notify();
             return;
@@ -1378,7 +1417,8 @@ impl CodeView {
         cx.notify();
     }
 
-    fn find_step(&mut self, dir: i32, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Go to the match `dir` after the current one, if the find bar is open.
+    pub fn find_step(&mut self, dir: i32, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         if find.matches.is_empty() {
             return;
@@ -1517,7 +1557,9 @@ impl CodeView {
             let _ = view.update(cx, |v, cx| v.on_text_hover(ix, i, ev.modifiers, cx));
         });
         let moved_from = l.moved_from;
-        let num = |n: Option<u32>| div().w(px(40.)).flex_none().text_right().pr_2().text_color(p.gutter).child(n.map(|n| n.to_string()).unwrap_or_default());
+        // Wide enough for four digits at the default size, with room to spare.
+        let gutter = code_size(cx) * 3.2;
+        let num = |n: Option<u32>| div().w(gutter).flex_none().text_right().pr_2().text_color(p.gutter).child(n.map(|n| n.to_string()).unwrap_or_default());
 
         h_flex()
             .id(("line", ix))
@@ -1525,8 +1567,8 @@ impl CodeView {
             .w_full()
             .items_start()
             .font_family(mono)
-            .text_size(CODE_SIZE)
-            .line_height(LINE_HEIGHT)
+            .text_size(code_size(cx))
+            .line_height(line_height(cx))
             .when_some(bg, |d, bg| d.bg(bg))
             .when(flash, |d| d.bg(p.highlight))
             // A line from the file the block moved out of: its number in that file, tinted.
@@ -1774,7 +1816,7 @@ impl CodeView {
             )
             .when(count > 0, |d| d.child(link("all", format!("{count} unchanged line{}", if count == 1 { "" } else { "s" }), "Show them all", Expand::All, cx)))
             // The enclosing scope is code.
-            .when(!section.is_empty(), |d| d.child(div().font_family(cx.theme().mono_font_family.clone()).text_size(CODE_SIZE).text_color(p.subtle).child(section)))
+            .when(!section.is_empty(), |d| d.child(div().font_family(cx.theme().mono_font_family.clone()).text_size(code_size(cx)).text_color(p.subtle).child(section)))
             .into_any_element()
     }
 
@@ -1822,10 +1864,10 @@ impl CodeView {
                 .child(div().flex_1().child(Input::new(&find.input).small()))
                 .child(div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{pos}/{count}")))
                 .child(
-                    div().id("find-prev").px_1().cursor_pointer().child("↑").on_click(cx.listener(|v, _, window, cx| v.find_step(-1, window, cx))),
+                    div().id("find-prev").px_1().cursor_pointer().child("↑").on_click(cx.listener(|v, _, _, cx| v.find_step(-1, cx))),
                 )
                 .child(
-                    div().id("find-next").px_1().cursor_pointer().child("↓").on_click(cx.listener(|v, _, window, cx| v.find_step(1, window, cx))),
+                    div().id("find-next").px_1().cursor_pointer().child("↓").on_click(cx.listener(|v, _, _, cx| v.find_step(1, cx))),
                 )
                 .child(
                     div().id("find-close").px_1().cursor_pointer().child("×").on_click(cx.listener(|v, _, _, cx| {
@@ -1842,6 +1884,8 @@ impl CodeView {
         let row = menu.row;
         let word = menu.word.clone();
         let ix = word.as_ref().map(|(r, _)| r.start).unwrap_or(0);
+        let with_key = |label: &str, action: &dyn Action| super::keys::label(action, cx).map_or_else(|| label.to_string(), |key| format!("{label}   {key}"));
+        let (definition, usages) = (with_key("Go to definition", &super::GoToDefinition), with_key("Find usages", &super::FindUsages));
         let item = |id: &'static str, label: String| {
             div().id(id).px_3().py_1().rounded_sm().cursor_pointer().hover(|s| s.bg(p.hover)).child(label)
         };
@@ -1858,7 +1902,7 @@ impl CodeView {
             .shadow_lg()
             .text_size(UI_SIZE)
             .when(can_nav, |d| {
-                d.child(item("m-def", "Go to definition   F12".into()).on_click(cx.listener(move |v, _, window, cx| {
+                d.child(item("m-def", definition).on_click(cx.listener(move |v, _, window, cx| {
                     v.menu = None;
                     v.definition_at(row, ix, false, window, cx);
                 })))
@@ -1866,7 +1910,7 @@ impl CodeView {
                     v.menu = None;
                     v.definition_at(row, ix, true, window, cx);
                 })))
-                .child(item("m-usages", format!("Find usages   {}", super::shortcut("⇧F12"))).on_click(cx.listener(move |v, _, window, cx| {
+                .child(item("m-usages", usages).on_click(cx.listener(move |v, _, window, cx| {
                     v.menu = None;
                     v.usages_at(row, ix, window, cx);
                 })))
@@ -1951,7 +1995,7 @@ impl Render for CodeView {
         if width != self.list_width {
             self.list_width = width;
             // Leaves the heights it knows as they are.
-            let _ = self.list.clone().with_uniform_item_height(LINE_HEIGHT);
+            let _ = self.list.clone().with_uniform_item_height(line_height(cx));
         }
         self.step_slides(window, cx);
         self.step_grows(window, cx);

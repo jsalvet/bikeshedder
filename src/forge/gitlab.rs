@@ -216,6 +216,7 @@ impl GitLab {
                 pipeline_status,
                 approved_by,
                 head_ref: self.target.head_ref(),
+                fork: super::is_fork(&mr["source_project_id"], &mr["target_project_id"]),
             },
             versions,
             discussions,

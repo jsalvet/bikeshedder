@@ -124,6 +124,26 @@ impl Review {
         Self::launch(repo, base, head, Arc::new(tempfile::tempdir().unwrap()))
     }
 
+    /// Like `open`, with `keys` as the user's `keys.toml`.
+    pub fn open_with_keys(repo: &TestRepo, base: &str, head: &str, keys: &str) -> Self {
+        Self::open_with_config(repo, base, head, "keys.toml", keys, |f| Arc::new(f))
+    }
+
+    /// Like `open_with`, with `text` as the user's `file`.
+    pub fn open_with_config(repo: &TestRepo, base: &str, head: &str, file: &str, text: &str, wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>) -> Self {
+        let data = Arc::new(tempfile::tempdir().unwrap());
+        std::fs::create_dir(data.path().join("config")).unwrap();
+        std::fs::write(data.path().join("config").join(file), text).unwrap();
+        let review = Self::launch_with(repo, base, head, data, wrap);
+        review.assert_ready();
+        review
+    }
+
+    /// The user's `file`, as the app wrote it.
+    pub fn config(&self, file: &str) -> String {
+        std::fs::read_to_string(self.data.path().join("config").join(file)).unwrap_or_default()
+    }
+
     /// Close this window and open the review again with the same app data, as if the
     /// user quit and ran `bs --local` once more.
     pub fn reopen(self, repo: &TestRepo, base: &str, head: &str) -> Self {
@@ -153,6 +173,8 @@ impl Review {
         unsafe {
             // The real path, as in use: macOS reaches its temporary folder through a symlink.
             std::env::set_var("REVIEW_DATA_DIR", review::util::canonicalize(data.path()).unwrap());
+            // Never the developer's own shortcuts.
+            std::env::set_var("REVIEW_CONFIG_DIR", data.path().join("config"));
             std::env::set_var("REVIEW_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
         }
 

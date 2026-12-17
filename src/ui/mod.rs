@@ -7,9 +7,11 @@ pub mod finish;
 pub mod icons;
 pub mod noise;
 pub mod images;
+pub mod keys;
 pub mod motion;
 pub mod panel;
 pub mod picker;
+pub mod settings;
 pub mod sidebar;
 pub mod switch;
 pub mod threads;
@@ -25,6 +27,16 @@ actions!(
         GoForward,
         SearchRepo,
         FindInView,
+        FindNext,
+        FindPrevious,
+        ScrollDown,
+        ScrollUp,
+        ScrollHalfPageDown,
+        ScrollHalfPageUp,
+        ScrollPageDown,
+        ScrollPageUp,
+        ScrollToTop,
+        ScrollToBottom,
         FileFinder,
         SymbolSearch,
         Refresh,
@@ -40,65 +52,26 @@ actions!(
         ToggleMode,
         ToggleNoise,
         ToggleFrameStats,
+        OpenSettings,
         Quit,
     ]
 );
 
 pub const CONTEXT: &str = "ReviewApp";
+pub const SETTINGS_CONTEXT: &str = "Settings";
+
+/// The code font gpui-component found for the platform, before the app set one.
+struct ThemeMono(SharedString);
+
+impl gpui::Global for ThemeMono {}
 
 pub fn init(cx: &mut App) {
     crate::highlight::init();
-    // `secondary` is ⌘ on macOS and Ctrl elsewhere.
-    fn binding(cx: &App, keys: &str, action: impl Action, context: Option<&str>) -> KeyBinding {
-        let context = context.map(|c| KeyBindingContextPredicate::parse(c).unwrap().into());
-        KeyBinding::load(keys, Box::new(action), context, false, None, cx).unwrap()
-    }
-    let keys = [
-        binding(cx, "ctrl--", GoBack, Some(CONTEXT)),
-        binding(cx, "ctrl-shift--", GoForward, Some(CONTEXT)),
-        // Linux reports the character that Shift makes, without Shift.
-        binding(cx, "ctrl-_", GoForward, Some(CONTEXT)),
-        binding(cx, "secondary-[", GoBack, Some(CONTEXT)),
-        binding(cx, "secondary-]", GoForward, Some(CONTEXT)),
-        binding(cx, "secondary-shift-f", SearchRepo, Some(CONTEXT)),
-        binding(cx, "secondary-f", FindInView, Some(CONTEXT)),
-        binding(cx, "secondary-p", FileFinder, Some(CONTEXT)),
-        binding(cx, "secondary-t", SymbolSearch, Some(CONTEXT)),
-        binding(cx, "secondary-r", Refresh, Some(CONTEXT)),
-        binding(cx, "f12", GoToDefinition, Some(CONTEXT)),
-        binding(cx, "shift-f12", FindUsages, Some(CONTEXT)),
-        binding(cx, "secondary-w", CloseTab, Some(CONTEXT)),
-        binding(cx, "escape", Dismiss, Some(CONTEXT)),
-        binding(cx, "secondary-b", ToggleSidebar, Some(CONTEXT)),
-        binding(cx, "secondary-j", TogglePanel, Some(CONTEXT)),
-        binding(cx, "secondary-shift-enter", FinishReview, Some(CONTEXT)),
-        binding(cx, "alt-down", NextFile, Some(CONTEXT)),
-        binding(cx, "alt-up", PrevFile, Some(CONTEXT)),
-        binding(cx, "secondary-shift-m", ToggleMode, Some(CONTEXT)),
-        binding(cx, "secondary-shift-h", ToggleNoise, Some(CONTEXT)),
-        binding(cx, "secondary-q", Quit, None),
-        binding(cx, "secondary-alt-shift-p", ToggleFrameStats, Some(CONTEXT)),
-    ];
-    cx.bind_keys(keys);
-    // Back and forward as in the platform's browsers, and back as in VS Code on Linux.
-    let keys = if cfg!(target_os = "macos") {
-        // In a text field, these move the cursor instead.
-        vec![binding(cx, "cmd-left", GoBack, Some(CONTEXT)), binding(cx, "cmd-right", GoForward, Some(CONTEXT))]
-    } else {
-        vec![
-            binding(cx, "alt-left", GoBack, Some(CONTEXT)),
-            binding(cx, "alt-right", GoForward, Some(CONTEXT)),
-            binding(cx, "ctrl-alt--", GoBack, Some(CONTEXT)),
-        ]
-    };
-    cx.bind_keys(keys);
+    cx.set_global(ThemeMono(cx.theme().mono_font_family.clone()));
+    crate::settings::init(cx);
+    keys::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     apply_theme(cx);
-}
-
-/// A shortcut as the platform writes it, from its macOS spelling: `⌘⇧F` is `Ctrl+Shift+F` on Linux and Windows.
-pub fn shortcut(mac: &str) -> String {
-    if cfg!(target_os = "macos") { mac.into() } else { mac.replace('⌘', "Ctrl+").replace('⇧', "Shift+") }
 }
 
 /// Colours used by the code surfaces, derived from the active theme so light/dark both work.
@@ -178,8 +151,14 @@ pub const UI_SIZE: gpui::Pixels = px(12.5);
 pub const PROSE_SIZE: gpui::Pixels = px(13.5);
 /// Modal titles.
 pub const TITLE_SIZE: gpui::Pixels = px(15.);
-pub const CODE_SIZE: gpui::Pixels = px(12.5);
-pub const LINE_HEIGHT: gpui::Pixels = px(20.);
+/// The size of code, as set.
+pub fn code_size(cx: &App) -> gpui::Pixels {
+    cx.theme().mono_font_size
+}
+/// The height of a line of code: 20 px at the default size.
+pub fn line_height(cx: &App) -> gpui::Pixels {
+    (code_size(cx) * 1.6).round()
+}
 
 /// Buttons come in two sizes, in fixed pixels like the rest of the chrome (gpui-component's
 /// own sizes scale with the theme's rem, so they never lined up with the Viewed toggle or the
@@ -212,6 +191,18 @@ fn sized_button(id: impl Into<gpui::ElementId>, label: SharedString, height: gpu
 /// Monospace families to try for code, best first: SF Mono (what GitLab and GitHub
 /// get from `ui-monospace` on macOS), else the theme's default (Menlo).
 const MONO_FAMILIES: &[&str] = &[".AppleSystemUIFontMonospaced", "SF Mono"];
+
+/// The theme the user wants, light or dark, with the app's colours and type scale.
+pub fn sync_theme(window: &mut gpui::Window, cx: &mut App) {
+    use crate::settings::Theme as Wanted;
+    use gpui_component::{Theme, ThemeMode};
+    match crate::settings::get(cx).theme {
+        Wanted::System => Theme::sync_system_appearance(Some(window), cx),
+        Wanted::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+        Wanted::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
+    }
+    apply_theme(cx);
+}
 
 /// Fit gpui-component to the app's colours and type scale. Call after every theme change:
 /// a theme reload resets both.
@@ -277,17 +268,32 @@ fn apply_colors(cx: &mut App) {
 /// rems (`text_sm` = 0.875 rem) from the theme's base size, 16px by default, which made
 /// them 14px next to 12.5px text.
 fn apply_typography(cx: &mut App) {
-    // A family that isn't installed resolves to the text system's fallback font.
-    let ts = cx.text_system();
-    let missing = ts.resolve_font(&gpui::font("review-font-that-is-not-installed"));
-    let mono = MONO_FAMILIES.iter().copied().find(|f| ts.resolve_font(&gpui::font(*f)) != missing);
+    let settings = crate::settings::get(cx);
+    let size = px(settings.code_size);
+    let wanted = settings.code_font.clone().filter(|f| font_installed(f, cx));
+    let mono = wanted.or_else(|| MONO_FAMILIES.iter().find(|f| font_installed(f, cx)).map(|f| f.to_string()));
+    // The theme's own, also after another was chosen.
+    let mono = mono.map_or_else(|| cx.global::<ThemeMono>().0.clone(), Into::into);
     gpui_component::Theme::update(cx, |t| {
         t.font_size = px(f32::from(UI_SIZE) / 0.875);
-        t.mono_font_size = CODE_SIZE;
-        if let Some(mono) = mono {
-            t.mono_font_family = mono.into();
-        }
+        t.mono_font_size = size;
+        t.mono_font_family = mono;
     });
+}
+
+/// What the code font is called if none is set, when the app knows.
+pub fn default_code_font(cx: &App) -> Option<SharedString> {
+    if MONO_FAMILIES.iter().any(|f| font_installed(f, cx)) {
+        return Some("SF Mono".into());
+    }
+    let font = cx.global::<ThemeMono>().0.clone();
+    font_installed(&font, cx).then_some(font)
+}
+
+/// Whether there is such a font family: one there isn't resolves to the text system's fallback.
+pub fn font_installed(family: &str, cx: &App) -> bool {
+    let ts = cx.text_system();
+    ts.resolve_font(&gpui::font(family.to_string())) != ts.resolve_font(&gpui::font("review-font-that-is-not-installed"))
 }
 
 /// A list as its scrollbar sees it. Rows not drawn yet only have an estimated height, so the

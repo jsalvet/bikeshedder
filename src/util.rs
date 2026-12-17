@@ -93,7 +93,7 @@ fn spawn_and_wait(program: &str, cmd: &mut Command, stdin: Option<&[u8]>) -> Res
 }
 
 /// Directory for the tool's persistent data (worktrees, state, sockets).
-pub fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("REVIEW_DATA_DIR") {
         return dir.into();
     }
@@ -128,6 +128,16 @@ fn without_verbatim(path: &str) -> String {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
         _ => path.to_string(),
     }
+}
+
+/// Directory for the files the user writes to configure the tool.
+pub fn config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("REVIEW_CONFIG_DIR") {
+        return dir.into();
+    }
+    // `~/.config` on macOS too, where people keep the configuration of their command-line tools.
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    base.or_else(|| dirs::home_dir().map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("bikeshedder")
 }
 
 /// Simple stable hash for building file names from keys.
