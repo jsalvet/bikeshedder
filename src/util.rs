@@ -94,14 +94,11 @@ fn spawn_and_wait(program: &str, cmd: &mut Command, stdin: Option<&[u8]>) -> Res
 
 /// Directory for the tool's persistent data (worktrees, state, sockets).
 pub fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("REVIEW_DATA_DIR") {
+    if let Ok(dir) = std::env::var("BIKESHEDDER_DATA_DIR") {
         return dir.into();
     }
     // On Windows, not the folder that roams between machines: worktrees are large.
-    let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
-    // Data from before the rename stays put: Git records absolute worktree paths.
-    let old = base.join("review-tool");
-    if old.is_dir() { old } else { base.join("bikeshedder") }
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("bikeshedder")
 }
 
 /// `path` the way Git and diffs spell paths, with `/` on Windows too.
@@ -132,7 +129,7 @@ fn without_verbatim(path: &str) -> String {
 
 /// Directory for the files the user writes to configure the tool.
 pub fn config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("REVIEW_CONFIG_DIR") {
+    if let Some(dir) = std::env::var_os("BIKESHEDDER_CONFIG_DIR") {
         return dir.into();
     }
     // `~/.config` on macOS too, where people keep the configuration of their command-line tools.

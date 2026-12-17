@@ -12,7 +12,7 @@ categories = ["development-tools"]
 exclude = [".github/", "packaging/"]
 
 [lib]
-name = "review"
+name = "bikeshedder"
 path = "src/lib.rs"
 
 [[bin]]
@@ -114,7 +114,7 @@ gpui_platform_windows = "=0.3.0"
 default = ["profiler"]
 # Frame-time overlay (⌘⌥⇧P) for checking scrolling performance.
 profiler = ["gpui/profiler"]
-# Development helpers: offscreen screenshots and a tiny UI script runner (REVIEW_SCRIPT).
+# Development helpers: offscreen screenshots and a tiny UI script runner (BIKESHEDDER_SCRIPT).
 dev = ["gpui/test-support", "dep:image", "gpui_platform/test-support"]
 
 [profile.dev.package."*"]

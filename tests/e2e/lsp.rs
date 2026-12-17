@@ -1,14 +1,14 @@
-//! Navigation with a language server. Runs against a fake gopls; set `REVIEW_E2E_GOPLS` to a
+//! Navigation with a language server. Runs against a fake gopls; set `BIKESHEDDER_E2E_GOPLS` to a
 //! real one (with `go` on PATH) to run the same tests on it.
 
 use crate::harness::{Review, TestRepo};
-use review::lsp::Status;
-use review::ui::app::LocKind;
-use review::ui::code_view::ViewKind;
+use bikeshedder::lsp::Status;
+use bikeshedder::ui::app::LocKind;
+use bikeshedder::ui::code_view::ViewKind;
 use std::path::PathBuf;
 
 pub fn gopls() -> PathBuf {
-    std::env::var_os("REVIEW_E2E_GOPLS").map(PathBuf::from).unwrap_or_else(fake_gopls)
+    std::env::var_os("BIKESHEDDER_E2E_GOPLS").map(PathBuf::from).unwrap_or_else(fake_gopls)
 }
 
 fn fake_gopls() -> PathBuf {
@@ -54,7 +54,7 @@ pub fn status(review: &Review, name: &str) -> Option<Status> {
 fn word(review: &Review, path: &str, line: u32, word: &str) -> (usize, usize) {
     let row = review.line_row(path, line);
     let at = review.read_view(|v| match &v.rows[row] {
-        review::ui::code_view::Row::Line(l) => l.text.as_str().find(word).unwrap(),
+        bikeshedder::ui::code_view::Row::Line(l) => l.text.as_str().find(word).unwrap(),
         _ => unreachable!(),
     });
     (row, at)
@@ -133,7 +133,7 @@ fn without_the_server_navigation_searches_for_text() {
 
 #[test]
 fn a_crashed_server_starts_again() {
-    if std::env::var_os("REVIEW_E2E_GOPLS").is_some() {
+    if std::env::var_os("BIKESHEDDER_E2E_GOPLS").is_some() {
         return; // a real one doesn't crash on demand
     }
     let repo = go_repo();
@@ -154,7 +154,7 @@ fn a_crashed_server_starts_again() {
 
 #[test]
 fn a_server_that_complains_still_answers() {
-    if std::env::var_os("REVIEW_E2E_GOPLS").is_some() {
+    if std::env::var_os("BIKESHEDDER_E2E_GOPLS").is_some() {
         return;
     }
     let repo = go_repo();
@@ -348,11 +348,11 @@ const SAMPLES: &[Sample] = &[
 
 /// Follows a symbol with each language's real server, as found on this machine. Slow, and some
 /// servers download what they need to build the samples, so it runs only when asked to:
-/// `REVIEW_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture`, or a list of
-/// file extensions such as `REVIEW_E2E_SERVERS=ts,py`.
+/// `BIKESHEDDER_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture`, or a list of
+/// file extensions such as `BIKESHEDDER_E2E_SERVERS=ts,py`.
 #[test]
 fn real_servers_follow_a_symbol() {
-    let Ok(wanted) = std::env::var("REVIEW_E2E_SERVERS") else { return };
+    let Ok(wanted) = std::env::var("BIKESHEDDER_E2E_SERVERS") else { return };
     let mut failed = vec![];
     for sample in SAMPLES {
         let ext = sample.definition.0.rsplit_once('.').unwrap().1;
@@ -399,7 +399,7 @@ fn follow(sample: &Sample) -> Result<String, String> {
 
     let mut review = Review::open(&repo, "main", "feature");
     let ext = std::path::Path::new(sample.usage.0);
-    let server = review::lsp::Server::for_path(ext).unwrap();
+    let server = bikeshedder::lsp::Server::for_path(ext).unwrap();
     let state = |r: &Review| r.read(|app| app.servers.iter().find(|s| std::ptr::eq(s.server, server)).map(|s| (s.name(), s.status.clone())));
     let wait = |review: &mut Review, what: &str, done: &mut dyn FnMut(&mut Review) -> bool| -> Result<(), String> {
         for _ in 0..1800 {

@@ -2,13 +2,13 @@
 //! in a gpui test window, and the platform's real text system, driven through
 //! keystrokes and the same entry points the UI uses.
 
+use bikeshedder::cli::{ForgeKind, Target};
+use bikeshedder::forge::Forge;
+use bikeshedder::forge::local::LocalForge;
+use bikeshedder::ui::app::{LoadState, ReviewApp};
+use bikeshedder::ui::code_view::{CodeView, Row};
 use gpui::{AppContext as _, Entity, TestAppContext, TestDispatcher, VisualTestContext};
 use gpui_component::Root;
-use review::cli::{ForgeKind, Target};
-use review::forge::Forge;
-use review::forge::local::LocalForge;
-use review::ui::app::{LoadState, ReviewApp};
-use review::ui::code_view::{CodeView, Row};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -92,7 +92,7 @@ fn test_app_context() -> TestAppContext {
     TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system)
 }
 
-/// Tests share process-wide state (`REVIEW_DATA_DIR`, gpui thread-locals), so they
+/// Tests share process-wide state (`BIKESHEDDER_DATA_DIR`, gpui thread-locals), so they
 /// run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -172,16 +172,16 @@ impl Review {
         // all tasks on this thread, so nothing reads the environment concurrently.
         unsafe {
             // The real path, as in use: macOS reaches its temporary folder through a symlink.
-            std::env::set_var("REVIEW_DATA_DIR", review::util::canonicalize(data.path()).unwrap());
+            std::env::set_var("BIKESHEDDER_DATA_DIR", bikeshedder::util::canonicalize(data.path()).unwrap());
             // Never the developer's own shortcuts.
-            std::env::set_var("REVIEW_CONFIG_DIR", data.path().join("config"));
-            std::env::set_var("REVIEW_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
+            std::env::set_var("BIKESHEDDER_CONFIG_DIR", data.path().join("config"));
+            std::env::set_var("BIKESHEDDER_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
         }
 
         let cx = test_app_context();
         cx.update(|cx| {
             gpui_component::init(cx);
-            review::ui::init(cx);
+            bikeshedder::ui::init(cx);
         });
 
         let target = Target { kind: ForgeKind::GitLab, host: "local".into(), project: "e2e".into(), number: 1 };

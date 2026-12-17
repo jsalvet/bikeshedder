@@ -90,9 +90,10 @@ missing JDK. A server that crashes starts again the next time you use it.
   dependencies, for changes from forks too.
 
 To use another copy of a server, set its variable to the executable's path:
-`REVIEW_RUST_ANALYZER`, `REVIEW_GOPLS`, `REVIEW_TYPESCRIPT_LSP`, `REVIEW_PYTHON_LSP`,
-`REVIEW_CLANGD`, `REVIEW_SOURCEKIT_LSP`, `REVIEW_CSHARP_LSP`, `REVIEW_JDTLS`,
-`REVIEW_KOTLIN_LSP`, `REVIEW_RUBY_LSP`, `REVIEW_PHP_LSP` or `REVIEW_DART`.
+`BIKESHEDDER_RUST_ANALYZER`, `BIKESHEDDER_GOPLS`, `BIKESHEDDER_TYPESCRIPT_LSP`,
+`BIKESHEDDER_PYTHON_LSP`, `BIKESHEDDER_CLANGD`, `BIKESHEDDER_SOURCEKIT_LSP`,
+`BIKESHEDDER_CSHARP_LSP`, `BIKESHEDDER_JDTLS`, `BIKESHEDDER_KOTLIN_LSP`,
+`BIKESHEDDER_RUBY_LSP`, `BIKESHEDDER_PHP_LSP` or `BIKESHEDDER_DART`.
 
 </details>
 
@@ -206,8 +207,7 @@ For GitLab, the app remembers it locally.
 <summary><strong>Worktrees and cleanup</strong></summary>
 
 Reopening a review reuses its worktree and build outputs. On macOS, the worktrees
-live under `~/Library/Application Support/bikeshedder/worktrees/`, or in `review-tool`
-instead of `bikeshedder` if you used the app under its old name. On Windows, they live under
+live under `~/Library/Application Support/bikeshedder/worktrees/`. On Windows, they live under
 `%LOCALAPPDATA%\bikeshedder\worktrees\`.
 
 Run `bs --cleanup` to remove worktrees for merged or closed requests.
@@ -251,8 +251,8 @@ enabled = false
 ```
 
 The languages are `rust`, `go`, `typescript`, `python`, `c`, `swift`, `csharp`, `java`,
-`kotlin`, `ruby`, `php` and `dart`. The `REVIEW_*` variables under **Language support** go
-before the paths here.
+`kotlin`, `ruby`, `php` and `dart`. The variables under **Language support** go before the
+paths here.
 
 On Windows, `~` is your user folder, such as `C:\Users\you`. Put paths with backslashes in
 single quotes: `path = 'C:\tools\ty.exe'`.
@@ -353,7 +353,7 @@ cargo run --features dev -- --local main..HEAD
 Run `cargo test --test e2e` to exercise the real UI against temporary Git
 repositories. The [suite](tests/e2e/) drives clicks and keystrokes in a hidden
 GPUI window, then checks app state and files on disk. It runs offline without
-`gh` or `glab`. Tests run one at a time because they set `REVIEW_DATA_DIR`.
+`gh` or `glab`. Tests run one at a time because they set `BIKESHEDDER_DATA_DIR`.
 
 The [test harness](tests/e2e/harness.rs) locates elements by `debug_selector`
 tags such as `add-comment:<row>`, `viewed:<path>` and `finish`. Only debug test
@@ -361,25 +361,25 @@ builds record these tags.
 
 Go navigation is tested against a [stand-in for gopls](tests/e2e/fake_gopls.py), which
 needs Python 3. To follow a symbol with every language's real server, as installed on
-your machine, run the command below. `REVIEW_E2E_SERVERS` also takes a list of file
+your machine, run the command below. `BIKESHEDDER_E2E_SERVERS` also takes a list of file
 extensions, such as `ts,py`. Some servers download what they need to build the samples.
 
 ```sh
-REVIEW_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture
+BIKESHEDDER_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture
 ```
 
 To measure navigation on a real project, name a clone and a file extension.
 
 ```sh
-REVIEW_DATA_DIR=/tmp/lsp-check cargo run --example lsp_check -- ~/src/django py
+BIKESHEDDER_DATA_DIR=/tmp/lsp-check cargo run --example lsp_check -- ~/src/django py
 ```
 
 The `dev` feature enables the [UI script runner](src/ui/dev.rs). Set
-`REVIEW_SCRIPT=script.txt` to drive the app and capture screenshots offscreen.
-Set `REVIEW_SHOW=1` to watch a run. Toggle frame timings with ⌘⌥⇧P.
+`BIKESHEDDER_SCRIPT=script.txt` to drive the app and capture screenshots offscreen.
+Set `BIKESHEDDER_SHOW=1` to watch a run. Toggle frame timings with ⌘⌥⇧P.
 
-Use `REVIEW_DATA_DIR` to relocate app state, `REVIEW_CONFIG_DIR` to relocate the
-settings and `REVIEW_LOCAL_DB` to set the file where local reviews store comments.
+Use `BIKESHEDDER_DATA_DIR` to relocate app state, `BIKESHEDDER_CONFIG_DIR` to relocate the
+settings and `BIKESHEDDER_LOCAL_DB` to set the file where local reviews store comments.
 
 </details>
 

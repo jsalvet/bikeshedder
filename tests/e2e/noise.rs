@@ -1,6 +1,6 @@
 use crate::harness::{Review, TestRepo};
-use review::classify::{Category, Level};
-use review::ui::code_view::Row;
+use bikeshedder::classify::{Category, Level};
+use bikeshedder::ui::code_view::Row;
 
 /// `main` plus a `feature` branch with a real change wrapped in import noise, an
 /// imports-only file and a test file.
@@ -142,12 +142,12 @@ fn the_slider_popover_shows_what_each_level_hides() {
 
     // Off, then each step up hides more: 3 files, then 3 still listed (nothing generated),
     // then the imports-only file goes, then the test file.
-    let listed = |review: &Review, level: Level| review.read(|app| review::ui::noise::stats(app, level).0);
+    let listed = |review: &Review, level: Level| review.read(|app| bikeshedder::ui::noise::stats(app, level).0);
     assert_eq!(listed(&review, Level::Off), 3);
     assert_eq!(listed(&review, Level::Generated), 3);
     assert_eq!(listed(&review, Level::Mechanical), 2);
     assert_eq!(listed(&review, Level::Tests), 1);
-    let hidden_lines = review.read(|app| review::ui::noise::stats(app, Level::Tests).2);
+    let hidden_lines = review.read(|app| bikeshedder::ui::noise::stats(app, Level::Tests).2);
     assert!(hidden_lines >= 5, "the imports-only file, the test file and the folded imports: {hidden_lines}");
 
     review.click("noise-step-4");

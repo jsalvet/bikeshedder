@@ -1,10 +1,10 @@
 //! Development helpers (feature `dev`): a tiny script runner that drives the UI and
 //! saves offscreen screenshots, so the app can be checked without screen access.
 //! While a script runs the window stays hidden (see `headless` in main.rs);
-//! `REVIEW_SHOW=1` shows it. `click` and `hover` draw a frame first, since a
+//! `BIKESHEDDER_SHOW=1` shows it. `click` and `hover` draw a frame first, since a
 //! hidden window only draws when asked.
 //!
-//! REVIEW_SCRIPT=path.txt — one command per line:
+//! BIKESHEDDER_SCRIPT=path.txt — one command per line:
 //!   wait <ms> | shot <file.png> | scroll <row> | next-file | search <text> | find <text>
 //!   files <query> | open <relative path> <line> | def <relative path> <line> <col>
 //!   usages <relative path> <line> <col> | comment <row> | type <text> | key <keystroke> | frames | quit
@@ -17,7 +17,7 @@ use gpui::*;
 use std::time::Duration;
 
 pub fn run_script(window: AnyWindowHandle, app: WeakEntity<ReviewApp>, cx: &mut App) {
-    let Ok(path) = std::env::var("REVIEW_SCRIPT") else { return };
+    let Ok(path) = std::env::var("BIKESHEDDER_SCRIPT") else { return };
     let Ok(script) = std::fs::read_to_string(&path) else { return };
     cx.spawn(async move |cx| {
         for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {

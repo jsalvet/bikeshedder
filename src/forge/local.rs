@@ -52,7 +52,7 @@ pub struct LocalForge {
 
 impl LocalForge {
     pub fn new(target: Target, repo: PathBuf, base: String, head: String) -> Self {
-        let db_path = std::env::var("REVIEW_LOCAL_DB")
+        let db_path = std::env::var("BIKESHEDDER_LOCAL_DB")
             .map(PathBuf::from)
             .unwrap_or_else(|_| crate::util::data_dir().join("local").join(format!("{}.json", crate::util::short_hash(&target.key()))));
         Self { target, repo, base, head, db_path, lock: Mutex::new(()) }

@@ -1,6 +1,6 @@
 use crate::feature_repo;
 use crate::harness::Review;
-use review::ui::app::DiffMode;
+use bikeshedder::ui::app::DiffMode;
 
 fn is_viewed(review: &Review, path: &str) -> bool {
     review.read(|app| {
@@ -53,9 +53,9 @@ fn a_viewed_file_that_changes_again_needs_review_again() {
 
 // ------------------------------------------------------------------ platform sync
 
-use review::cli::{ForgeKind, Target};
-use review::forge::local::LocalForge;
-use review::forge::{Discussion, Forge, NewComment, Note, ReviewOutcome, Snapshot};
+use bikeshedder::cli::{ForgeKind, Target};
+use bikeshedder::forge::local::LocalForge;
+use bikeshedder::forge::{Discussion, Forge, NewComment, Note, ReviewOutcome, Snapshot};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

@@ -115,7 +115,7 @@ pub fn tree_on_base(repo: &Path, reviewed: &str, base: &str) -> Result<String> {
 fn restore_paths(repo: &Path, tree: &str, from: &str, paths: &[String]) -> Result<String> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let index = std::env::temp_dir().join(format!("review-index-{}-{n}", std::process::id()));
+    let index = std::env::temp_dir().join(format!("bikeshedder-index-{}-{n}", std::process::id()));
     let git = |args: &[&str], stdin: Option<&[u8]>| run_env("git", args, &[("GIT_INDEX_FILE", index.as_os_str())], Some(repo), stdin);
     let restore = || -> Result<String> {
         git(&["read-tree", tree], None)?;

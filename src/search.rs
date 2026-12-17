@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn searches_files() {
-        let dir = std::env::temp_dir().join(format!("review-search-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bikeshedder-search-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.rs"), "fn payout() {}\nlet x = Payout::new();\n").unwrap();
         std::fs::write(dir.join("b.txt"), "nothing here\n").unwrap();

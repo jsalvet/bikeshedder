@@ -19,7 +19,7 @@ pub const NPM: Packages = Packages { manifest: "package.json", folder: "node_mod
 pub const COMPOSER: Packages = Packages { manifest: "composer.json", folder: "vendor", is_scope: |_| true };
 
 /// Marks a packages folder that this made, as opposed to one that was installed.
-const MARK: &str = ".linked-by-review";
+const MARK: &str = ".linked-by-bikeshedder";
 
 /// Fills a packages folder next to each manifest of the worktree with links to what the same
 /// folder of the clone has. Links to the repository's own packages (workspaces) lead to the
