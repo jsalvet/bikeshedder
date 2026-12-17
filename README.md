@@ -366,7 +366,7 @@ The `dev` feature enables the [UI script runner](src/ui/dev.rs). Set
 `REVIEW_SCRIPT=script.txt` to drive the app and capture screenshots offscreen.
 Set `REVIEW_SHOW=1` to watch a run. Toggle frame timings with ⌘⌥⇧P.
 
-Use `REVIEW_DATA_DIR` to relocate app state, `REVIEW_CONFIG_DIR` to relocate the
+Use `REVIEW_DATA_DIR` to relocate app state, `BIKESHEDDER_CONFIG_DIR` to relocate the
 settings and `REVIEW_LOCAL_DB` to set the file where local reviews store comments.
 
 </details>

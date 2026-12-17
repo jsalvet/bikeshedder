@@ -168,7 +168,7 @@ impl Review {
             // The real path, as in use: macOS reaches its temporary folder through a symlink.
             std::env::set_var("REVIEW_DATA_DIR", data.path().canonicalize().unwrap());
             // Never the developer's own shortcuts.
-            std::env::set_var("REVIEW_CONFIG_DIR", data.path().join("config"));
+            std::env::set_var("BIKESHEDDER_CONFIG_DIR", data.path().join("config"));
             std::env::set_var("REVIEW_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
         }
 

@@ -105,7 +105,7 @@ pub fn data_dir() -> std::path::PathBuf {
 
 /// Directory for the files the user writes to configure the tool.
 pub fn config_dir() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("REVIEW_CONFIG_DIR") {
+    if let Some(dir) = std::env::var_os("BIKESHEDDER_CONFIG_DIR") {
         return dir.into();
     }
     // `~/.config` on macOS too, where people keep the configuration of their command-line tools.
