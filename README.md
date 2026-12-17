@@ -284,7 +284,8 @@ To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 
 
 Open **Keyboard** in the [settings](#settings) and choose the
 VS Code, JetBrains or Vim layout, then click a shortcut to change it, or **+** to add one.
-Keys can follow each other, as in `g d`. Changes apply at once.
+Keys can follow each other, as in `g d`. Changes apply at once. On macOS, the menu bar
+shows them too, except for keys that type, such as `j`.
 
 The Vim layout moves around the code as in Vim. It has no modes or text editing, and
 keeps the VS Code keys for everything else.

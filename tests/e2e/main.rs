@@ -11,6 +11,8 @@ mod diff;
 mod finish;
 mod keys;
 mod lsp;
+#[cfg(target_os = "macos")]
+mod menu;
 mod motion;
 mod navigation;
 mod noise;
