@@ -108,7 +108,8 @@ jobs:
           mkdir -p "dist/$name"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/bs.exe" LICENSE README.md "dist/$name"
-            (cd dist && 7z a "$name.zip" "$name")
+            # No folder in it: Windows makes one when it extracts a zip.
+            (cd "dist/$name" && 7z a "../$name.zip" *)
           else
             cp "target/$TARGET/release/bs" LICENSE README.md "dist/$name"
             tar -C dist -czf "dist/$name.tar.gz" "$name"
