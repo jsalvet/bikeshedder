@@ -37,7 +37,8 @@ pub fn link(packages: &Packages, project: &Project) {
         }
         let linked = std::fs::create_dir_all(&to).and_then(|_| std::fs::write(to.join(MARK), "")).and_then(|_| link_all(packages, &from, &to, project, packages.is_scope));
         if let Err(e) = linked {
-            log::warn!("could not link {}: {e}", from.display());
+            let hint = if cfg!(windows) { " (Windows allows links once Developer Mode is on, in its settings)" } else { "" };
+            log::warn!("could not link {}: {e}{hint}", from.display());
         }
     }
 }
@@ -46,10 +47,11 @@ fn link_all(packages: &Packages, from: &Path, to: &Path, project: &Project, is_s
     // Links of an earlier run: packages come and go. Only links are ever removed.
     for entry in std::fs::read_dir(to)?.flatten() {
         if entry.file_type()?.is_symlink() {
-            std::fs::remove_file(entry.path())?;
+            // On Windows, a link to a folder is removed like a folder.
+            std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir(entry.path()))?;
         }
     }
-    let clone = project.main.canonicalize()?;
+    let clone = crate::util::canonicalize(&project.main)?;
     for entry in std::fs::read_dir(from)?.flatten() {
         let (name, path) = (entry.file_name(), entry.path());
         let name = name.to_string_lossy();
@@ -63,7 +65,7 @@ fn link_all(packages: &Packages, from: &Path, to: &Path, project: &Project, is_s
             continue;
         }
         let installed = |p: &Path| p.components().any(|c| c == Component::Normal(packages.folder.as_ref()));
-        let own = path.canonicalize()?.strip_prefix(&clone).ok().filter(|p| !installed(p)).map(|p| project.root.join(p));
+        let own = crate::util::canonicalize(&path)?.strip_prefix(&clone).ok().filter(|p| !installed(p)).map(|p| project.root.join(p));
         symlink(&own.filter(|p| p.is_dir()).unwrap_or(path), &to.join(&*name))?;
     }
     Ok(())
@@ -74,9 +76,12 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-#[cfg(not(unix))]
-fn symlink(_: &Path, _: &Path) -> std::io::Result<()> {
-    Err(std::io::ErrorKind::Unsupported.into())
+/// Not a junction, which needs no permission: Git deletes what those lead to when it removes a
+/// worktree.
+#[cfg(windows)]
+fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    // Links don't work with `/` in them.
+    std::os::windows::fs::symlink_dir(target.components().collect::<PathBuf>(), link)
 }
 
 /// Ruby LSP needs a `Gemfile.lock`, which libraries tend not to commit: takes the clone's, or
@@ -86,7 +91,8 @@ pub fn lock_gems(project: &Project) {
     if !gemfile.is_file() || lock.exists() || std::fs::copy(project.main.join("Gemfile.lock"), &lock).is_ok() {
         return;
     }
-    let out = Command::new("bundle").arg("lock").current_dir(&project.root).stdin(std::process::Stdio::null()).output();
+    let bundle = super::server::on_path("bundle").next().unwrap_or_else(|| "bundle".into());
+    let out = Command::new(bundle).arg("lock").current_dir(&project.root).stdin(std::process::Stdio::null()).output();
     if !out.as_ref().is_ok_and(|o| o.status.success()) {
         log::warn!("could not lock gems: {out:?}");
     }
@@ -96,7 +102,7 @@ pub fn lock_gems(project: &Project) {
 pub fn activate_virtual_env(project: &Project, server: &mut Command) {
     let Some(env) = virtual_env(project) else { return };
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    if let Ok(path) = std::env::join_paths(std::iter::once(env.join("bin")).chain(std::env::split_paths(&paths))) {
+    if let Ok(path) = std::env::join_paths(std::iter::once(env.join(if cfg!(windows) { "Scripts" } else { "bin" })).chain(std::env::split_paths(&paths))) {
         server.env("PATH", path);
     }
     server.env("VIRTUAL_ENV", env).env_remove("PYTHONHOME");
@@ -118,7 +124,7 @@ fn virtual_env(project: &Project) -> Option<PathBuf> {
         .find(|env| env.join("pyvenv.cfg").is_file())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -142,7 +148,7 @@ mod tests {
     #[test]
     fn packages_are_linked() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path().canonicalize().unwrap();
+        let dir = crate::util::canonicalize(dir.path()).unwrap();
         let p = project(&dir, &["package.json", "packages/a/package.json", "packages/b/package.json"], &[]);
         write(&p.main.join("node_modules/dep/index.d.ts"));
         write(&p.main.join("node_modules/@types/node/index.d.ts"));

@@ -848,7 +848,7 @@ impl ReviewApp {
 
     pub fn rel_path(&self, abs: &Path) -> Option<String> {
         let wt = self.worktree()?;
-        abs.strip_prefix(wt).ok().map(|p| p.to_string_lossy().into_owned())
+        abs.strip_prefix(wt).ok().map(crate::util::slashes)
     }
 
     pub fn me(&self) -> Option<&crate::forge::User> {
@@ -980,7 +980,7 @@ impl ReviewApp {
         let bytes = std::fs::read(abs).ok()?;
         let t = Arc::new(TextFile::new(&bytes));
         self.file_texts.insert(abs.to_path_buf(), t.clone());
-        let key_path = abs.to_string_lossy().into_owned();
+        let key_path = crate::util::slashes(abs);
         self.request_highlight("fs".into(), key_path, t.clone(), cx);
         Some(t)
     }
@@ -1941,7 +1941,7 @@ impl ReviewApp {
                     .child({
                         let web_url = web_url.clone();
                         let site = if self.target.kind == crate::cli::ForgeKind::GitHub { "Open on GitHub" } else { "Open on GitLab" };
-                        div()
+                        in_title_bar(div())
                             .id("mr-number")
                             .debug_selector(|| "mr-number".into())
                             .flex_none()
@@ -1966,7 +1966,7 @@ impl ReviewApp {
             )
             .child(
                 // A segmented switch, like Claude's: a recessed track with the active option raised.
-                super::switch::sliding(
+                in_title_bar(super::switch::sliding(
                     cx.entity_id(),
                     "mode",
                     (mode == DiffMode::Since) as usize,
@@ -1989,10 +1989,10 @@ impl ReviewApp {
                         },
                     ],
                     cx,
-                ),
+                )),
             )
             .child(
-                h_flex()
+                in_title_bar(h_flex())
                     .gap_2()
                     .flex_none()
                     .when(approved, |d| {
@@ -2354,6 +2354,10 @@ impl ReviewApp {
     /// Makes `el` move the window when dragged and zoom it on double-click, like a title bar.
     /// Controls inside it (buttons) prevent the default on mouse down and keep their clicks.
     fn window_drag<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
+        if cfg!(windows) {
+            // Windows does it all itself, where told that there is a title bar.
+            return el.window_control_area(WindowControlArea::Drag);
+        }
         el.on_mouse_down(
             MouseButton::Left,
             cx.listener(|app, ev: &MouseDownEvent, window, _| {
@@ -2458,8 +2462,14 @@ const PANEL_MIN: Pixels = px(120.);
 /// Left padding that clears the macOS traffic lights (see `traffic_light_position` in main.rs).
 const TRAFFIC_LIGHTS_INSET: Pixels = px(84.);
 
+/// Keeps clicks on `el`, which is in the title bar, from Windows: it would take them for drags of
+/// the window (see `ReviewApp::window_drag`). Elsewhere, the app tells them apart.
+fn in_title_bar(el: Div) -> Div {
+    if cfg!(windows) { el.occlude() } else { el }
+}
+
 pub fn shorten_external(p: &Path) -> String {
-    let s = p.to_string_lossy();
+    let s = crate::util::slashes(p);
     // Packages may hold packages: the innermost one counts.
     for marker in ["/node_modules/", "/site-packages/"] {
         if let Some((_, rest)) = s.rsplit_once(marker) {
@@ -2479,7 +2489,7 @@ pub fn shorten_external(p: &Path) -> String {
             return rest.to_string();
         }
     }
-    s.into_owned()
+    s
 }
 
 pub fn tag(text: &str, color: Hsla, _cx: &App) -> Div {

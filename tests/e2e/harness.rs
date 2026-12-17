@@ -83,6 +83,12 @@ fn test_app_context() -> TestAppContext {
     // The same text system and fallback font gpui's Linux platform uses.
     #[cfg(target_os = "linux")]
     let text_system = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
+    // Only the whole platform hands out its text system. It has to outlive the app.
+    #[cfg(windows)]
+    let text_system = {
+        use gpui::Platform as _;
+        std::mem::ManuallyDrop::new(gpui_platform_windows::WindowsPlatform::new(false).unwrap()).text_system()
+    };
     TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system)
 }
 
@@ -146,7 +152,7 @@ impl Review {
         // all tasks on this thread, so nothing reads the environment concurrently.
         unsafe {
             // The real path, as in use: macOS reaches its temporary folder through a symlink.
-            std::env::set_var("REVIEW_DATA_DIR", data.path().canonicalize().unwrap());
+            std::env::set_var("REVIEW_DATA_DIR", review::util::canonicalize(data.path()).unwrap());
             std::env::set_var("REVIEW_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
         }
 

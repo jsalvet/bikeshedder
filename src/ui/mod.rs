@@ -96,7 +96,7 @@ pub fn init(cx: &mut App) {
     apply_theme(cx);
 }
 
-/// A shortcut as the platform writes it, from its macOS spelling: `⌘⇧F` is `Ctrl+Shift+F` on Linux.
+/// A shortcut as the platform writes it, from its macOS spelling: `⌘⇧F` is `Ctrl+Shift+F` on Linux and Windows.
 pub fn shortcut(mac: &str) -> String {
     if cfg!(target_os = "macos") { mac.into() } else { mac.replace('⌘', "Ctrl+").replace('⇧', "Shift+") }
 }

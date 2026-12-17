@@ -25,17 +25,22 @@ def write(message):
 
 
 def path(uri):
-    return unquote(uri.removeprefix("file://"))
+    path = unquote(uri.removeprefix("file://"))
+    return path.removeprefix("/") if os.name == "nt" else path
+
+
+def uri(path):
+    return "file:///" + quote(path.replace("\\", "/"), safe="/:") if os.name == "nt" else "file://" + quote(path)
 
 
 def places(pattern):
     for folder in folders:
         for top, _, names in os.walk(folder):
             for file in sorted(os.path.join(top, n) for n in names if n.endswith(".go")):
-                for row, line in enumerate(open(file)):
+                for row, line in enumerate(open(file, encoding="utf-8")):
                     for m in re.finditer(pattern, line):
                         at = {"line": row, "character": m.start(1)}
-                        yield m[1], {"uri": "file://" + quote(file), "range": {"start": at, "end": at}}
+                        yield m[1], {"uri": uri(file), "range": {"start": at, "end": at}}
 
 
 folders, initialized = [], False
@@ -63,9 +68,10 @@ while True:
         answer = [{"name": n, "kind": 12, "location": l} for n, l in places(r"func (\w*%s\w*)" % re.escape(params["query"]))]
     else:
         at = params["position"]
-        line = open(path(params["textDocument"]["uri"])).read().split("\n")[at["line"]]
+        line = open(path(params["textDocument"]["uri"]), encoding="utf-8").read().split("\n")[at["line"]]
         word = next(w[0] for w in re.finditer(r"\w+", line) if w.start() <= at["character"] <= w.end())
         if word == "Crash":
-            os.kill(os.getpid(), signal.SIGKILL)
+            # 0xC0000005, an access violation, is how a crash ends on Windows.
+            os._exit(-0x3FFFFFFB) if os.name == "nt" else os.kill(os.getpid(), signal.SIGKILL)
         answer = [l for _, l in places((r"func (%s)\b" if method.endswith("definition") else r"\b(%s)\b") % word)]
     write({"id": m["id"], "result": answer})

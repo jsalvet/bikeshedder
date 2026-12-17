@@ -50,6 +50,8 @@ pub struct Server {
     needs: Option<&'static str>,
     /// How to install the first program, for the status bar.
     install: &'static str,
+    /// The same for Windows, if it differs. An address if there is no one command.
+    install_windows: Option<&'static str>,
     /// The folders to open it on. None: the repository has no project for it.
     folders: fn(&Project, &Server) -> Vec<PathBuf>,
     /// Gets the project and the command ready, or says why it can't work there.
@@ -76,6 +78,7 @@ impl Server {
         env: "",
         needs: None,
         install: "",
+        install_windows: None,
         folders: whole_repository,
         set_up: |_, _| Ok(()),
         prepare: None,
@@ -163,9 +166,10 @@ pub static SERVERS: &[Server] = &[
     Server {
         extensions: &["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm"],
         language_id: c_family,
-        programs: &[Program { name: "clangd", exe: "clangd", args: &["--background-index"], version: Some(&["--version"]), places: || homebrew("llvm/bin/clangd"), ..Program::DEFAULT }],
+        programs: &[Program { name: "clangd", exe: "clangd", args: &["--background-index"], version: Some(&["--version"]), places: clangd, ..Program::DEFAULT }],
         env: "REVIEW_CLANGD",
         install: "brew install llvm",
+        install_windows: Some("winget install LLVM.LLVM"),
         folders: |p, s| if p.server_for(Path::new("x.c")).is_some_and(|of| std::ptr::eq(of, s)) { whole_repository(p, s) } else { vec![] },
         set_up: |p, c| {
             c.args(compile_commands::args(p)?);
@@ -180,6 +184,7 @@ pub static SERVERS: &[Server] = &[
         programs: &[Program { name: "sourcekit-lsp", exe: "sourcekit-lsp", version: Some(&["--help"]), ..Program::DEFAULT }],
         env: "REVIEW_SOURCEKIT_LSP",
         install: "xcode-select --install",
+        install_windows: Some("winget install Swift.Toolchain"),
         folders: |p, s| modules(p, s, "Package.swift"),
         ..Server::DEFAULT
     },
@@ -200,6 +205,7 @@ pub static SERVERS: &[Server] = &[
         programs: &[Program { name: "jdtls", exe: "jdtls", args: &["--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"], version: Some(&["--help"]), ..Program::DEFAULT }],
         env: "REVIEW_JDTLS",
         install: "brew install jdtls",
+        install_windows: Some("https://github.com/eclipse-jdtls/eclipse.jdt.ls"),
         folders: |p, _| p.root_if(is_jvm_build),
         init_options: |p| {
             json!({
@@ -223,6 +229,7 @@ pub static SERVERS: &[Server] = &[
         ],
         env: "REVIEW_KOTLIN_LSP",
         install: "brew install JetBrains/utils/kotlin-lsp",
+        install_windows: Some("https://github.com/Kotlin/kotlin-lsp"),
         folders: |p, _| if p.files.iter().any(|f| f.ends_with(".kt")) { p.root_if(is_jvm_build) } else { vec![] },
         ..Server::DEFAULT
     },
@@ -259,6 +266,7 @@ pub static SERVERS: &[Server] = &[
         programs: &[Program { name: "Dart", exe: "dart", args: &["language-server"], version: Some(&["--version"]), places: || home("flutter/bin/dart"), ..Program::DEFAULT }],
         env: "REVIEW_DART",
         install: "brew install dart-sdk",
+        install_windows: Some("https://dart.dev/get-dart"),
         folders: |p, s| modules(p, s, "pubspec.yaml"),
         // Without this, it can't tell where any package is, the project's own included.
         prepare: Some((&["pub", "get"], ".dart_tool/package_config.json")),
@@ -366,16 +374,17 @@ impl Server {
                     .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
         };
         if let Some(path) = std::env::var_os(self.env).filter(|p| !p.is_empty()) {
-            let path = PathBuf::from(path);
+            let path = executable(Path::new(&path)).unwrap_or_else(|| path.into());
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);
             return if runs(&path, program) { Ok((path, program)) } else { Err(format!("{} does not run ({})", path.display(), self.env)) };
         }
         let found = self.programs.iter().find_map(|program| {
-            let path = on_path(program.exe).chain((program.places)()).find(|path| runs(path, program))?;
+            let path = on_path(program.exe).chain((program.places)().iter().filter_map(|p| executable(p))).find(|path| runs(path, program))?;
             Some((path, program))
         });
-        let found = found.ok_or_else(|| format!("not installed — run `{}`", self.install))?;
+        let install = self.install_windows.filter(|_| cfg!(windows)).unwrap_or(self.install);
+        let found = found.ok_or_else(|| if install.starts_with("https:") { format!("not installed — see {install}") } else { format!("not installed — run `{install}`") })?;
         match self.needs {
             Some(program) if on_path(program).next().is_none() => Err(format!("needs `{program}`, which is not on PATH")),
             _ => Ok(found),
@@ -417,18 +426,37 @@ impl Server {
 // ------------------------------------------------------------------ where programs are
 
 /// Every `name` on PATH, in order.
-fn on_path(name: &str) -> impl Iterator<Item = PathBuf> + use<> {
-    let paths: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join(name)).filter(|p| p.is_file()).collect()).unwrap_or_default();
+pub(super) fn on_path(name: &str) -> impl Iterator<Item = PathBuf> + use<> {
+    let paths: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter_map(|d| executable(&d.join(name))).collect()).unwrap_or_default();
     paths.into_iter()
+}
+
+/// The file that runs as `path`. On Windows its name has an extension; npm, for one, puts a shell
+/// script without one next to the `.cmd` that works.
+fn executable(path: &Path) -> Option<PathBuf> {
+    const EXTENSIONS: [&str; 3] = ["exe", "cmd", "bat"];
+    if !cfg!(windows) || path.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let with = |extension: &str| {
+        let mut path = path.as_os_str().to_owned();
+        path.push(".");
+        path.push(extension);
+        PathBuf::from(path)
+    };
+    EXTENSIONS.into_iter().map(with).find(|p| p.is_file())
 }
 
 fn home(path: &str) -> Vec<PathBuf> {
     dirs::home_dir().map(|h| h.join(path)).into_iter().collect()
 }
 
-/// Formulas that Homebrew keeps off PATH.
-fn homebrew(path: &str) -> Vec<PathBuf> {
-    ["/opt/homebrew/opt", "/usr/local/opt"].iter().map(|d| Path::new(d).join(path)).collect()
+/// Homebrew and LLVM's installer for Windows keep it off PATH.
+fn clangd() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join("LLVM/bin/clangd")).into_iter().collect();
+    }
+    ["/opt/homebrew/opt", "/usr/local/opt"].iter().map(|d| Path::new(d).join("llvm/bin/clangd")).collect()
 }
 
 // `uv tool` and `pipx` install here.
@@ -455,7 +483,8 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 
 /// The copies of a server that Zed downloaded.
 fn zed(name: &str) -> Vec<PathBuf> {
-    home("Library/Application Support/Zed/languages").iter().flat_map(|z| files_in(&z.join(name))).collect()
+    let languages = if cfg!(windows) { dirs::data_local_dir().map(|d| d.join("Zed/languages")).into_iter().collect() } else { home("Library/Application Support/Zed/languages") };
+    languages.iter().flat_map(|z| files_in(&z.join(name))).collect()
 }
 
 /// The rustup component, then the copies bundled with VS Code / Cursor / Zed.
@@ -552,7 +581,7 @@ mod tests {
     }
 
     fn folders(file: &str, files: &[&str], changed: &[&str]) -> Vec<String> {
-        server(file).folders(&project(files, changed)).into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+        server(file).folders(&project(files, changed)).into_iter().map(|p| crate::util::slashes(&p)).collect()
     }
 
     #[test]
@@ -614,7 +643,7 @@ mod tests {
     #[test]
     fn files_that_load_projects() {
         let files = ["package.json", "packages/a/tsconfig.json", "packages/a/one.ts", "packages/a/two.ts", "packages/b/tsconfig.json", "packages/b/b.ts", "node_modules/x/package.json", "node_modules/x/x.js"];
-        let primers = |changed: &[&str]| server("a.ts").primers(&project(&files, changed)).into_iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let primers = |changed: &[&str]| server("a.ts").primers(&project(&files, changed)).into_iter().map(|p| crate::util::slashes(&p)).collect::<Vec<_>>();
         assert_eq!(primers(&["packages/a/two.ts", "gone.ts"]), ["/r/packages/a/two.ts", "/r/packages/b/b.ts"]);
         assert_eq!(primers(&[]), ["/r/packages/a/one.ts", "/r/packages/b/b.ts"]);
         assert!(server("a.go").primers(&project(&["go.mod", "a.go"], &["a.go"])).is_empty());

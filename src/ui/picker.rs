@@ -152,7 +152,7 @@ impl Picker {
         };
         let _ = self.app.update(cx, |app, cx| {
             let abs = match app.worktree() {
-                Some(wt) if !rel_or_abs.starts_with('/') => wt.join(&rel_or_abs),
+                Some(wt) if std::path::Path::new(&rel_or_abs).is_relative() => wt.join(&rel_or_abs),
                 _ => rel_or_abs.into(),
             };
             app.close_picker(window, cx);

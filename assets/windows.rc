@@ -1,0 +1,2 @@
+// The icon of bs.exe and its windows: gpui looks for number 1.
+1 ICON "icon.ico"

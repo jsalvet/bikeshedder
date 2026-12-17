@@ -7,11 +7,11 @@ Then tag that commit.
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-The [release workflow](../.github/workflows/release.yml) checks the tag, runs the tests on Linux and
-macOS, then publishes in this order:
+The [release workflow](../.github/workflows/release.yml) checks the tag, runs the tests on Linux,
+Windows and macOS, then publishes in this order:
 
 1. The crate on crates.io, which can't be undone.
-2. A GitHub release with macOS and Linux binaries and generated notes.
+2. A GitHub release with macOS, Linux and Windows binaries and generated notes.
 3. The formula in [jsalvet/homebrew-tap](https://github.com/jsalvet/homebrew-tap), made from
    [the template here](homebrew/bikeshedder.rb).
 
