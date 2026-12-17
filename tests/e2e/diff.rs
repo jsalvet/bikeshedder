@@ -1,7 +1,7 @@
 use crate::feature_repo;
 use crate::harness::{Review, TestRepo};
-use review::diff_model::FileStatus;
-use review::ui::app::LoadState;
+use bikeshedder::diff_model::FileStatus;
+use bikeshedder::ui::app::LoadState;
 
 #[test]
 fn shows_changed_files_and_their_lines() {

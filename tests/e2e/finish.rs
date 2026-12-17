@@ -1,6 +1,6 @@
 use crate::feature_repo;
 use crate::harness::{Review, TestRepo};
-use review::ui::app::DiffMode;
+use bikeshedder::ui::app::DiffMode;
 
 fn draft_comment(review: &mut Review) {
     let row = review.line_row("src/new.rs", 1);

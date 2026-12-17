@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Store {
@@ -54,13 +54,19 @@ pub struct MrState {
     pub reviewed: Option<(String, DateTime<Utc>)>,
 }
 
+const FILE: &str = "state.json";
+
 fn path() -> PathBuf {
-    crate::util::data_dir().join("state.json")
+    crate::util::data_dir().join(FILE)
 }
 
 impl Store {
     pub fn load() -> Store {
-        std::fs::read(path())
+        Store::load_from(&path())
+    }
+
+    fn load_from(path: &Path) -> Store {
+        std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
@@ -68,17 +74,32 @@ impl Store {
 
     /// Re-read, apply `f`, write back atomically. Keeps concurrent windows from clobbering each other.
     pub fn update(f: impl FnOnce(&mut Store)) {
-        let mut s = Store::load();
+        Store::update_at(&path(), f);
+    }
+
+    fn update_at(p: &Path, f: impl FnOnce(&mut Store)) {
+        let mut s = Store::load_from(p);
         f(&mut s);
-        let p = path();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = p.with_extension(format!("json.{}", std::process::id()));
         if let Ok(bytes) = serde_json::to_vec_pretty(&s) {
             if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &p);
+                let _ = std::fs::rename(&tmp, p);
             }
+        }
+    }
+
+    /// The data folder is now `data`: `moved` says where the clones that were in it are.
+    pub fn move_clones(data: &Path, moved: impl Fn(&Path) -> Option<PathBuf>) {
+        let path = data.join(FILE);
+        if Store::load_from(&path).clones.values().any(|clone| moved(clone).is_some()) {
+            Store::update_at(&path, |s| {
+                for clone in s.clones.values_mut() {
+                    *clone = moved(clone).unwrap_or_else(|| clone.clone());
+                }
+            });
         }
     }
 

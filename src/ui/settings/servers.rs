@@ -160,7 +160,7 @@ impl Render for Servers {
                 let key = server.key;
                 let on = !set.servers_off.contains(key);
                 let path = match server.env_path() {
-                    Some(path) => div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{}, set by {}", config::shorten(&path), server.env())).into_any_element(),
+                    Some((path, variable)) => div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{}, set by {variable}", config::shorten(&path))).into_any_element(),
                     None => Input::new(&row.path).small().disabled(!on).into_any_element(),
                 };
                 let about = h_flex().items_start().gap_1().text_size(LABEL_SIZE).text_color(p.muted);

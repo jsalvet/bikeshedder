@@ -6,9 +6,9 @@
 //! `commit^..commit`), then anything. Name lookups for the rename check run `git grep` on
 //! the head commit, so a bare repository works; their time is reported apart.
 
-use review::classify::{self, Input};
-use review::session::TextFile;
-use review::{diff_model, generated, git};
+use bikeshedder::classify::{self, Input};
+use bikeshedder::session::TextFile;
+use bikeshedder::{diff_model, generated, git};
 use std::cell::Cell;
 use std::io::Write as _;
 use std::path::Path;

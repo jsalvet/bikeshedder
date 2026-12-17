@@ -18,11 +18,14 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
 /// The main repository (not a worktree) that `dir` belongs to.
 pub fn common_repo_root(dir: &Path) -> Option<PathBuf> {
     let common = run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], Some(dir)).ok()?;
-    let common = PathBuf::from(common.trim());
-    if common.file_name().is_some_and(|n| n == ".git") {
-        common.parent().map(Path::to_path_buf)
-    } else {
-        Some(common) // bare repo
+    Some(repo_with(Path::new(common.trim())))
+}
+
+/// The repository that keeps its data in `common`.
+pub fn repo_with(common: &Path) -> PathBuf {
+    match common.parent() {
+        Some(repo) if common.ends_with(".git") => repo.to_path_buf(),
+        _ => common.to_path_buf(), // bare repo
     }
 }
 
@@ -113,7 +116,7 @@ pub fn tree_on_base(repo: &Path, reviewed: &str, base: &str) -> Result<String> {
 fn restore_paths(repo: &Path, tree: &str, from: &str, paths: &[String]) -> Result<String> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let index = std::env::temp_dir().join(format!("review-index-{}-{n}", std::process::id()));
+    let index = std::env::temp_dir().join(format!("bikeshedder-index-{}-{n}", std::process::id()));
     let git = |args: &[&str], stdin: Option<&[u8]>| run_env("git", args, &[("GIT_INDEX_FILE", index.as_os_str())], Some(repo), stdin);
     let restore = || -> Result<String> {
         git(&["read-tree", tree], None)?;
@@ -149,6 +152,15 @@ pub fn ensure_worktree(repo: &Path, path: &Path, sha: &str) -> Result<()> {
     let _ = git(repo, &["worktree", "prune"]);
     git(repo, &["worktree", "add", "--quiet", "--detach", &path_str, sha])?;
     Ok(())
+}
+
+/// The worktrees somewhere in `dir`.
+pub fn worktrees_in(dir: &Path) -> Vec<PathBuf> {
+    if dir.join(".git").exists() {
+        return vec![dir.to_path_buf()];
+    }
+    let folders = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
+    folders.flat_map(|e| worktrees_in(&e.path())).collect()
 }
 
 pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {

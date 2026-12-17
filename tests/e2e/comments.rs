@@ -1,6 +1,6 @@
 use crate::feature_repo;
 use crate::harness::Review;
-use review::ui::code_view::Row;
+use bikeshedder::ui::code_view::Row;
 
 /// Click the gutter "+" next to new-side `line` of `path` and type `body`.
 fn start_comment(review: &mut Review, path: &str, line: u32, body: &str) {

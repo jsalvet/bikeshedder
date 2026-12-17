@@ -14,7 +14,7 @@ fn find_in_view_counts_matches() {
         v.rows
             .iter()
             .filter_map(|r| match r {
-                review::ui::code_view::Row::Line(l) => Some(l.text.as_str().matches("pub fn").count()),
+                bikeshedder::ui::code_view::Row::Line(l) => Some(l.text.as_str().matches("pub fn").count()),
                 _ => None,
             })
             .sum::<usize>()

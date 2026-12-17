@@ -100,7 +100,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["rs"],
         language_id: |_| "rust",
         programs: &[Program { name: "rust-analyzer", exe: "rust-analyzer", version: Some(&["--version"]), places: rust_analyzers, ..Program::DEFAULT }],
-        env: "REVIEW_RUST_ANALYZER",
+        env: "BIKESHEDDER_RUST_ANALYZER",
         install: "rustup component add rust-analyzer",
         folders: |p, _| if p.root.join("Cargo.toml").exists() { vec![p.root.clone()] } else { vec![] },
         init_options: |_| {
@@ -121,7 +121,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["go"],
         language_id: |_| "go",
         programs: &[Program { name: "gopls", exe: "gopls", version: Some(&["version"]), places: gopls, ..Program::DEFAULT }],
-        env: "REVIEW_GOPLS",
+        env: "BIKESHEDDER_GOPLS",
         needs: Some("go"),
         install: "go install golang.org/x/tools/gopls@latest",
         // gopls finds the module of a file it is asked about, but symbol search covers only
@@ -146,7 +146,7 @@ pub static SERVERS: &[Server] = &[
             Program { name: "TypeScript", exe: "tsc", args: &["--lsp", "--stdio"], version: Some(&["--version"]), accepts: typescript_7, ..Program::DEFAULT },
             Program { name: "TypeScript", exe: "tsgo", args: &["--lsp", "--stdio"], version: Some(&["--version"]), accepts: typescript_7, ..Program::DEFAULT },
         ],
-        env: "REVIEW_TYPESCRIPT_LSP",
+        env: "BIKESHEDDER_TYPESCRIPT_LSP",
         install: "npm install -g typescript@latest",
         set_up: |p, _| {
             dependencies::link(&dependencies::NPM, p);
@@ -166,7 +166,7 @@ pub static SERVERS: &[Server] = &[
             Program { name: "basedpyright", exe: "basedpyright-langserver", args: &["--stdio"], places: local_bin_basedpyright, ..Program::DEFAULT },
             Program { name: "Pyright", exe: "pyright-langserver", args: &["--stdio"], places: local_bin_pyright, ..Program::DEFAULT },
         ],
-        env: "REVIEW_PYTHON_LSP",
+        env: "BIKESHEDDER_PYTHON_LSP",
         install: "uv tool install ty",
         set_up: |p, c| {
             dependencies::activate_virtual_env(p, c);
@@ -181,7 +181,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm"],
         language_id: c_family,
         programs: &[Program { name: "clangd", exe: "clangd", args: &["--background-index"], version: Some(&["--version"]), places: || homebrew("llvm/bin/clangd"), ..Program::DEFAULT }],
-        env: "REVIEW_CLANGD",
+        env: "BIKESHEDDER_CLANGD",
         install: "brew install llvm",
         folders: |p, s| if p.server_for(Path::new("x.c")).is_some_and(|of| std::ptr::eq(of, s)) { whole_repository(p, s) } else { vec![] },
         set_up: |p, c| {
@@ -197,7 +197,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["swift"],
         language_id: |ext| if matches!(ext, "swift" | "") { "swift" } else { c_family(ext) },
         programs: &[Program { name: "sourcekit-lsp", exe: "sourcekit-lsp", version: Some(&["--help"]), ..Program::DEFAULT }],
-        env: "REVIEW_SOURCEKIT_LSP",
+        env: "BIKESHEDDER_SOURCEKIT_LSP",
         install: if cfg!(target_os = "macos") { "xcode-select --install" } else { "swiftly install latest" },
         folders: |p, s| modules(p, s, "Package.swift"),
         ..Server::DEFAULT
@@ -208,7 +208,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["cs"],
         language_id: |_| "csharp",
         programs: &[Program { name: "Roslyn", exe: "roslyn-language-server", args: &["--stdio", "--autoLoadProjects"], places: || home(".dotnet/tools/roslyn-language-server"), ..Program::DEFAULT }],
-        env: "REVIEW_CSHARP_LSP",
+        env: "BIKESHEDDER_CSHARP_LSP",
         needs: Some("dotnet"),
         install: "dotnet tool install --global roslyn-language-server --prerelease",
         folders: |p, _| p.root_if(|name| name.ends_with(".sln") || name.ends_with(".slnx") || name.ends_with(".csproj")),
@@ -221,7 +221,7 @@ pub static SERVERS: &[Server] = &[
         language_id: |_| "java",
         // The flag keeps Eclipse's project files out of the worktree.
         programs: &[Program { name: "jdtls", exe: "jdtls", args: &["--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"], version: Some(&["--help"]), ..Program::DEFAULT }],
-        env: "REVIEW_JDTLS",
+        env: "BIKESHEDDER_JDTLS",
         install: "brew install jdtls",
         folders: |p, _| p.root_if(is_jvm_build),
         init_options: |p| {
@@ -246,7 +246,7 @@ pub static SERVERS: &[Server] = &[
             Program { name: "Kotlin LSP", exe: "kotlin-lsp", args: &["--stdio"], version: Some(&["--version"]), ..Program::DEFAULT },
             Program { name: "Kotlin LSP", exe: "intellij-server", args: &["--stdio"], version: Some(&["--version"]), ..Program::DEFAULT },
         ],
-        env: "REVIEW_KOTLIN_LSP",
+        env: "BIKESHEDDER_KOTLIN_LSP",
         install: "brew install JetBrains/utils/kotlin-lsp",
         folders: |p, _| if p.files.iter().any(|f| f.ends_with(".kt")) { p.root_if(is_jvm_build) } else { vec![] },
         ..Server::DEFAULT
@@ -257,7 +257,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["rb", "rake", "gemspec"],
         language_id: |_| "ruby",
         programs: &[Program { name: "Ruby LSP", exe: "ruby-lsp", version: Some(&["--version"]), ..Program::DEFAULT }],
-        env: "REVIEW_RUBY_LSP",
+        env: "BIKESHEDDER_RUBY_LSP",
         install: "gem install ruby-lsp",
         set_up: |p, _| {
             dependencies::lock_gems(p);
@@ -274,7 +274,7 @@ pub static SERVERS: &[Server] = &[
             Program { name: "Intelephense", exe: "intelephense", args: &["--stdio"], ..Program::DEFAULT },
             Program { name: "Phpactor", exe: "phpactor", args: &["language-server"], version: Some(&["--version"]), ..Program::DEFAULT },
         ],
-        env: "REVIEW_PHP_LSP",
+        env: "BIKESHEDDER_PHP_LSP",
         install: "npm install -g intelephense",
         set_up: |p, _| {
             dependencies::link(&dependencies::COMPOSER, p);
@@ -288,7 +288,7 @@ pub static SERVERS: &[Server] = &[
         extensions: &["dart"],
         language_id: |_| "dart",
         programs: &[Program { name: "Dart", exe: "dart", args: &["language-server"], version: Some(&["--version"]), places: || home("flutter/bin/dart"), ..Program::DEFAULT }],
-        env: "REVIEW_DART",
+        env: "BIKESHEDDER_DART",
         install: "brew install dart-sdk",
         folders: |p, s| modules(p, s, "pubspec.yaml"),
         // Without this, it can't tell where any package is, the project's own included.
@@ -352,18 +352,15 @@ impl Server {
         names.join(", ")
     }
 
-    /// The program its environment variable names, which goes before the settings.
-    pub fn env_path(&self) -> Option<PathBuf> {
-        std::env::var_os(self.env).filter(|p| !p.is_empty()).map(PathBuf::from)
+    /// The program its environment variable names, which goes before the settings, and what
+    /// that variable is called.
+    pub fn env_path(&self) -> Option<(PathBuf, String)> {
+        crate::util::env_var(self.env).filter(|(_, p)| !p.is_empty()).map(|(name, p)| (p.into(), name))
     }
 
     /// The command that installs it.
     pub fn install(&self) -> &'static str {
         self.install
-    }
-
-    pub fn env(&self) -> &'static str {
-        self.env
     }
 
     fn serves(&self, path: &str) -> bool {
@@ -418,8 +415,7 @@ impl Server {
                     .output()
                     .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
         };
-        let from_env = self.env_path().map(|path| (path, self.env));
-        if let Some((path, source)) = from_env.or_else(|| Some((project.programs.get(self.key)?.clone(), "in the settings"))) {
+        if let Some((path, source)) = self.env_path().or_else(|| Some((project.programs.get(self.key)?.clone(), "in the settings".into()))) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);
             return if runs(&path, program) { Ok((path, program)) } else { Err(format!("{} does not run ({source})", path.display())) };

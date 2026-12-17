@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result, bail};
-use std::ffi::OsStr;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Run a command and return its stdout as a String. Fails with stderr on non-zero exit.
@@ -92,24 +92,42 @@ fn spawn_and_wait(program: &str, cmd: &mut Command, stdin: Option<&[u8]>) -> Res
     Ok(child.wait_with_output()?)
 }
 
+/// The value of the `BIKESHEDDER_…` variable `name`, with what the variable is called where it
+/// is set: releases up to 0.1.2 read `REVIEW_…`, and that still works.
+pub fn env_var(name: &str) -> Option<(String, OsString)> {
+    env_var_from(name, |n| std::env::var_os(n))
+}
+
+/// `env_var` of the variables that `get` knows.
+fn env_var_from(name: &str, get: impl Fn(&str) -> Option<OsString>) -> Option<(String, OsString)> {
+    let old = name.replacen("BIKESHEDDER_", "REVIEW_", 1);
+    // The new one counts even when it is empty, so that it can undo the old one.
+    [name.to_string(), old].into_iter().find_map(|n| get(&n).map(|value| (n, value)))
+}
+
+/// Names the folder for the tool's persistent data. With it set, nothing is moved there.
+pub const DATA_DIR: &str = "BIKESHEDDER_DATA_DIR";
+
 /// Directory for the tool's persistent data (worktrees, state, sockets).
-pub fn data_dir() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("REVIEW_DATA_DIR") {
-        return dir.into();
+pub fn data_dir() -> PathBuf {
+    match env_var(DATA_DIR) {
+        Some((_, dir)) => dir.into(),
+        None => crate::old_name::data_dir_in(&data_home()),
     }
-    let base = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
-    // Data from before the rename stays put: Git records absolute worktree paths.
-    let old = base.join("review-tool");
-    if old.is_dir() { old } else { base.join("bikeshedder") }
+}
+
+/// Where applications keep their data.
+pub fn data_home() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 /// Directory for the files the user writes to configure the tool.
-pub fn config_dir() -> std::path::PathBuf {
+pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("BIKESHEDDER_CONFIG_DIR") {
         return dir.into();
     }
     // `~/.config` on macOS too, where people keep the configuration of their command-line tools.
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     base.or_else(|| dirs::home_dir().map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("bikeshedder")
 }
 
@@ -129,5 +147,23 @@ pub fn human_time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
         3600..=86399 => format!("{} h ago", secs / 3600),
         86400..=2_591_999 => format!("{} d ago", secs / 86400),
         _ => t.format("%Y-%m-%d").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variables_of_the_old_name_still_count() {
+        let value = |set: &[(&str, &str)]| {
+            let set: Vec<(String, OsString)> = set.iter().map(|(n, v)| (n.to_string(), v.into())).collect();
+            env_var_from("BIKESHEDDER_GOPLS", |n| set.iter().find(|(name, _)| name == n).map(|(_, v)| v.clone()))
+        };
+        let found = |name: &str, value: &str| Some((name.to_string(), OsString::from(value)));
+        assert_eq!(value(&[]), None);
+        assert_eq!(value(&[("REVIEW_GOPLS", "/old")]), found("REVIEW_GOPLS", "/old"));
+        assert_eq!(value(&[("REVIEW_GOPLS", "/old"), ("BIKESHEDDER_GOPLS", "/new")]), found("BIKESHEDDER_GOPLS", "/new"));
+        assert_eq!(value(&[("REVIEW_GOPLS", "/old"), ("BIKESHEDDER_GOPLS", "")]), found("BIKESHEDDER_GOPLS", ""), "set, even if to nothing");
     }
 }

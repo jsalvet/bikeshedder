@@ -7,6 +7,7 @@ pub mod generated;
 pub mod git;
 pub mod highlight;
 pub mod lsp;
+pub mod old_name;
 pub mod search;
 pub mod session;
 pub mod settings;

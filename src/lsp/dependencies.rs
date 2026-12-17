@@ -19,7 +19,9 @@ pub const NPM: Packages = Packages { manifest: "package.json", folder: "node_mod
 pub const COMPOSER: Packages = Packages { manifest: "composer.json", folder: "vendor", is_scope: |_| true };
 
 /// Marks a packages folder that this made, as opposed to one that was installed.
-const MARK: &str = ".linked-by-review";
+const MARK: &str = ".linked-by-bikeshedder";
+/// The mark that releases up to 0.1.2 left.
+const OLD_MARK: &str = ".linked-by-review";
 
 /// Fills a packages folder next to each manifest of the worktree with links to what the same
 /// folder of the clone has. Links to the repository's own packages (workspaces) lead to the
@@ -31,7 +33,7 @@ pub fn link(packages: &Packages, project: &Project) {
     });
     for folder in folders.filter(|d| !is_ignored(d)) {
         let (from, to) = (project.main.join(folder).join(packages.folder), project.root.join(folder).join(packages.folder));
-        let ours = to.join(MARK).is_file();
+        let ours = [MARK, OLD_MARK].iter().any(|mark| to.join(mark).is_file());
         if !from.is_dir() || !ours && to.symlink_metadata().is_ok() {
             continue;
         }
@@ -196,6 +198,17 @@ mod tests {
         write(&p.main.join("api/vendor/autoload.php"));
         link(&COMPOSER, &p);
         assert_eq!(std::fs::read_link(p.root.join("api/vendor/acme/dep")).unwrap(), p.main.join("api/vendor/acme/dep"));
+    }
+
+    /// Worktrees from before the app was renamed keep getting their links.
+    #[test]
+    fn packages_linked_under_the_old_name_are_linked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = project(dir.path(), &["package.json"], &[]);
+        write(&p.main.join("node_modules/dep/index.js"));
+        write(&p.root.join("node_modules").join(OLD_MARK));
+        link(&NPM, &p);
+        assert_eq!(std::fs::read_link(p.root.join("node_modules/dep")).unwrap(), p.main.join("node_modules/dep"));
     }
 
     #[test]

@@ -63,7 +63,7 @@ pub fn mix<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>>(f
     from + (to - from) * e
 }
 
-/// When each frame of a motion was drawn, printed at its end under `REVIEW_SLIDE_LOG=1`.
+/// When each frame of a motion was drawn, printed at its end under `BIKESHEDDER_SLIDE_LOG=1`.
 /// Does nothing without the `dev` feature.
 #[derive(Default)]
 pub struct Frames {
@@ -78,7 +78,7 @@ impl Frames {
     }
 
     pub fn report(&self, what: &str, tween: &Tween, now: Instant, window: &Window, cx: &App) {
-        if std::env::var_os("REVIEW_SLIDE_LOG").is_none() {
+        if std::env::var_os("BIKESHEDDER_SLIDE_LOG").is_none() {
             return;
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.;
