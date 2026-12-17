@@ -8,7 +8,26 @@ use bikeshedder::ui::code_view::ViewKind;
 use std::path::PathBuf;
 
 pub fn gopls() -> PathBuf {
-    std::env::var_os("BIKESHEDDER_E2E_GOPLS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/e2e/fake_gopls.py"))
+    std::env::var_os("BIKESHEDDER_E2E_GOPLS").map(PathBuf::from).unwrap_or_else(fake_gopls)
+}
+
+fn fake_gopls() -> PathBuf {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/e2e/fake_gopls.py");
+    if !cfg!(windows) {
+        return script;
+    }
+    // Windows doesn't run scripts by their first line.
+    let command = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gopls.cmd");
+    std::fs::write(&command, format!("@python \"{}\" %*\r\n", script.display())).unwrap();
+    command
+}
+
+/// `target` is relative to the folder of `link`.
+fn symlink(target: &str, link: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target.replace('/', "\\"), link).unwrap();
 }
 
 /// Two Go modules, neither at the root. The `feature` branch changes one of them.
@@ -369,7 +388,7 @@ fn follow(sample: &Sample) -> Result<String, String> {
     }
     for (path, text) in sample.untracked {
         if let Some(target) = text.strip_prefix("-> ") {
-            std::os::unix::fs::symlink(target, repo.path().join(path)).unwrap();
+            symlink(target, &repo.path().join(path));
             continue;
         }
         // The folder is named after the Python version.

@@ -99,8 +99,9 @@ impl General {
 
 /// The installed font families that have letters: those where all are as wide, and the others.
 fn code_fonts(ts: &TextSystem) -> (Vec<String>, Vec<String>) {
-    // These have symbols for letters. D050000L is the free Dingbats on Linux.
-    const SYMBOLS: &[&str] = &["D050000L", "dings", "Dingbats", "Ornaments", "Symbol", "Emoji", "Braille", "LastResort"];
+    // These have symbols for letters. D050000L is the free Dingbats on Linux; the last three are
+    // Windows' own icons.
+    const SYMBOLS: &[&str] = &["D050000L", "dings", "Dingbats", "Ornaments", "Symbol", "Emoji", "Braille", "LastResort", "Marlett", "MDL2 Assets", "Fluent Icons"];
     let widths = |family: &str| {
         let id = ts.resolve_font(&font(family.to_string()));
         let width = |c| ts.advance(id, px(100.), c).ok().map(|s| s.width);

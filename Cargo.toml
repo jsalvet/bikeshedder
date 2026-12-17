@@ -1,6 +1,6 @@
 [package]
 name = "bikeshedder"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "Fast native code review app for GitHub pull requests and GitLab merge requests"
 license = "GPL-3.0-or-later"
@@ -91,6 +91,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
 
+# For the icon of bs.exe; the version gpui builds.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui-component = { version = "1.0.0", features = ["test-support"] }
@@ -102,6 +106,9 @@ gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_renderer_wgpu = "=0.3.0"
+
+[target.'cfg(windows)'.dev-dependencies]
+gpui_platform_windows = "=0.3.0"
 
 [features]
 default = ["profiler"]

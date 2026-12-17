@@ -30,7 +30,6 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 - Creating, merging, closing or otherwise managing MRs. Pipeline/CI details beyond a status indicator.
 - A full MR inbox. The review picker (§4.1) only picks one to open: no notifications, background polling, saved filters, or closed MRs. The entry point is the CLI.
 - Its own authentication. It always uses the existing `glab`/`gh` login.
-- Windows support.
 
 ### Anti-goals: failure even if every feature works
 - **Bad performance:** dropped frames while scrolling, a UI that freezes while loading, indexing or searching, or a slow start.
@@ -40,7 +39,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 
 - Rust plus gpui.
 - Talk to GitLab/GitHub only through the `glab` and `gh` CLIs and their existing auth. Raw API endpoints the CLIs have no command for may be reached with `glab api` / `gh api`. The app never asks for or stores a token itself.
-- macOS is the primary platform, including 120 Hz ProMotion displays. Linux should build (gpui supports it) but is not a v1 test target.
+- macOS is the primary platform, including 120 Hz ProMotion displays. Linux should build (gpui supports it) but is not a v1 test target. Windows 10 and 11 work too; CI runs the tests on Linux and Windows.
 - Must stay smooth on MRs over 10k changed lines, where a large share is often generated files.
 - Must work with self-hosted GitLab instances (whatever hosts `glab` is logged into).
 - **rust-analyzer runs build scripts and proc macros, by default also for MRs from forks** (the settings can make servers ask first, or turn them off): full navigation matters more than sandboxing MR code. The same goes for other servers that run a project's build (Gradle, Maven, MSBuild, SwiftPM) or fetch its packages (pub, Bundler). Each worktree keeps its own `target/` directory.
@@ -120,7 +119,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ### 4.10 Look and feel
 - Minimal. The code is the main thing on screen and the chrome is quiet.
 - The diff, files, sidebar, search results and pickers have a scrollbar that follows the system's setting: it shows while scrolling, or on hover. Rows not drawn yet count at an estimated height, so it spans the whole list from the start.
-- macOS-native chrome: no separate title bar. The sidebar runs the full window height on a frosted (blurred, translucent) background with the traffic lights in its top strip; the header, diff and status bar to its right are opaque. The header and the sidebar's top strip drag the window and zoom it on double-click. On Linux desktops that leave the window buttons to the app (GNOME on Wayland), they go in the header or the sidebar's top strip, as the desktop's settings say.
+- macOS-native chrome: no separate title bar. The sidebar runs the full window height on a frosted (blurred, translucent) background with the traffic lights in its top strip; the header, diff and status bar to its right are opaque. The header and the sidebar's top strip drag the window and zoom it on double-click. On Linux desktops that leave the window buttons to the app (GNOME on Wayland), they go in the header or the sidebar's top strip, as the desktop's settings say. On Windows, they go at the right of the header, and Windows itself handles them and the dragging.
 
 ## 5. Behaviour details
 

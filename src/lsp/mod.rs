@@ -84,7 +84,7 @@ struct Places {
 
 impl Places {
     fn new(project: &Project) -> Self {
-        let both = |p: &Path| [p.to_path_buf(), p.canonicalize().unwrap_or_else(|_| p.to_path_buf())];
+        let both = |p: &Path| [p.to_path_buf(), crate::util::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())];
         Self { root: both(&project.root), main: both(&project.main) }
     }
 
@@ -142,19 +142,43 @@ impl Drop for LspClient {
 
 pub fn path_to_uri(p: &Path) -> String {
     let s = p.to_string_lossy();
-    let mut out = String::from("file://");
-    for b in s.bytes() {
+    if cfg!(windows) { format!("file:{}", escape(&windows_uri_path(&s))) } else { format!("file://{}", escape(&s)) }
+}
+
+pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = urlencoding::decode(uri.strip_prefix("file://")?).ok()?;
+    Some(if cfg!(windows) { windows_path(&rest) } else { rest.into_owned() }.into())
+}
+
+fn escape(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b':' if cfg!(windows) => out.push(':'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
     out
 }
 
-pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    Some(PathBuf::from(urlencoding::decode(rest).ok()?.into_owned()))
+/// What follows `file:` for a Windows path: `///C:/a` for `C:\a`, `//server/a` for `\\server\a`.
+fn windows_uri_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    if path.starts_with("//") { path } else { format!("///{path}") }
+}
+
+/// The Windows path for what follows `file://` in an address. Some servers write the drive in
+/// lower case, which would make it another path.
+fn windows_path(rest: &str) -> String {
+    let path = rest.replace('/', "\\");
+    match path.strip_prefix('\\') {
+        Some(local) => {
+            let is_drive = local.as_bytes().get(1) == Some(&b':') && local.is_char_boundary(1);
+            if is_drive { local[..1].to_ascii_uppercase() + &local[1..] } else { local.to_string() }
+        }
+        None => format!(r"\\{path}"),
+    }
 }
 
 /// Convert a byte column to UTF-16 units for `line`.
@@ -258,8 +282,9 @@ impl LspClient {
                         while (exit().is_none() || !complaint.is_finished()) && Instant::now() < end {
                             std::thread::sleep(Duration::from_millis(20));
                         }
-                        // What a crashing server says last is a memory dump.
-                        let crashed = exit().is_some_and(|e| e.code().is_none());
+                        // What a crashing server says last is a memory dump. On Windows, the exit
+                        // code is what went wrong, such as 0xC0000005 for an access violation.
+                        let crashed = exit().is_some_and(|e| e.code().is_none_or(|c| cfg!(windows) && c < 0));
                         let why = if !crashed && complaint.is_finished() { complaint.join().unwrap_or_default() } else { String::new() };
                         let why = match why.is_empty() {
                             _ if crashed => "crashed".to_string(),
@@ -709,7 +734,16 @@ mod tests {
 
     #[test]
     fn uris() {
-        let p = Path::new("/tmp/a b/c.rs");
+        let p = Path::new(if cfg!(windows) { r"C:\a b\c.rs" } else { "/tmp/a b/c.rs" });
+        assert_eq!(path_to_uri(p), if cfg!(windows) { "file:///C:/a%20b/c.rs" } else { "file:///tmp/a%20b/c.rs" });
         assert_eq!(uri_to_path(&path_to_uri(p)).unwrap(), p);
+    }
+
+    #[test]
+    fn windows_uris() {
+        assert_eq!(windows_uri_path(r"C:\a\b.rs"), "///C:/a/b.rs");
+        assert_eq!(windows_uri_path(r"\\server\share\b.rs"), "//server/share/b.rs");
+        assert_eq!(windows_path("/c:/a/b.rs"), r"C:\a\b.rs");
+        assert_eq!(windows_path("server/share/b.rs"), r"\\server\share\b.rs");
     }
 }

@@ -2,7 +2,7 @@
 //! in their projects, to pick one.
 
 use super::badge::Badge;
-use super::window_controls::{Side, TRAFFIC_LIGHTS_INSET, WindowDrag, window_controls};
+use super::window_controls::{Side, TRAFFIC_LIGHTS_INSET, WindowDrag, in_title_bar, window_controls};
 use super::*;
 use crate::cli::{self, ForgeKind, Target};
 use crate::forge::Forge;
@@ -507,7 +507,7 @@ impl ReviewPicker {
             switch::Choice { id, label, icon: None, enabled: true, tip: format!("{tip} ({key}{})", ix + 1).into(), on_click: Box::new(cx.listener(move |p, _, _, cx| p.show_list(list, cx))) }
         };
         let choices = List::ALL.into_iter().enumerate().map(choice).collect();
-        switch::sliding(cx.entity_id(), "reviews", self.list as usize, choices, cx)
+        in_title_bar(switch::sliding(cx.entity_id(), "reviews", self.list as usize, choices, cx))
             // Not a drag of the title bar underneath.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();

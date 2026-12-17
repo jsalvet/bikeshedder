@@ -34,6 +34,9 @@ pub fn build_matcher(query: &str, opts: &SearchOptions) -> anyhow::Result<grep_r
     Ok(RegexMatcherBuilder::new()
         .case_insensitive(!opts.case_sensitive)
         .word(opts.whole_word)
+        // `$` matches before `\r\n`, which Git for Windows checks files out with.
+        .crlf(true)
+        .line_terminator(None)
         .build(&pattern)?)
 }
 
@@ -93,7 +96,7 @@ pub fn search(
             );
             if !matches.is_empty() {
                 count.fetch_add(matches.len(), Ordering::Relaxed);
-                let rel = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().into_owned();
+                let rel = crate::util::slashes(path.strip_prefix(&root).unwrap_or(path));
                 on_file(FileMatches { path: rel, matches });
             }
         }

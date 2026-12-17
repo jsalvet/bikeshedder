@@ -24,7 +24,8 @@ your existing `glab` / `gh` login.";
 const LOCAL_HOST: &str = "local";
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // gpui warns about each font that isn't installed, which is how we find out which ones are.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
     if let Err(e) = run() {
         eprintln!("bs: {e:#}");
         std::process::exit(1);
@@ -188,7 +189,7 @@ fn open_picker(cwd: PathBuf, cx: &mut App) {
         cx.new(|cx| Root::new(view, window, cx))
     });
     cx.spawn(async move |_cx| {
-        let _window = open.await.expect("failed to open window");
+        let _window = open.await.unwrap_or_else(|e| no_window(e));
         // Script commands for a review do nothing here.
         #[cfg(feature = "dev")]
         _cx.update(|cx| bikeshedder::ui::dev::run_script(_window.into(), WeakEntity::new_invalid(), cx));
@@ -199,7 +200,13 @@ fn open_picker(cwd: PathBuf, cx: &mut App) {
 /// Open the review that `bs` was run for.
 fn open_first_review(target: Target, forge: Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<instance::Listener>, cx: &mut App) {
     let review = open_review(target, forge, clone, listener, cx);
-    cx.spawn(async move |_| review.await.expect("failed to open window")).detach();
+    cx.spawn(async move |_| review.await.unwrap_or_else(|e| no_window(e))).detach();
+}
+
+/// Such as over SSH, where there is no desktop to show it on.
+fn no_window(e: anyhow::Error) -> ! {
+    eprintln!("bs: could not open a window: {e:#}");
+    std::process::exit(1);
 }
 
 /// Open a review's window. Later runs of `bs` for the same review reach it through `listener`.
@@ -268,7 +275,7 @@ fn cleanup() -> Result<()> {
     let mut dirs = vec![];
     collect_worktrees(&root, &mut dirs);
     for dir in dirs {
-        let rel = dir.strip_prefix(&root).unwrap_or(&dir).to_string_lossy().into_owned();
+        let rel = util::slashes(dir.strip_prefix(&root).unwrap_or(&dir));
         let mut parts: Vec<&str> = rel.split('/').collect();
         let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else { continue };
         if parts.len() < 2 {

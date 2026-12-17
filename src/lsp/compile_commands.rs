@@ -79,15 +79,16 @@ fn relocate_entry(entry: &mut Value, from: &Path, to: &Path) {
 /// Points paths in `text` that are inside `from` at the same place in `to`, if there is such a
 /// file. Build outputs, generated headers among them, exist only in `from` and keep their path.
 fn relocate(text: &str, from: &Path, to: &Path) -> String {
-    let from = from.to_string_lossy();
+    let from = alike(&from.to_string_lossy());
     let (mut out, mut rest) = (String::new(), text);
-    while let Some(at) = rest.find(from.as_ref()) {
+    while let Some(at) = alike(rest).find(&from) {
         let (before, path) = rest.split_at(at);
         let end = path[from.len()..].find([' ', '"', '\'', ';']).map_or(path.len(), |i| i + from.len());
         let inner = &path[from.len()..end];
         out.push_str(before);
-        let moved = to.join(inner.trim_start_matches('/'));
-        if (inner.is_empty() || inner.starts_with('/')) && moved.exists() {
+        let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+        let moved = to.join(inner.trim_start_matches(separators));
+        if (inner.is_empty() || inner.starts_with(separators)) && moved.exists() {
             out.push_str(&moved.to_string_lossy());
         } else {
             out.push_str(&path[..end]);
@@ -95,6 +96,12 @@ fn relocate(text: &str, from: &Path, to: &Path) -> String {
         rest = &path[end..];
     }
     out + rest
+}
+
+/// `text` so that spellings of the same path compare equal, at the same length: builds on Windows
+/// write `C:\a`, `C:/a` and `c:/a`.
+fn alike(text: &str) -> String {
+    if cfg!(windows) { text.replace('\\', "/").to_ascii_lowercase() } else { text.to_string() }
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -121,15 +128,16 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::write(wt.join("src/a.cpp"), "").unwrap();
-        let (m, w) = (main.display(), wt.display());
+        let (m, w) = (crate::util::slashes(&main), crate::util::slashes(&wt));
+        let slashes = |e: Value| if cfg!(windows) { serde_json::from_str(&e.to_string().replace(r"\\", "/")).unwrap() } else { e };
 
         let mut e = json!({ "directory": format!("{m}/build"), "file": format!("{m}/src/a.cpp"), "command": format!("c++ -I{m}/include -I{m}/build/gen -c {m}/src/a.cpp") });
         relocate_entry(&mut e, &main, &wt);
-        assert_eq!(e, json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "command": format!("c++ -I{w}/include -I{m}/build/gen -c {w}/src/a.cpp") }));
+        assert_eq!(slashes(e), json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "command": format!("c++ -I{w}/include -I{m}/build/gen -c {w}/src/a.cpp") }));
 
         let mut e = json!({ "directory": format!("{m}/build"), "file": "../src/a.cpp", "arguments": ["c++", "-c", "../src/a.cpp"] });
         relocate_entry(&mut e, &main, &wt);
-        assert_eq!(e, json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "arguments": ["c++", "-c", format!("{w}/src/a.cpp")] }));
+        assert_eq!(slashes(e), json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "arguments": ["c++", "-c", format!("{w}/src/a.cpp")] }));
         // Not a path inside the clone, only one that starts alike.
         assert_eq!(relocate(&format!("{m}-old/src"), &main, &wt), format!("{m}-old/src"));
     }

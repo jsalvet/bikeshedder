@@ -7,7 +7,7 @@ use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
 use super::settings::Settings;
 use super::sidebar::Sidebar;
-use super::window_controls::{Side, TRAFFIC_LIGHTS_INSET, WindowDrag, window_controls};
+use super::window_controls::{Side, TRAFFIC_LIGHTS_INSET, WindowDrag, in_title_bar, window_controls};
 use super::*;
 use crate::classify::Level;
 use crate::cli::Target;
@@ -336,7 +336,7 @@ impl ReviewApp {
         self.highlights.clear();
         self.request_diff_highlights(cx);
         for (path, text) in self.file_texts.clone() {
-            self.request_highlight("fs".into(), path.to_string_lossy().into_owned(), text, cx);
+            self.request_highlight("fs".into(), crate::util::slashes(&path), text, cx);
         }
         cx.notify();
     }
@@ -927,7 +927,7 @@ impl ReviewApp {
 
     pub fn rel_path(&self, abs: &Path) -> Option<String> {
         let wt = self.worktree()?;
-        abs.strip_prefix(wt).ok().map(|p| p.to_string_lossy().into_owned())
+        abs.strip_prefix(wt).ok().map(crate::util::slashes)
     }
 
     pub fn me(&self) -> Option<&crate::forge::User> {
@@ -1059,7 +1059,7 @@ impl ReviewApp {
         let bytes = std::fs::read(abs).ok()?;
         let t = Arc::new(TextFile::new(&bytes));
         self.file_texts.insert(abs.to_path_buf(), t.clone());
-        let key_path = abs.to_string_lossy().into_owned();
+        let key_path = crate::util::slashes(abs);
         self.request_highlight("fs".into(), key_path, t.clone(), cx);
         Some(t)
     }
@@ -2048,7 +2048,7 @@ impl ReviewApp {
                     .child({
                         let web_url = web_url.clone();
                         let site = if self.target.kind == crate::cli::ForgeKind::GitHub { "Open on GitHub" } else { "Open on GitLab" };
-                        div()
+                        in_title_bar(div())
                             .id("mr-number")
                             .debug_selector(|| "mr-number".into())
                             .flex_none()
@@ -2073,7 +2073,7 @@ impl ReviewApp {
             )
             .child(
                 // A segmented switch, like Claude's: a recessed track with the active option raised.
-                super::switch::sliding(
+                in_title_bar(super::switch::sliding(
                     cx.entity_id(),
                     "mode",
                     (mode == DiffMode::Since) as usize,
@@ -2096,10 +2096,10 @@ impl ReviewApp {
                         },
                     ],
                     cx,
-                ),
+                )),
             )
             .child(
-                h_flex()
+                in_title_bar(h_flex())
                     .gap_2()
                     .flex_none()
                     .when(approved, |d| {
@@ -2551,7 +2551,7 @@ const PANEL_HEIGHT: Pixels = px(260.);
 const PANEL_MIN: Pixels = px(120.);
 
 pub fn shorten_external(p: &Path) -> String {
-    let s = p.to_string_lossy();
+    let s = crate::util::slashes(p);
     // Packages may hold packages: the innermost one counts.
     for marker in ["/node_modules/", "/site-packages/"] {
         if let Some((_, rest)) = s.rsplit_once(marker) {
@@ -2571,7 +2571,7 @@ pub fn shorten_external(p: &Path) -> String {
             return rest.to_string();
         }
     }
-    s.into_owned()
+    s
 }
 
 pub fn tag(text: &str, color: Hsla, _cx: &App) -> Div {

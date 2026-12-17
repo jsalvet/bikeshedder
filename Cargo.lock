@@ -637,17 +637,19 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bikeshedder"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
  "dirs 7.0.0",
+ "embed-resource",
  "env_logger",
  "futures",
  "gpui",
  "gpui-component",
  "gpui_platform",
  "gpui_platform_apple",
+ "gpui_platform_windows",
  "gpui_renderer_wgpu",
  "grep-matcher",
  "grep-regex",

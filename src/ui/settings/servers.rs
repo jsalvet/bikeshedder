@@ -241,7 +241,7 @@ impl Render for Servers {
                     .when(installs, |d| {
                         d.cursor_pointer()
                             .hover(|s| s.text_color(p.fg))
-                            .tooltip(move |window, cx| Tooltip::new(if copied { "Copied" } else { "Copy the command" }).build(window, cx))
+                            .tooltip(move |window, cx| Tooltip::new(if copied { "Copied" } else if server.install_is_address() { "Copy the address" } else { "Copy the command" }).build(window, cx))
                             .on_click(cx.listener(move |s, _, _, cx| s.copy_install(ix, cx)))
                     })
                     .into_any_element()
