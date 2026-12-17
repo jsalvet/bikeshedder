@@ -217,8 +217,14 @@ mod tests {
         assert!(old.is_dir() && !new.exists());
         assert_eq!(data_dir_in(home.path()), old);
 
-        // Both sockets are stale now.
+        // Both sockets are stale now, or soon: a process that another test is starting has a copy
+        // of every open file until it runs its program, so the window may answer a bit longer.
         drop(window);
+        let start = std::time::Instant::now();
+        while has_open_window(&old) {
+            assert!(start.elapsed().as_secs() < 10, "the window still answers");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         move_data_in(home.path(), true);
         assert!(old.is_dir() && !new.exists(), "a local review is open");
         move_data_in(home.path(), false);
