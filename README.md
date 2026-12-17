@@ -15,8 +15,8 @@ bs 128
 ## Features
 
 - **Built for 120 Hz scrolling.** Read thousands of lines in one continuous diff on ProMotion displays.
-- **Native macOS look and feel.** A translucent sidebar, standard Mac controls and automatic light and dark modes.
-- **Familiar shortcuts.** Use ⌘P for files, ⌘T for symbols and ⌘⇧F to search the diff or the whole repository.
+- **Native macOS look and feel.** A translucent sidebar, standard Mac controls and light and dark modes that follow the system or your choice.
+- **Familiar shortcuts.** Use ⌘P for files, ⌘T for symbols and ⌘⇧F to search the diff or the whole repository. Or switch to the JetBrains or Vim layout, or [set your own](#change-the-shortcuts).
 - **LSP-powered navigation in 16 languages.** With the language’s server installed, ⌘-click to jump to a definition or press ⇧F12 to find usages.
 - **Breadcrumbs and trackpad gestures.** Follow a chain of calls, then swipe back to the exact line you left.
 - **Hide noise.** A five-step slider, from Off to Max, folds generated files, mechanical changes, tests and, at its top, docs and comments. Files with open discussions stay visible.
@@ -206,6 +206,47 @@ It keeps local reviews and lists their paths.
 
 </details>
 
+## Settings
+
+Press ⌘, or click the sliders at the bottom right. Changes apply at once, also in the
+other open reviews once you switch to them.
+
+- **General:** a light or dark theme, or the system’s, and the font and size of code.
+- **Keyboard:** [the shortcuts](#change-the-shortcuts).
+- **Language servers:** see which are installed, turn them off for some languages, or name
+  the program to run.
+
+Many language servers run the project’s own build scripts, so reviewing a change runs its
+code on your computer. To decide each time for changes from other people’s forks, choose
+**Ask for forks**. With **Never**, definitions and usages search for text instead.
+
+<details>
+<summary><strong>The settings file</strong></summary>
+
+Except for the shortcuts, the settings are saved in `~/.config/bikeshedder/settings.toml`.
+Everything in it is optional.
+
+```toml
+theme = "dark"             # or "light" or "system"
+code-font = "JetBrains Mono"
+code-size = 13
+
+[language-servers]
+start = "ask-for-forks"    # or "always" or "never"
+
+[language-servers.python]
+path = "~/.local/bin/ty"
+
+[language-servers.java]
+enabled = false
+```
+
+The languages are `rust`, `go`, `typescript`, `python`, `c`, `swift`, `csharp`, `java`,
+`kotlin`, `ruby`, `php` and `dart`. The `REVIEW_*` variables under **Language support** go
+before the paths here.
+
+</details>
+
 ## Keyboard shortcuts
 
 <details>
@@ -213,6 +254,7 @@ It keeps local reviews and lists their paths.
 
 These are the macOS keys. On Linux, use Ctrl for ⌘ and ⌃, Alt for ⌥ and Shift for ⇧.
 To go back and forward there, use Alt+← / Alt+→ as in browsers, or Ctrl+Alt+- / Ctrl+Shift+- as in VS Code.
+To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 for the next and previous match.
 
 | Action | Shortcut |
 | --- | --- |
@@ -223,6 +265,7 @@ To go back and forward there, use Alt+← / Alt+→ as in browsers, or Ctrl+Alt+
 | Next / previous changed file | ⌥↓ / ⌥↑ |
 | Go to file / symbol | ⌘P / ⌘T |
 | Find in current view | ⌘F |
+| Next / previous match | ⌘G / ⌘⇧G or F3 / ⇧F3 |
 | Search the change or the whole repository | ⌘⇧F |
 | Switch Hide noise between Off and your level | ⌘⇧H |
 | Toggle Since my last review | ⌘⇧M |
@@ -231,6 +274,54 @@ To go back and forward there, use Alt+← / Alt+→ as in browsers, or Ctrl+Alt+
 | Toggle sidebar / results panel | ⌘B / ⌘J |
 | Open definition in a new tab | ⌘⇧-click or middle-click |
 | Close tab | ⌘W |
+| Scroll by a few lines / a page | ↑ ↓ / Page Up, Page Down |
+| Scroll to the top / bottom | ⌘↑ / ⌘↓ or Home / End |
+| Open settings | ⌘, |
+
+</details>
+
+### Change the shortcuts
+
+Open **Keyboard** in the [settings](#settings) and choose the
+VS Code, JetBrains or Vim layout, then click a shortcut to change it, or **+** to add one.
+Keys can follow each other, as in `g d`. Changes apply at once.
+
+The Vim layout moves around the code as in Vim. It has no modes or text editing, and
+keeps the VS Code keys for everything else.
+
+| Action | Vim layout |
+| --- | --- |
+| Scroll down / up | `j` / `k`, half a page with `Ctrl+D` / `Ctrl+U` |
+| Scroll to the top / bottom | `gg` / `G` |
+| Go to definition / find usages | `gd` / `gr` |
+| Go back / forward | `Ctrl+O` / `Ctrl+I` |
+| Next / previous changed file | `]f` / `[f` |
+| Find, then next / previous match | `/`, then Enter and `n` / `N` |
+
+⌘-click and the other mouse actions can’t be changed.
+
+<details>
+<summary><strong>The shortcuts file</strong></summary>
+
+The shortcuts are saved in `~/.config/bikeshedder/keys.toml`, which you can also edit
+yourself or keep with your dotfiles.
+
+```toml
+layout = "jetbrains" # or "vscode" or "vim"
+
+[keys]
+next-file = ["j", "alt-down"]
+go-to-definition = "g d"      # g, then d
+toggle-noise = []             # no shortcut
+```
+
+An action under `[keys]` uses only the keys you give it. The others keep those of the
+layout, except for keys you gave to another action. Keys that type, such as `j`, still
+type in text fields.
+
+The app reads the file when its window opens or gets the focus, and tells you if
+something in it is wrong. `bs --keys` prints every action with its current keys, in the
+format of this file.
 
 </details>
 
@@ -275,8 +366,8 @@ The `dev` feature enables the [UI script runner](src/ui/dev.rs). Set
 `REVIEW_SCRIPT=script.txt` to drive the app and capture screenshots offscreen.
 Set `REVIEW_SHOW=1` to watch a run. Toggle frame timings with ⌘⌥⇧P.
 
-Use `REVIEW_DATA_DIR` to relocate app state and `REVIEW_LOCAL_DB` to set the
-file where local reviews store comments.
+Use `REVIEW_DATA_DIR` to relocate app state, `REVIEW_CONFIG_DIR` to relocate the
+settings and `REVIEW_LOCAL_DB` to set the file where local reviews store comments.
 
 </details>
 

@@ -33,14 +33,14 @@ fn main() {
     let head = git::git(&main, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
     git::ensure_worktree(&main, &root, &head).unwrap();
     let files = Arc::new(git::ls_files(&root).unwrap());
-    let of = |f: &str| Project { root: root.clone(), main: main.clone(), files: files.clone(), changed: vec![] }.server_for(Path::new(f));
+    let of = |f: &str| Project { root: root.clone(), main: main.clone(), files: files.clone(), changed: vec![], ..Default::default() }.server_for(Path::new(f));
     let server: &'static Server = of(&format!("x.{ext}")).expect("a language with a server");
     let same_language = |f: &str| Server::for_path(Path::new(f)).map(|s| s as *const _) == Server::for_path(Path::new(&format!("x.{ext}"))).map(|s| s as *const _);
     let served: &dyn Fn(&str) -> bool = &same_language;
     let log = git::git(&main, &["log", "-n", "3", "--format=%H", "--", &format!("*.{ext}")]).unwrap();
     let base = log.lines().last().map(|c| format!("{c}^")).filter(|c| git::git(&main, &["rev-parse", "-q", "--verify", c]).is_ok());
     let changed: Vec<String> = base.map(|b| git::git(&main, &["diff", "--name-only", &b, "HEAD"]).unwrap().lines().map(str::to_string).collect()).unwrap_or_default();
-    let project = Project { root: root.clone(), main: main.clone(), files: files.clone(), changed: changed.clone() };
+    let project = Project { root: root.clone(), main: main.clone(), files: files.clone(), changed: changed.clone(), ..Default::default() };
     let folders = server.folders(&project);
     let count = files.iter().filter(|f| served(f)).count();
     println!("## {name} .{ext}: {count} files, {} changed, {} folders", changed.iter().filter(|f| served(f)).count(), folders.len());

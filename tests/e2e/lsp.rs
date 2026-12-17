@@ -7,12 +7,12 @@ use review::ui::app::LocKind;
 use review::ui::code_view::ViewKind;
 use std::path::PathBuf;
 
-fn gopls() -> PathBuf {
+pub fn gopls() -> PathBuf {
     std::env::var_os("REVIEW_E2E_GOPLS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/e2e/fake_gopls.py"))
 }
 
 /// Two Go modules, neither at the root. The `feature` branch changes one of them.
-fn go_repo() -> TestRepo {
+pub fn go_repo() -> TestRepo {
     let mut repo = TestRepo::new();
     repo.gopls = Some(gopls());
     repo.write("README.md", "# Demo\n")
@@ -27,7 +27,7 @@ fn go_repo() -> TestRepo {
     repo
 }
 
-fn status(review: &Review, name: &str) -> Option<Status> {
+pub fn status(review: &Review, name: &str) -> Option<Status> {
     review.read(|app| app.servers.iter().find(|s| s.name() == name).map(|s| s.status.clone()))
 }
 

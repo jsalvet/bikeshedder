@@ -125,7 +125,7 @@ mod tests {
 
     fn project(dir: &Path, files: &[&str], changed: &[&str]) -> Project {
         let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let project = Project { root: dir.join("wt"), main: dir.join("main"), files: Arc::new(own(files)), changed: own(changed) };
+        let project = Project { root: dir.join("wt"), main: dir.join("main"), files: Arc::new(own(files)), changed: own(changed), ..Default::default() };
         for f in files {
             for side in [&project.root, &project.main] {
                 write(&side.join(f));
@@ -180,7 +180,7 @@ mod tests {
         write(&main.join("node_modules/dep/index.js"));
         write(&main.join("node_modules/@s/dep/index.js"));
         crate::git::ensure_worktree(&main, &root, git(&["rev-parse", "HEAD"]).trim()).unwrap();
-        link(&NPM, &Project { root: root.clone(), main: main.clone(), files: Arc::new(vec!["package.json".into()]), changed: vec![] });
+        link(&NPM, &Project { root: root.clone(), main: main.clone(), files: Arc::new(vec!["package.json".into()]), changed: vec![], ..Default::default() });
         assert!(root.join("node_modules/dep/index.js").is_file());
 
         crate::git::remove_worktree(&main, &root).unwrap();

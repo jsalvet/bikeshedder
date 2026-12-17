@@ -57,6 +57,8 @@ pub struct MrInfo {
     pub approved_by: Vec<User>,
     /// Ref to fetch for the head commit (works for forks too).
     pub head_ref: String,
+    /// Whether the change comes from another repository.
+    pub fork: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +141,13 @@ pub struct Snapshot {
     pub viewed: Option<HashMap<String, bool>>,
 }
 
+impl Snapshot {
+    /// Whether the code comes from a repository the user may not trust: a fork that isn't theirs.
+    pub fn from_anothers_fork(&self) -> bool {
+        self.info.fork && self.info.author.username != self.me.username
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct NewComment {
     pub body: String,
@@ -207,6 +216,12 @@ pub fn connect(target: &Target) -> Arc<dyn Forge> {
     }
 }
 
+/// Whether a change goes from one repository to another, by their IDs. One that is gone, as a
+/// deleted fork is, was another.
+pub(crate) fn is_fork(source: &serde_json::Value, target: &serde_json::Value) -> bool {
+    source.is_null() || source != target
+}
+
 /// Whether a CI status (GitLab pipeline, or the GitHub state from `github::ci_state`) can
 /// still change on its own, without a push.
 pub fn ci_in_progress(status: &str) -> bool {
@@ -230,4 +245,17 @@ pub(crate) fn s(v: &serde_json::Value, key: &str) -> String {
 
 pub(crate) fn line_no(v: &serde_json::Value, key: &str) -> Option<u32> {
     v.get(key).and_then(|x| x.as_u64()).map(|n| n as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_fork;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_change_from_another_repository_is_a_fork() {
+        assert!(!is_fork(&json!(7), &json!(7)));
+        assert!(is_fork(&json!(8), &json!(7)));
+        assert!(is_fork(&Value::Null, &json!(7)), "a deleted fork");
+    }
 }

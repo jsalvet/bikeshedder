@@ -1,5 +1,6 @@
 pub mod classify;
 pub mod cli;
+pub mod config;
 pub mod diff_model;
 pub mod forge;
 pub mod generated;
@@ -8,6 +9,7 @@ pub mod highlight;
 pub mod lsp;
 pub mod search;
 pub mod session;
+pub mod settings;
 pub mod store;
 pub mod util;
 pub mod markdown;

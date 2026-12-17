@@ -2,7 +2,7 @@
 
 use super::{compile_commands, dependencies};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -17,6 +17,8 @@ pub struct Project {
     /// The worktree's files and the changed ones, as relative paths.
     pub files: Arc<Vec<String>>,
     pub changed: Vec<String>,
+    /// The programs the user wants as servers, by `Server::key`.
+    pub programs: HashMap<&'static str, PathBuf>,
 }
 
 /// An executable that serves a language. Several may do for the same one.
@@ -39,6 +41,9 @@ impl Program {
 
 /// A language's server, and what sets it apart from the others.
 pub struct Server {
+    /// What `settings.toml` calls the language, and what the settings do.
+    pub key: &'static str,
+    pub language: &'static str,
     extensions: &'static [&'static str],
     /// LSP's identifier for the language of a file with some extension.
     pub(super) language_id: fn(&str) -> &'static str,
@@ -70,6 +75,8 @@ pub struct Server {
 
 impl Server {
     const DEFAULT: Server = Server {
+        key: "",
+        language: "",
         extensions: &[],
         language_id: |_| "",
         programs: &[],
@@ -88,6 +95,8 @@ impl Server {
 
 pub static SERVERS: &[Server] = &[
     Server {
+        key: "rust",
+        language: "Rust",
         extensions: &["rs"],
         language_id: |_| "rust",
         programs: &[Program { name: "rust-analyzer", exe: "rust-analyzer", version: Some(&["--version"]), places: rust_analyzers, ..Program::DEFAULT }],
@@ -107,6 +116,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "go",
+        language: "Go",
         extensions: &["go"],
         language_id: |_| "go",
         programs: &[Program { name: "gopls", exe: "gopls", version: Some(&["version"]), places: gopls, ..Program::DEFAULT }],
@@ -121,6 +132,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "typescript",
+        language: "TypeScript, JavaScript",
         extensions: &["ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx"],
         language_id: |ext| match ext {
             "tsx" => "typescriptreact",
@@ -143,6 +156,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "python",
+        language: "Python",
         extensions: &["py", "pyi"],
         language_id: |_| "python",
         programs: &[
@@ -161,6 +176,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "c",
+        language: "C, C++, Objective-C",
         extensions: &["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm"],
         language_id: c_family,
         programs: &[Program { name: "clangd", exe: "clangd", args: &["--background-index"], version: Some(&["--version"]), places: || homebrew("llvm/bin/clangd"), ..Program::DEFAULT }],
@@ -175,15 +192,19 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "swift",
+        language: "Swift",
         extensions: &["swift"],
         language_id: |ext| if matches!(ext, "swift" | "") { "swift" } else { c_family(ext) },
         programs: &[Program { name: "sourcekit-lsp", exe: "sourcekit-lsp", version: Some(&["--help"]), ..Program::DEFAULT }],
         env: "REVIEW_SOURCEKIT_LSP",
-        install: "xcode-select --install",
+        install: if cfg!(target_os = "macos") { "xcode-select --install" } else { "swiftly install latest" },
         folders: |p, s| modules(p, s, "Package.swift"),
         ..Server::DEFAULT
     },
     Server {
+        key: "csharp",
+        language: "C#",
         extensions: &["cs"],
         language_id: |_| "csharp",
         programs: &[Program { name: "Roslyn", exe: "roslyn-language-server", args: &["--stdio", "--autoLoadProjects"], places: || home(".dotnet/tools/roslyn-language-server"), ..Program::DEFAULT }],
@@ -194,6 +215,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "java",
+        language: "Java",
         extensions: &["java"],
         language_id: |_| "java",
         // The flag keeps Eclipse's project files out of the worktree.
@@ -215,6 +238,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "kotlin",
+        language: "Kotlin",
         extensions: &["kt", "kts"],
         language_id: |_| "kotlin",
         programs: &[
@@ -227,6 +252,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "ruby",
+        language: "Ruby",
         extensions: &["rb", "rake", "gemspec"],
         language_id: |_| "ruby",
         programs: &[Program { name: "Ruby LSP", exe: "ruby-lsp", version: Some(&["--version"]), ..Program::DEFAULT }],
@@ -239,6 +266,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "php",
+        language: "PHP",
         extensions: &["php"],
         language_id: |_| "php",
         programs: &[
@@ -254,6 +283,8 @@ pub static SERVERS: &[Server] = &[
         ..Server::DEFAULT
     },
     Server {
+        key: "dart",
+        language: "Dart",
         extensions: &["dart"],
         language_id: |_| "dart",
         programs: &[Program { name: "Dart", exe: "dart", args: &["language-server"], version: Some(&["--version"]), places: || home("flutter/bin/dart"), ..Program::DEFAULT }],
@@ -314,6 +345,27 @@ impl Server {
         self.programs[0].name
     }
 
+    /// The programs that can serve, such as "ty, Pyrefly, basedpyright, Pyright".
+    pub fn program_names(&self) -> String {
+        let mut names: Vec<&str> = self.programs.iter().map(|p| p.name).collect();
+        names.dedup();
+        names.join(", ")
+    }
+
+    /// The program its environment variable names, which goes before the settings.
+    pub fn env_path(&self) -> Option<PathBuf> {
+        std::env::var_os(self.env).filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
+    /// The command that installs it.
+    pub fn install(&self) -> &'static str {
+        self.install
+    }
+
+    pub fn env(&self) -> &'static str {
+        self.env
+    }
+
     fn serves(&self, path: &str) -> bool {
         self.extensions.contains(&extension(path))
     }
@@ -351,9 +403,10 @@ impl Server {
     }
 
     /// A program that runs, or why there is none. Each candidate is run to make sure: rustup's
-    /// proxy, for one, exists even when the component is not installed. In `root`, as version
-    /// managers pick the program by folder.
-    pub(super) fn find(&self, root: &Path) -> Result<(PathBuf, &'static Program), String> {
+    /// proxy, for one, exists even when the component is not installed. In the worktree, as
+    /// version managers pick the program by folder.
+    pub(super) fn find(&self, project: &Project) -> Result<(PathBuf, &'static Program), String> {
+        let root = &project.root;
         let runs = |path: &PathBuf, program: &Program| {
             let Some(args) = program.version else { return path.is_file() };
             path.is_file()
@@ -365,11 +418,11 @@ impl Server {
                     .output()
                     .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
         };
-        if let Some(path) = std::env::var_os(self.env).filter(|p| !p.is_empty()) {
-            let path = PathBuf::from(path);
+        let from_env = self.env_path().map(|path| (path, self.env));
+        if let Some((path, source)) = from_env.or_else(|| Some((project.programs.get(self.key)?.clone(), "in the settings"))) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);
-            return if runs(&path, program) { Ok((path, program)) } else { Err(format!("{} does not run ({})", path.display(), self.env)) };
+            return if runs(&path, program) { Ok((path, program)) } else { Err(format!("{} does not run ({source})", path.display())) };
         }
         let found = self.programs.iter().find_map(|program| {
             let path = on_path(program.exe).chain((program.places)()).find(|path| runs(path, program))?;
@@ -380,6 +433,14 @@ impl Server {
             Some(program) if on_path(program).next().is_none() => Err(format!("needs `{program}`, which is not on PATH")),
             _ => Ok(found),
         }
+    }
+
+    /// The program that would serve, with what to call it, or why there is none. Looks from the
+    /// user's own clone: the worktree's version manager files may be a stranger's.
+    pub fn look(&self, clone: &Path, path: Option<PathBuf>) -> Result<(PathBuf, &'static str), String> {
+        let programs = path.map(|p| (self.key, p)).into_iter().collect();
+        let (path, program) = self.find(&Project { root: clone.into(), main: clone.into(), programs, ..Default::default() })?;
+        Ok((path, program.name))
     }
 
     /// What to call a symbol of LSP kind `k`.
@@ -544,7 +605,7 @@ mod tests {
 
     fn project(files: &[&str], changed: &[&str]) -> Project {
         let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        Project { root: "/r".into(), main: "/main".into(), files: Arc::new(own(files)), changed: own(changed) }
+        Project { root: "/r".into(), main: "/main".into(), files: Arc::new(own(files)), changed: own(changed), ..Default::default() }
     }
 
     fn server(file: &str) -> &'static Server {

@@ -1,10 +1,11 @@
 //! The review window: owns MR data, navigation state and all child views.
 
-use super::code_view::{CodeView, ViewKind};
+use super::code_view::{CodeView, Scroll, ViewKind};
 use super::finish::FinishReviewModal;
 use super::motion::{Ease, Tween, mix};
 use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
+use super::settings::Settings;
 use super::sidebar::Sidebar;
 use super::window_controls::{Side, window_controls};
 use super::*;
@@ -14,6 +15,7 @@ use crate::forge::{Anchor, Discussion, Forge, NewComment, Note, Profile, ReviewO
 use crate::highlight::{self, LineHighlights};
 use crate::lsp::{self, LspClient, Server};
 use crate::session::{self, DiffSet, Repo, TextFile};
+use crate::settings::{self, StartServers};
 use crate::store::Store;
 use futures::FutureExt as _;
 use futures::future::Shared;
@@ -118,7 +120,13 @@ pub struct ReviewApp {
     /// The language servers for the repository's projects, running or not.
     pub servers: Vec<NavServer>,
     /// Counts reloads, so that news from a server of the previous load is ignored.
-    servers_epoch: u64,
+    server_runs: u64,
+    /// Whether the servers wait for the user to agree, as the code comes from a fork.
+    pub servers_held: bool,
+    /// Whether they did.
+    servers_allowed: bool,
+    /// Whether the code is highlighted for a dark theme.
+    dark: bool,
     pub repo_files: Arc<Vec<String>>,
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
@@ -140,6 +148,7 @@ pub struct ReviewApp {
     /// A left press on the window-drag area that has not moved yet.
     drag_armed: bool,
     picker: Option<Entity<Picker>>,
+    settings: Option<Entity<Settings>>,
     finish: Option<Entity<FinishReviewModal>>,
     pub busy: Option<SharedString>,
     pub new_head: Option<String>,
@@ -226,7 +235,10 @@ impl ReviewApp {
             viewed_seq: 0,
             viewed_saved: HashMap::new(),
             servers: vec![],
-            servers_epoch: 0,
+            server_runs: 0,
+            servers_held: false,
+            servers_allowed: false,
+            dark: cx.theme().is_dark(),
             repo_files: Arc::new(vec![]),
             tabs: vec![Tab { trail: vec![Loc::changes()], cursor: 0 }],
             active_tab: 0,
@@ -243,6 +255,7 @@ impl ReviewApp {
             panel_resizing: None,
             drag_armed: false,
             picker: None,
+            settings: None,
             finish: None,
             busy: None,
             new_head: None,
@@ -272,6 +285,13 @@ impl ReviewApp {
             app.window_active = window.is_window_active();
             if app.window_active {
                 app.wake_poll();
+                // The settings may have been edited meanwhile, also by another window's settings.
+                if super::keys::reload(cx) {
+                    app.show_config_problems(super::keys::problems(cx), window, cx);
+                }
+                if settings::reload(cx) {
+                    app.show_config_problems(settings::problems(cx), window, cx);
+                }
             }
             cx.notify();
         })
@@ -280,13 +300,46 @@ impl ReviewApp {
         // closes (the search panel, the find bar, a comment box).
         cx.on_focus_lost(window, |app, window, cx| app.focus.focus(window, cx)).detach();
         window.observe_window_appearance(|window, cx| {
-            gpui_component::Theme::sync_system_appearance(Some(window), cx);
-            super::apply_theme(cx);
+            super::sync_theme(window, cx);
         })
         .detach();
+        cx.observe_global_in::<crate::settings::Settings>(window, |app, window, cx| app.settings_changed(window, cx)).detach();
+        cx.observe_global::<gpui_component::Theme>(|app, cx| app.theme_changed(cx)).detach();
+        app.show_config_problems(super::keys::problems(cx), window, cx);
+        app.show_config_problems(settings::problems(cx), window, cx);
         // The desktop's settings say where the window buttons go, and arrive after the window opens.
         cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
         app
+    }
+
+    fn show_config_problems(&self, problems: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(problems) = problems {
+            log::error!("{problems}");
+            // Once the window has its root view, which shows the notifications.
+            window.defer(cx, move |window, cx| window.push_notification(Notification::error(problems).autohide(false), cx));
+        }
+    }
+
+    fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::sync_theme(window, cx);
+        // Other lines of code are as tall as before, until the views lay them out again.
+        self.generation += 1;
+        self.sync_servers(cx);
+        cx.notify();
+    }
+
+    /// Highlight the code in the new colours, if they are others.
+    fn theme_changed(&mut self, cx: &mut Context<Self>) {
+        let dark = cx.theme().is_dark();
+        if std::mem::replace(&mut self.dark, dark) == dark {
+            return;
+        }
+        self.highlights.clear();
+        self.request_diff_highlights(cx);
+        for (path, text) in self.file_texts.clone() {
+            self.request_highlight("fs".into(), path.to_string_lossy().into_owned(), text, cx);
+        }
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -467,26 +520,45 @@ impl ReviewApp {
         self.changes_view = Some(view);
         self.request_diff_highlights(cx);
         self.generation += 1;
-        self.start_servers(&repo, cx);
+        self.servers.clear();
+        self.sync_servers(cx);
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    /// Find the language servers the repository has projects for. Those the change needs start
-    /// right away, others when first asked something.
-    fn start_servers(&mut self, repo: &Repo, cx: &mut Context<Self>) {
-        self.servers_epoch += 1;
+    /// Find the language servers the repository has projects for and the settings want. Those
+    /// the change needs start right away, others when first asked something. One that runs
+    /// already keeps running, unless the settings now name another program.
+    fn sync_servers(&mut self, cx: &mut Context<Self>) {
+        let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else { return };
+        let settings = settings::get(cx).clone();
+        let start = settings.start_servers;
         let project = Arc::new(lsp::Project {
             root: repo.worktree.clone(),
             main: repo.main.clone(),
             files: self.repo_files.clone(),
             changed: self.full.iter().flat_map(|d| &d.files).map(|f| f.diff.new_path.clone()).collect(),
+            programs: settings.server_paths.iter().map(|(key, path)| (*key, crate::config::expand(path))).collect(),
         });
-        self.servers = lsp::SERVERS
+        let mut running = std::mem::take(&mut self.servers);
+        let wanted: Vec<NavServer> = lsp::SERVERS
             .iter()
-            .map(|server| NavServer { server, project: project.clone(), folders: server.folders(&project), client: None, status: lsp::Status::Idle, warned: false, restarts: 0 })
+            .filter(|server| start != StartServers::Never && !settings.servers_off.contains(server.key))
+            .map(|server| {
+                let program = project.programs.get(server.key);
+                let same = |s: &NavServer| std::ptr::eq(s.server, server) && s.project.programs.get(server.key) == program;
+                match running.iter().position(same) {
+                    Some(ix) => running.swap_remove(ix),
+                    None => NavServer { server, project: project.clone(), folders: server.folders(&project), client: None, run: 0, status: lsp::Status::Idle, warned: false, restarts: 0 },
+                }
+            })
             .filter(|s| !s.folders.is_empty())
             .collect();
+        self.servers_held = start == StartServers::AskForForks && snap.from_anothers_fork() && !self.servers_allowed && !wanted.is_empty();
+        if self.servers_held {
+            return;
+        }
+        self.servers = wanted;
         for ix in 0..self.servers.len() {
             let server = self.servers[ix].server;
             if server.eager || server.is_touched(&project) {
@@ -495,13 +567,22 @@ impl ReviewApp {
         }
     }
 
+    /// Start the servers for the code of a fork, as the user agreed to.
+    pub fn allow_servers(&mut self, cx: &mut Context<Self>) {
+        self.servers_allowed = true;
+        self.sync_servers(cx);
+        cx.notify();
+    }
+
     /// The client of `self.servers[ix]`, starting the server if it isn't running yet.
     fn client(&mut self, ix: usize, cx: &mut Context<Self>) -> ClientTask {
         if let Some(client) = &self.servers[ix].client {
             return client.clone();
         }
-        let epoch = self.servers_epoch;
+        self.server_runs += 1;
+        let run = self.server_runs;
         let s = &mut self.servers[ix];
+        s.run = run;
         let (server, project, folders) = (s.server, s.project.clone(), s.folders.clone());
         // One of those files may be what it crashed on.
         let prime = s.restarts == 0;
@@ -529,12 +610,11 @@ impl ReviewApp {
             let _ = started.await; // from here on, its name is known
             while let Some(status) = rx.next().await {
                 let current = this.update(cx, |app, cx| {
-                    let current = app.servers_epoch == epoch;
-                    if current {
-                        app.servers[ix].status = status;
-                        cx.notify();
-                    }
-                    current
+                    // Not there if the server was stopped, or started again.
+                    let Some(s) = app.servers.iter_mut().find(|s| s.run == run) else { return false };
+                    s.status = status;
+                    cx.notify();
+                    true
                 });
                 if !current.unwrap_or(false) {
                     break;
@@ -1214,6 +1294,11 @@ impl ReviewApp {
         // Only trackpads report pixels; a mouse wheel's lines are never a swipe.
         let ScrollDelta::Pixels(delta) = ev.delta else { return false };
         match ev.touch_phase {
+            // The page behind a dialog stays.
+            TouchPhase::Started if self.picker.is_some() || self.finish.is_some() || self.settings.is_some() => {
+                self.swipe = None;
+                false
+            }
             TouchPhase::Started => {
                 self.swipe_id += 1;
                 let width = window.viewport_size().width - if self.sidebar_open { self.sidebar_width } else { px(0.) };
@@ -1800,6 +1885,29 @@ impl ReviewApp {
         cx.notify();
     }
 
+    fn scroll_view(&mut self, to: Scroll, cx: &mut Context<Self>) {
+        if let Some(v) = self.active_view() {
+            self.defer_view(v, cx, move |v, cx| v.scroll(to, cx));
+        }
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            let this = cx.entity().downgrade();
+            let clone = self.clone_path.clone();
+            self.settings = Some(cx.new(|cx| Settings::new(this, clone, window, cx)));
+            cx.notify();
+        }
+    }
+
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = self.settings.take() {
+            settings.update(cx, |s, cx| s.finish(cx));
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// Script commands used by the `dev` feature's UI runner.
     #[cfg(feature = "dev")]
     pub fn dev_command(&mut self, cmd: &str, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1911,7 +2019,7 @@ impl ReviewApp {
         let approvals = info.approved_by.len();
         let has_baseline = self.since_baseline().is_some();
         let since_tip: SharedString = match (has_baseline, &self.baseline) {
-            (true, _) => format!("Only what changed since you last reviewed ({})", super::shortcut("⌘⇧M")).into(),
+            (true, _) => super::keys::hint("Only what changed since you last reviewed", &ToggleMode, cx).into(),
             (false, Some(_)) => "Nothing new since your last review".into(),
             (false, None) => "No earlier review of yours".into(),
         };
@@ -2126,6 +2234,7 @@ impl ReviewApp {
             .children(self.busy.clone().map(|b| div().text_color(p.pending).child(b)))
             .children(self.sync_error.clone().map(|e| {
                 let since = self.last_synced.map(|t| format!(" · last updated {}", crate::util::human_time_ago(t))).unwrap_or_default();
+                let retry = super::keys::label(&Refresh, cx).map(|key| format!(" · {key} to retry")).unwrap_or_default();
                 div()
                     .id("sync-error")
                     .debug_selector(|| "sync-error".into())
@@ -2134,7 +2243,7 @@ impl ReviewApp {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_color(p.warn)
-                    .child(format!("Not updating: {e}{since} · {} to retry", super::shortcut("⌘R")))
+                    .child(format!("Not updating: {e}{since}{retry}"))
             }))
             .child(div().flex_1())
             .children(stats.map(|(n, a, d)| {
@@ -2149,7 +2258,7 @@ impl ReviewApp {
                     .id("panel-toggle")
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.fg))
-                    .child(if self.panel_open { format!("Hide panel ({})", super::shortcut("⌘J")) } else { format!("Search ({})", super::shortcut("⌘⇧F")) })
+                    .child(if self.panel_open { super::keys::hint("Hide panel", &TogglePanel, cx) } else { super::keys::hint("Search", &SearchRepo, cx) })
                     .on_click(cx.listener(|app, _, window, cx| {
                         if app.panel_open {
                             app.panel_open = false;
@@ -2160,20 +2269,36 @@ impl ReviewApp {
                         cx.notify();
                     })),
             )
+            .child(
+                div()
+                    .id("open-settings")
+                    .debug_selector(|| "open-settings".into())
+                    .flex_none()
+                    .cursor_pointer()
+                    .rounded_sm()
+                    .p(px(2.))
+                    .hover(|s| s.bg(p.hover))
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(super::keys::hint("Settings", &OpenSettings, cx)).build(window, cx))
+                    .child(super::icons::icon(super::icons::SETTINGS, p.muted, px(14.)))
+                    .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx))),
+            )
             .into_any_element()
     }
 
     fn render_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx);
-        let head = self.new_head.clone()?;
+        let banner = || h_flex().flex_none().px_4().py_1().gap_3().bg(p.highlight).text_size(UI_SIZE);
+        let Some(head) = self.new_head.clone() else {
+            return self.servers_held.then(|| {
+                banner()
+                    .debug_selector(|| "servers-held".into())
+                    .child("This comes from a fork. Language servers may run code from it.")
+                    .child(action_button("allow-servers", "Start language servers").debug_selector(|| "allow-servers".into()).outline().on_click(cx.listener(|app, _, _, cx| app.allow_servers(cx))))
+                    .into_any_element()
+            });
+        };
         Some(
-            h_flex()
-                .flex_none()
-                .px_4()
-                .py_1()
-                .gap_3()
-                .bg(p.highlight)
-                .text_size(UI_SIZE)
+            banner()
                 .child(format!("New commits were pushed ({}).", &head[..head.len().min(8)]))
                 .child(action_button("reload", "Reload").debug_selector(|| "reload".into()).primary().on_click(cx.listener(|app, _, window, cx| app.reload(window, cx))))
                 .into_any_element(),
@@ -2419,6 +2544,8 @@ pub struct NavServer {
     /// The project folders it is opened on.
     folders: Vec<PathBuf>,
     client: Option<ClientTask>,
+    /// Which start of a server `client` is.
+    run: u64,
     pub status: lsp::Status,
     /// Whether the user was told that it doesn't work.
     warned: bool,
@@ -2580,6 +2707,24 @@ impl Render for ReviewApp {
                     window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.open_find(window, cx)));
                 }
             }))
+            .on_action(cx.listener(|app, _: &ScrollDown, _, cx| app.scroll_view(Scroll::Lines(3.), cx)))
+            .on_action(cx.listener(|app, _: &ScrollUp, _, cx| app.scroll_view(Scroll::Lines(-3.), cx)))
+            .on_action(cx.listener(|app, _: &ScrollHalfPageDown, _, cx| app.scroll_view(Scroll::Pages(0.5), cx)))
+            .on_action(cx.listener(|app, _: &ScrollHalfPageUp, _, cx| app.scroll_view(Scroll::Pages(-0.5), cx)))
+            .on_action(cx.listener(|app, _: &ScrollPageDown, _, cx| app.scroll_view(Scroll::Pages(1.), cx)))
+            .on_action(cx.listener(|app, _: &ScrollPageUp, _, cx| app.scroll_view(Scroll::Pages(-1.), cx)))
+            .on_action(cx.listener(|app, _: &ScrollToTop, _, cx| app.scroll_view(Scroll::Top, cx)))
+            .on_action(cx.listener(|app, _: &ScrollToBottom, _, cx| app.scroll_view(Scroll::Bottom, cx)))
+            .on_action(cx.listener(|app, _: &FindNext, _, cx| {
+                if let Some(v) = app.active_view() {
+                    app.defer_view(v, cx, |v, cx| v.find_step(1, cx));
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FindPrevious, _, cx| {
+                if let Some(v) = app.active_view() {
+                    app.defer_view(v, cx, |v, cx| v.find_step(-1, cx));
+                }
+            }))
             .on_action(cx.listener(|app, _: &GoToDefinition, window, cx| {
                 if let Some(v) = app.active_view() {
                     window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.definition_at_cursor(false, window, cx)));
@@ -2603,6 +2748,7 @@ impl Render for ReviewApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &FinishReview, window, cx| app.open_finish(window, cx)))
+            .on_action(cx.listener(|app, _: &OpenSettings, window, cx| app.open_settings(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFrameStats, window, _| {
                 #[cfg(feature = "profiler")]
                 window.cycle_debug_frame_overlay_mode();
@@ -2626,7 +2772,9 @@ impl Render for ReviewApp {
                 }
             }))
             .on_action(cx.listener(|app, _: &Dismiss, window, cx| {
-                if app.picker.is_some() {
+                if app.settings.is_some() {
+                    app.close_settings(window, cx);
+                } else if app.picker.is_some() {
                     app.close_picker(window, cx);
                 } else if app.finish.is_some() {
                     app.close_finish(window, cx);
@@ -2642,6 +2790,7 @@ impl Render for ReviewApp {
             .child(v_flex().flex_1().min_w_0().h_full().bg(p.bg).child(header).children(banner).child(div().flex_1().min_h_0().flex().child(body)).child(status))
             .children(self.picker.clone().map(|p| modal_layer(p.into_any_element(), cx.listener(|app, _, window, cx| app.close_picker(window, cx)))))
             .children(self.finish.clone().map(|f| modal_layer(f.into_any_element(), cx.listener(|app, _, window, cx| app.close_finish(window, cx)))))
+            .children(self.settings.clone().map(|s| modal_layer(s.into_any_element(), cx.listener(|app, _, window, cx| app.close_settings(window, cx)))))
     }
 }
 
@@ -2657,6 +2806,8 @@ fn modal_layer(content: AnyElement, on_backdrop: impl Fn(&MouseDownEvent, &mut W
             .flex()
             .justify_center()
             .pt(px(80.))
+            // Nothing behind the dialog scrolls or reacts to the mouse.
+            .occlude()
             .on_mouse_down(MouseButton::Left, on_backdrop)
             .child(div().id("modal-content").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content)),
     )

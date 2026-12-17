@@ -263,7 +263,7 @@ pub fn render_body(id: &str, note: &Note, disc: &Discussion, view: &CodeView, cx
                 let sid = note.suggestion_ids.get(suggestion_ix).copied();
                 suggestion_ix += 1;
                 let mono = cx.theme().mono_font_family.clone();
-                let mut diff = v_flex().font_family(mono).text_size(CODE_SIZE);
+                let mut diff = v_flex().font_family(mono).text_size(code_size(cx));
                 for l in original.lines() {
                     diff = diff.child(div().px_2().bg(p.del_bg).whitespace_nowrap().child(format!("- {l}")));
                 }

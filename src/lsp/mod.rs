@@ -179,7 +179,7 @@ impl LspClient {
     /// some to load projects.
     pub fn start(server: &'static Server, project: &Project, folders: &[PathBuf], prime: bool, on_status: Arc<dyn Fn(Status) + Send + Sync>) -> Result<Arc<Self>> {
         let root = project.root.as_path();
-        let (path, program) = server.find(root).map_err(|e| anyhow!(e))?;
+        let (path, program) = server.find(project).map_err(|e| anyhow!(e))?;
         let mut command = Command::new(&path);
         command.args(program.args);
         (server.set_up)(project, &mut command).map_err(|e| anyhow!(e))?;

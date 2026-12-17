@@ -25,6 +25,14 @@ pub const SIGNAL: &str = "icons/signal.svg";
 pub const NOISE: &str = "icons/noise.svg";
 /// Back to the default: an arrow curling round anticlockwise.
 pub const RESET: &str = "icons/reset.svg";
+pub const PLUS: &str = "icons/plus.svg";
+pub const CROSS: &str = "icons/cross.svg";
+/// Two sheets, one behind the other.
+pub const COPY: &str = "icons/copy.svg";
+/// For gpui-component, which asks for it by this path.
+pub const SEARCH: &str = "icons/search.svg";
+/// Two sliders.
+pub const SETTINGS: &str = "icons/settings.svg";
 
 /// The window buttons that the app draws where the desktop doesn't.
 pub const WINDOW_MINIMIZE: &str = "icons/window-minimize.svg";
@@ -32,7 +40,7 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 14] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
+const ALL: [&str; 19] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, PLUS, CROSS, COPY, SEARCH, SETTINGS, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
 
 fn source(path: &str) -> Option<String> {
     let body = match path {
@@ -47,6 +55,11 @@ fn source(path: &str) -> Option<String> {
         SIGNAL => r#"<path d="M1.5 8c1.6-4.5 3.2-4.5 4.8 0s3.2 4.5 4.8 0c.9-2.5 2-3.5 3.4-3"/>"#,
         NOISE => r#"<path d="M1.5 8.5l1.3-3 1.3 5 1.3-6.5 1.3 7.5 1.3-5.5 1.3 4 1.3-6 1.3 5 1.3-3 1.2 1.5"/>"#,
         RESET => r#"<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/>"#,
+        PLUS => r#"<path stroke-width="2" d="M8 3.5v9M3.5 8h9"/>"#,
+        CROSS => r#"<path stroke-width="2" d="m4 4 8 8m0-8-8 8"/>"#,
+        COPY => r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>"#,
+        SEARCH => r#"<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/>"#,
+        SETTINGS => r#"<path d="M2 5h6.25M11.75 5H14M2 11h2.25M7.75 11H14"/><circle cx="10" cy="5" r="1.75"/><circle cx="6" cy="11" r="1.75"/>"#,
         WINDOW_MINIMIZE => r#"<path d="M3.5 11.5h9"/>"#,
         WINDOW_MAXIMIZE => r#"<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>"#,
         WINDOW_RESTORE => r#"<rect x="3" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M5.5 3H12a1 1 0 0 1 1 1v6.5"/>"#,

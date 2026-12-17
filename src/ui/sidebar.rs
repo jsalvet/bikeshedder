@@ -191,7 +191,7 @@ impl Sidebar {
                     .text_color(p.muted)
                     .when(open, |d| d.bg(p.hover))
                     .hover(|s| s.bg(p.hover))
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(format!("Hide noise: {} ({})", level.name(), super::shortcut("⌘⇧H"))).build(window, cx))
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(super::keys::hint(&format!("Hide noise: {}", level.name()), &super::ToggleNoise, cx)).build(window, cx))
                     .child(super::icons::icon(if level == Level::Off { super::icons::NOISE } else { super::icons::SIGNAL }, if level == Level::Off { p.muted } else { cx.theme().blue }, px(14.)))
                     .child(level.name())
                     .on_click(cx.listener(|s, _, window, cx| s.toggle_noise_popover(window, cx))),
