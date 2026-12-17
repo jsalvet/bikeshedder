@@ -113,7 +113,7 @@ fn run() -> Result<()> {
         eprintln!("{} is already open; focused its window.", target.key());
         return Ok(());
     }
-    let listener = instance::Listener::bind(&address).ok();
+    let listener = listen(&address);
 
     let forge = forge::connect(&target);
     let clone = session::resolve_clone(&target, &cwd, forge.as_ref())?;
@@ -219,7 +219,7 @@ fn open_picker(cwd: PathBuf, cx: &mut App) {
         let view = cx.new(|cx| {
             let picker: WeakEntity<ReviewPicker> = cx.entity().downgrade();
             let open = move |target: Target, forge, clone, window: &mut Window, cx: &mut App| {
-                let listener = instance::Listener::bind(&instance::address(&target.key())).ok();
+                let listener = listen(&instance::address(&target.key()));
                 let review = open_review(target, forge, clone, listener, cx);
                 let (this, picker) = (window.window_handle(), picker.clone());
                 cx.spawn(async move |cx| match review.await {
@@ -254,6 +254,12 @@ fn open_picker(cwd: PathBuf, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Let later runs of `bs` reach the window for the review at `address`.
+fn listen(address: &std::path::Path) -> Option<instance::Listener> {
+    std::fs::create_dir_all(address.parent()?).ok()?;
+    instance::Listener::bind(address).ok()
 }
 
 /// Open the review that `bs` was run for.

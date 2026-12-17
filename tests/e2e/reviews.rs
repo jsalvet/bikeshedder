@@ -8,6 +8,7 @@ use bikeshedder::forge::local::LocalForge;
 use bikeshedder::instance;
 use bikeshedder::store::Store;
 use bikeshedder::ui::reviews::ReviewPicker;
+use bikeshedder::util::canonicalize;
 use gpui::{AppContext as _, Entity, VisualTestContext};
 use gpui_component::Root;
 use std::cell::RefCell;
@@ -156,7 +157,7 @@ impl Picker {
         let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: as in the harness, one test runs at a time and all its tasks on this thread.
         unsafe {
-            std::env::set_var("BIKESHEDDER_DATA_DIR", data.path().canonicalize().unwrap());
+            std::env::set_var("BIKESHEDDER_DATA_DIR", canonicalize(data.path()).unwrap());
             std::env::set_var("BIKESHEDDER_CONFIG_DIR", data.path().join("config"));
         }
         let cx = test_app_context();
@@ -393,7 +394,7 @@ fn arrows_and_enter_open_a_review() {
         picker.opened(),
         [(
             "gitlab.example.com/pay/core!42".to_string(),
-            repo.path().canonicalize().unwrap()
+            canonicalize(repo.path()).unwrap()
         )]
     );
 }
@@ -410,7 +411,9 @@ fn a_click_opens_a_review() {
 fn a_review_that_is_open_gets_the_focus() {
     let repo = clone_of("git@github.com:acme/app.git");
     let mut picker = Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
-    let window = instance::Listener::bind(&instance::address("github.com/acme/app!128")).unwrap();
+    let address = instance::address("github.com/acme/app!128");
+    std::fs::create_dir_all(address.parent().unwrap()).unwrap();
+    let window = instance::Listener::bind(&address).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || window.listen(|| tx.send(()).unwrap()));
     picker.keys("enter");
@@ -438,10 +441,7 @@ fn without_a_clone_it_asks_before_making_one() {
 
     picker.keys("enter");
     picker.click("clone");
-    let clone = picker
-        .data
-        .path()
-        .canonicalize()
+    let clone = canonicalize(picker.data.path())
         .unwrap()
         .join("clones/github.com/acme/app");
     assert!(clone.join(".git").exists());
