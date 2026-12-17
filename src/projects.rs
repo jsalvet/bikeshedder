@@ -1,0 +1,240 @@
+//! The user's projects: those they reviewed or added, and where their clones are. The list is
+//! `Store::clones`; here is what changes it and keeps the windows up to date with it.
+
+use crate::cli::{self, Target};
+use crate::store::Store;
+use crate::{git, util};
+use anyhow::{Result, bail};
+use gpui::{App, Global};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Each project (host and path, as in `Target::project_key`) with its clone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Projects(pub BTreeMap<String, PathBuf>);
+
+impl Global for Projects {}
+
+impl Projects {
+    pub fn load() -> Self {
+        Self(Store::load().clones.into_iter().collect())
+    }
+
+    /// Host and path of each.
+    pub fn names(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.keys().filter_map(|key| key.split_once('/'))
+    }
+
+    pub fn contains(&self, target: &Target) -> bool {
+        self.names()
+            .any(|(host, project)| target.is_in(host, project))
+    }
+}
+
+pub fn init(cx: &mut App) {
+    cx.set_global(Projects::load());
+}
+
+pub fn get(cx: &App) -> &Projects {
+    cx.global()
+}
+
+/// Read the list again: a review that opened may have added to it, in another window too.
+pub fn reload(cx: &mut App) {
+    let projects = Projects::load();
+    if *get(cx) != projects {
+        cx.set_global(projects);
+    }
+}
+
+/// Take a project off the list. Its clone stays.
+pub fn remove(key: &str, cx: &mut App) {
+    Store::update(|s| {
+        s.clones.remove(key);
+    });
+    reload(cx);
+}
+
+/// Add the clone at `folder`, or those in it. Returns how many projects that were not on the
+/// list are now. Blocks; `reload` afterwards.
+pub fn add(folder: &Path) -> Result<usize> {
+    let clones = clones_at(folder);
+    // One that isn't just somewhere in the folder.
+    let chosen = matches!(&clones[..], [clone] if util::canonicalize(folder).is_ok_and(|f| f.starts_with(clone)));
+    let found: Vec<_> = clones
+        .into_iter()
+        .filter_map(|clone| Some((project_of(&clone)?, clone)))
+        .collect();
+    if found.is_empty() {
+        bail!(
+            "There are no clones of GitHub or GitLab projects in {}",
+            crate::config::shorten(folder)
+        );
+    }
+    let mut added = 0;
+    Store::update(|s| {
+        for (key, clone) in found {
+            let known = s.clones.get(&key);
+            added += known.is_none() as usize;
+            // Of several clones, the one in use stays unless the user chose another.
+            if chosen || known.is_none_or(|path| !path.exists()) {
+                s.clones.insert(key, clone);
+            }
+        }
+    });
+    Ok(added)
+}
+
+/// Use the clone of `target`'s project at `folder` or in it. Blocks.
+pub fn add_for(target: &Target, folder: &Path) -> Result<PathBuf> {
+    let Some(clone) = clones_at(folder)
+        .into_iter()
+        .find(|clone| git::remote_for(clone, &target.host, &target.project).is_some())
+    else {
+        bail!(
+            "There is no clone of {} in {}",
+            target.project,
+            crate::config::shorten(folder)
+        );
+    };
+    Store::update(|s| {
+        s.clones.insert(target.project_key(), clone.clone());
+    });
+    Ok(clone)
+}
+
+/// The repository at `folder`, the main one if that is a worktree. Otherwise those in it, or else
+/// the one it is in.
+fn clones_at(folder: &Path) -> Vec<PathBuf> {
+    let root = git::repo_root(folder);
+    if !folder.join(".git").exists() {
+        // Before the one it is in: some people's home folder is a repository.
+        let inside = clones_in(folder);
+        if !inside.is_empty() {
+            return inside;
+        }
+    }
+    root.map(|root| git::common_repo_root(&root).unwrap_or(root))
+        .into_iter()
+        .collect()
+}
+
+/// How deep to look: groups on GitLab have groups, and people sort their projects into folders.
+const DEPTH: usize = 5;
+
+/// The repositories in a folder. Doesn't look inside them, so their submodules don't count, and
+/// neither do worktrees, whose `.git` is a file.
+fn clones_in(folder: &Path) -> Vec<PathBuf> {
+    fn look(folder: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        // Not through links, which can lead back up.
+        let mut folders: Vec<_> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        folders.sort();
+        for path in folders {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if path.join(".git").is_dir() {
+                out.push(path);
+            } else if depth > 1
+                && !path.join(".git").exists()
+                && !name.starts_with('.')
+                && name != "node_modules"
+                && name != "target"
+            {
+                look(&path, depth - 1, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    look(
+        &util::canonicalize(folder).unwrap_or_else(|_| folder.into()),
+        DEPTH,
+        &mut out,
+    );
+    out
+}
+
+/// The project a clone is of. For a clone of a fork, that is the one it was forked from, where
+/// its changes are reviewed, if there is an `upstream`.
+fn project_of(clone: &Path) -> Option<String> {
+    let remotes = git::remotes(clone);
+    let upstream = remotes.iter().find(|(name, _)| name == "upstream");
+    upstream.into_iter().chain(&remotes).find_map(|(_, url)| {
+        let (host, project) = cli::parse_remote(url)?;
+        // A name without a dot is an alias from the SSH configuration, or a drive on Windows.
+        (host.contains('.') && project.contains('/')).then(|| format!("{host}/{project}"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clone(path: &Path, remotes: &[(&str, &str)]) {
+        std::fs::create_dir_all(path).unwrap();
+        git::git(path, &["init", "-q"]).unwrap();
+        for (name, url) in remotes {
+            git::git(path, &["remote", "add", name, url]).unwrap();
+        }
+    }
+
+    #[test]
+    fn finds_clones_in_folders_but_not_in_clones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = util::canonicalize(dir.path()).unwrap();
+        for name in [
+            "app",
+            "app/vendor/lib",
+            "group/sub/api",
+            ".cache/tool",
+            "web/node_modules/pkg",
+        ] {
+            clone(&root.join(name), &[]);
+        }
+        std::fs::create_dir_all(root.join("worktree/inner")).unwrap();
+        std::fs::write(root.join("worktree/.git"), "gitdir: elsewhere").unwrap();
+        assert_eq!(
+            clones_in(&root),
+            [root.join("app"), root.join("group/sub/api")]
+        );
+    }
+
+    #[test]
+    fn a_fork_is_reviewed_where_it_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = |name: &str, remotes: &[(&str, &str)]| {
+            clone(&dir.path().join(name), remotes);
+            project_of(&dir.path().join(name))
+        };
+        assert_eq!(
+            project(
+                "a",
+                &[
+                    ("origin", "git@github.com:me/app.git"),
+                    ("upstream", "https://github.com/acme/app")
+                ]
+            )
+            .as_deref(),
+            Some("github.com/acme/app")
+        );
+        assert_eq!(
+            project(
+                "b",
+                &[("origin", "git@gitlab.example.com:group/sub/api.git")]
+            )
+            .as_deref(),
+            Some("gitlab.example.com/group/sub/api")
+        );
+        assert_eq!(
+            project("c", &[("origin", "work:acme/app.git")]),
+            None,
+            "an SSH alias"
+        );
+        assert_eq!(project("d", &[]), None);
+    }
+}

@@ -5,7 +5,7 @@ use super::finish::FinishReviewModal;
 use super::motion::{Ease, Tween, mix};
 use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
-use super::settings::Settings;
+use super::settings::{Section, Settings};
 use super::sidebar::Sidebar;
 use super::window_controls::{
     Side, TRAFFIC_LIGHTS_INSET, WindowDrag, in_title_bar, window_controls,
@@ -2537,8 +2537,13 @@ impl ReviewApp {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_none() {
             let this = cx.entity().downgrade();
+            let close = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |app, cx| app.close_settings(window, cx));
+            });
             let (clone, files) = (self.clone_path.clone(), self.repo_files.clone());
-            self.settings = Some(cx.new(|cx| Settings::new(this, clone, &files, window, cx)));
+            self.settings = Some(
+                cx.new(|cx| Settings::new(close, Section::General, clone, &files, window, cx)),
+            );
             cx.notify();
         }
     }
@@ -3770,7 +3775,7 @@ impl Render for ReviewApp {
     }
 }
 
-fn modal_layer(
+pub(super) fn modal_layer(
     content: AnyElement,
     on_backdrop: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {

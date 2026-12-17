@@ -6,7 +6,6 @@ use crate::cli::{ForgeKind, Target};
 use crate::util::run_output;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,13 +40,13 @@ pub enum Problem {
 pub trait Services: Send + Sync {
     /// The hosts of a kind that the user is signed in to.
     fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem>;
-    /// A list of reviews there. `here`: the projects on that host of the clone the user is in.
+    /// A list of reviews there, of `projects` if it is `All`.
     fn list(
         &self,
         list: List,
         kind: ForgeKind,
         host: &str,
-        here: &[String],
+        projects: &[String],
     ) -> Result<Answer, Problem>;
     fn connect(&self, target: &Target) -> Arc<dyn Forge> {
         super::connect(target)
@@ -69,35 +68,32 @@ pub enum List {
     ForReview,
     /// Those the user opened.
     Mine,
-    /// Those in the user's projects, and in the one of the clone they are in.
+    /// Those in the user's projects.
     All,
 }
 
 impl List {
     pub const ALL: [List; 3] = [List::ForReview, List::Mine, List::All];
 
-    /// What is missing when a service has more than it lists at once.
-    pub fn limits(self, kind: ForgeKind) -> String {
-        match (self, kind) {
-            (List::All, ForgeKind::GitHub) => format!(
-                "the newest {GITHUB_PER_PROJECT} of each of your {LIMIT} most active repositories"
-            ),
-            (List::All, ForgeKind::GitLab) => {
-                format!("the newest {LIMIT} of each of your {LIMIT} most active projects")
-            }
+    /// What a list has when a service has more than it lists at once.
+    pub fn limits(self) -> String {
+        match self {
+            List::All => format!("the newest {LIMIT} of each project"),
             _ => format!("the newest {LIMIT}"),
         }
     }
 }
 
-/// The most that both services give at once.
+/// The most reviews that both services give at once.
 const LIMIT: usize = 100;
-/// GitHub runs out of time with more, in an organization with large repositories.
-const GITHUB_PER_PROJECT: usize = 30;
+/// How many projects to ask for in one request. GitHub runs out of time with many large ones, and
+/// GitLab takes no more.
+const GITHUB_PROJECTS: usize = 10;
+const GITLAB_PROJECTS: usize = 50;
 
-/// The query for a list. It calls every list of reviews in it `list`, and the projects of the
-/// clone the user is in (`here`) `here0` and so on, for `parse` to find.
-fn github_query(list: List, here: &[String]) -> String {
+/// The query for a list, of `projects` if it is `All`. It calls every list of reviews in it
+/// `list`, for `parse` to find.
+fn github_query(list: List, projects: &[String]) -> String {
     let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt author { login } repository { nameWithOwner } } }";
     let search = |who: &str| {
         format!(
@@ -109,36 +105,28 @@ fn github_query(list: List, here: &[String]) -> String {
         List::ForReview => search("review-requested:@me"),
         List::Mine => search("author:@me"),
         List::All => {
-            let list = |first: usize| {
-                format!(
-                    "list: pullRequests(states: OPEN, first: {first}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ {reviews} }}"
-                )
-            };
-            let who = "[OWNER, COLLABORATOR, ORGANIZATION_MEMBER]";
-            let projects = format!(
-                "viewer {{ projects: repositories(first: {LIMIT}, affiliations: {who}, ownerAffiliations: {who}, orderBy: {{field: PUSHED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ isArchived {} }} }} }}",
-                list(GITHUB_PER_PROJECT)
+            let list = format!(
+                "isArchived list: pullRequests(states: OPEN, first: {LIMIT}, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ {reviews} }}"
             );
-            let here = here
+            let projects = projects
                 .iter()
                 .filter_map(|p| p.split_once('/'))
-                .enumerate()
-                .map(|(i, (owner, name))| {
-                    format!(
-                        " here{i}: repository(owner: {}, name: {}) {{ {} }}",
-                        quoted(owner),
-                        quoted(name),
-                        list(LIMIT)
-                    )
-                });
-            format!("query {{ {projects}{} }}", here.collect::<String>())
+                .enumerate();
+            let projects = projects.map(|(i, (owner, name))| {
+                format!(
+                    " project{i}: repository(owner: {}, name: {}) {{ {list} }}",
+                    quoted(owner),
+                    quoted(name)
+                )
+            });
+            format!("query {{{} }}", projects.collect::<String>())
         }
     }
 }
 
 /// See `github_query`. Being a reviewer outlasts the review on GitLab, so `states` asks for those
 /// still to do, as its own "Review requested" list does. Older versions don't know that argument.
-fn gitlab_query(list: List, here: &[String], states: bool) -> String {
+fn gitlab_query(list: List, projects: &[String], states: bool) -> String {
     let reviews = "pageInfo { hasNextPage } nodes { iid title draft createdAt author { username } project { fullPath } }";
     let args = format!("state: opened, sort: CREATED_DESC, first: {LIMIT}");
     match list {
@@ -156,14 +144,12 @@ fn gitlab_query(list: List, here: &[String], states: bool) -> String {
             "query {{ currentUser {{ list: authoredMergeRequests({args}) {{ {reviews} }} }} }}"
         ),
         List::All => {
-            let list = format!("list: mergeRequests({args}) {{ {reviews} }}");
-            let here = here.iter().enumerate().map(|(i, path)| {
-                format!(" here{i}: project(fullPath: {}) {{ {list} }}", quoted(path))
-            });
-            format!(
-                "query {{ currentUser {{ username }} projects(membership: true, sort: \"latest_activity_desc\", first: {LIMIT}) {{ pageInfo {{ hasNextPage }} nodes {{ archived {list} }} }}{} }}",
-                here.collect::<String>()
-            )
+            let paths: Vec<String> = projects.iter().map(|p| quoted(p)).collect();
+            let projects = format!(
+                "projects(fullPaths: [{}], first: {GITLAB_PROJECTS}) {{ nodes {{ archived list: mergeRequests({args}) {{ {reviews} }} }} }}",
+                paths.join(", ")
+            );
+            format!("query {{ currentUser {{ username }} {projects} }}")
         }
     }
 }
@@ -201,32 +187,69 @@ impl Services for Cli {
         list: List,
         kind: ForgeKind,
         host: &str,
-        here: &[String],
+        projects: &[String],
     ) -> Result<Answer, Problem> {
-        let ask = |query: String| {
-            run(
-                kind,
-                &[
-                    "api",
-                    "--hostname",
-                    host,
-                    "graphql",
-                    "-f",
-                    &format!("query={query}"),
-                ],
-            )
+        if list != List::All {
+            return ask(list, kind, host, &[]);
+        }
+        let size = match kind {
+            ForgeKind::GitHub => GITHUB_PROJECTS,
+            ForgeKind::GitLab => GITLAB_PROJECTS,
         };
-        match kind {
-            ForgeKind::GitHub => parse_github(host, &ask(github_query(list, here))?),
-            ForgeKind::GitLab => {
-                let mut out = ask(gitlab_query(list, here, true))?;
-                if out.stdout.contains("\"errors\"") && out.stdout.contains("reviewStates") {
-                    out = ask(gitlab_query(list, here, false))?;
-                }
-                parse_gitlab(host, &out)
+        let answers: Vec<_> = std::thread::scope(|sc| {
+            let asked: Vec<_> = projects
+                .chunks(size)
+                .map(|some| sc.spawn(move || ask(list, kind, host, some)))
+                .collect();
+            asked.into_iter().map(super::join).collect()
+        });
+        merge(answers)
+    }
+}
+
+fn ask(list: List, kind: ForgeKind, host: &str, projects: &[String]) -> Result<Answer, Problem> {
+    let ask = |query: String| {
+        run(
+            kind,
+            &[
+                "api",
+                "--hostname",
+                host,
+                "graphql",
+                "-f",
+                &format!("query={query}"),
+            ],
+        )
+    };
+    match kind {
+        ForgeKind::GitHub => parse_github(host, &ask(github_query(list, projects))?),
+        ForgeKind::GitLab => {
+            let mut out = ask(gitlab_query(list, projects, true))?;
+            if out.stdout.contains("\"errors\"") && out.stdout.contains("reviewStates") {
+                out = ask(gitlab_query(list, projects, false))?;
             }
+            parse_gitlab(host, &out)
         }
     }
+}
+
+/// The answers to several requests as one. It fails only if all did.
+fn merge(answers: Vec<Result<Answer, Problem>>) -> Result<Answer, Problem> {
+    let all_failed = answers.iter().all(Result::is_err);
+    let mut merged = Answer::default();
+    for answer in answers {
+        match answer {
+            Ok(answer) => {
+                merged.reviews.extend(answer.reviews);
+                merged.more |= answer.more;
+                merged.partial = merged.partial.or(answer.partial);
+            }
+            Err(problem) if all_failed => return Err(problem),
+            Err(Problem::Other(e)) => merged.partial = Some(e),
+            Err(_) => merged.partial = Some("It didn’t answer for some projects".into()),
+        }
+    }
+    Ok(merged)
 }
 
 struct Output {
@@ -311,9 +334,9 @@ fn parse_gitlab(host: &str, out: &Output) -> Result<Answer, Problem> {
 fn parse(out: &Output, review: impl Fn(&Value) -> Listed) -> Result<Answer, Problem> {
     let value: Value = serde_json::from_str(&out.stdout).unwrap_or_default();
     let errors = value["errors"].as_array().into_iter().flatten();
-    // The clone's project may be gone, or only another one's address.
+    // A clone's project may be gone by now. GitLab leaves those out without an error.
     let errors: Vec<String> = errors
-        .filter(|e| !e["path"][0].as_str().is_some_and(|p| p.starts_with("here")))
+        .filter(|e| e["type"] != "NOT_FOUND")
         .map(|e| s(e, "message"))
         .collect();
     let error = (!errors.is_empty()).then(|| errors.join("; "));
@@ -327,19 +350,16 @@ fn parse(out: &Output, review: impl Fn(&Value) -> Listed) -> Result<Answer, Prob
     }
     let mut found = Found::default();
     found.search(&value["data"]);
-    if !found.any {
+    if !found.any && (error.is_some() || !value["data"].is_object()) {
         return Err(problem(error.as_deref(), &out.stderr));
     }
-    let mut seen = HashSet::new();
-    // A node the user may not see comes without its fields. The clone's project can be in twice.
+    // A node the user may not see comes without its fields.
     let reviews = found
         .reviews
         .into_iter()
         .filter(|n| n.is_object())
         .map(review)
-        .filter(|r| {
-            r.target.number > 0 && !r.target.project.is_empty() && seen.insert(r.target.clone())
-        })
+        .filter(|r| r.target.number > 0 && !r.target.project.is_empty())
         .collect();
     Ok(Answer {
         reviews,
@@ -513,65 +533,77 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_projects_and_the_clone() {
+    fn reads_the_projects() {
         let answer = parse_github(
             "github.com",
             &out(
-                r#"{"data":{"viewer":{"projects":{"pageInfo":{"hasNextPage":false},"nodes":[
-                    {"isArchived":false,"list":{"pageInfo":{"hasNextPage":true},"nodes":[{"number":1,"title":"a","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},
-                    {"isArchived":true,"list":{"nodes":[{"number":2,"title":"b","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/old"}}]}}]}},
-                    "here0":{"list":{"nodes":[{"number":1,"title":"a","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}},
-                        {"number":3,"title":"c","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},"here1":null},
-                    "errors":[{"path":["here1"],"message":"Could not resolve to a Repository with the name 'o/gone'."}]}"#,
+                r#"{"data":{
+                    "project0":{"isArchived":false,"list":{"pageInfo":{"hasNextPage":true},"nodes":[{"number":1,"title":"a","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/r"}}]}},
+                    "project1":{"isArchived":true,"list":{"nodes":[{"number":2,"title":"b","createdAt":"2026-12-01T10:00:00Z","repository":{"nameWithOwner":"o/old"}}]}},
+                    "project2":null},
+                    "errors":[{"type":"NOT_FOUND","path":["project2"],"message":"Could not resolve to a Repository with the name 'o/gone'."}]}"#,
                 "gh: Could not resolve to a Repository with the name 'o/gone'.",
             ),
         )
         .unwrap();
-        let mut keys: Vec<_> = answer.reviews.iter().map(|r| r.target.key()).collect();
-        keys.sort();
-        assert_eq!(
-            keys,
-            ["github.com/o/r!1", "github.com/o/r!3"],
-            "each once, and none of an archived project"
-        );
+        let keys: Vec<_> = answer.reviews.iter().map(|r| r.target.key()).collect();
+        assert_eq!(keys, ["github.com/o/r!1"], "none of an archived project");
         assert!(answer.more);
-        assert_eq!(
-            answer.partial, None,
-            "the clone's address being wrong is no problem"
-        );
+        assert_eq!(answer.partial, None, "a project that is gone is no problem");
     }
 
     #[test]
-    fn having_no_projects_is_no_problem() {
-        let nothing = r#"{"data":{"currentUser":{"username":"ada"},"projects":{"pageInfo":{"hasNextPage":false},"nodes":[]},"here0":null}}"#;
+    fn projects_that_are_all_gone_are_no_problem() {
+        let github = r#"{"data":{"project0":null},"errors":[{"type":"NOT_FOUND","path":["project0"],"message":"Could not resolve"}]}"#;
         assert_eq!(
-            parse_gitlab("gitlab.com", &out(nothing, "")),
+            parse_github("github.com", &out(github, "gh: Could not resolve")),
+            Ok(Answer::default())
+        );
+        let gitlab = r#"{"data":{"currentUser":{"username":"ada"},"projects":{"nodes":[]}}}"#;
+        assert_eq!(
+            parse_gitlab("gitlab.com", &out(gitlab, "")),
             Ok(Answer::default())
         );
     }
 
     #[test]
-    fn asks_about_the_clone_only_for_all() {
-        let here = ["group/sub/proj".to_string(), "a/\"b".to_string()];
+    fn asks_for_the_projects_only_for_all() {
+        let projects = ["group/app".to_string(), "a/\"b".to_string()];
+        let github = github_query(List::All, &projects);
         assert!(
-            gitlab_query(List::All, &here, true)
-                .contains(r#"here0: project(fullPath: "group/sub/proj")"#)
+            github.contains(r#"project0: repository(owner: "group", name: "app")"#)
+                && github.contains(r#"project1: repository(owner: "a", name: "\"b")"#),
+            "{github}"
         );
         assert!(
-            gitlab_query(List::All, &here, true).contains(r#"here1: project(fullPath: "a/\"b")"#),
-            "quoted"
-        );
-        assert!(
-            github_query(List::All, &here[..1])
-                .contains(r#"here0: repository(owner: "group", name: "sub/proj")"#)
+            gitlab_query(List::All, &projects, true)
+                .contains(r#"fullPaths: ["group/app", "a/\"b"]"#)
         );
         for list in [List::ForReview, List::Mine] {
             assert!(
-                !github_query(list, &here).contains("here0")
-                    && !gitlab_query(list, &here, true).contains("here0")
+                !github_query(list, &projects).contains("group")
+                    && !gitlab_query(list, &projects, true).contains("group")
             );
         }
         assert!(!gitlab_query(List::ForReview, &[], false).contains("reviewStates"));
+    }
+
+    #[test]
+    fn one_request_failing_leaves_the_others() {
+        let some = || {
+            Ok(Answer {
+                more: true,
+                ..Default::default()
+            })
+        };
+        assert_eq!(merge(vec![]), Ok(Answer::default()));
+        assert_eq!(
+            merge(vec![Err(Problem::Unreachable), Err(Problem::Unreachable)]),
+            Err(Problem::Unreachable)
+        );
+        let merged = merge(vec![Err(Problem::Other("Too slow".into())), some()]).unwrap();
+        assert!(merged.more);
+        assert_eq!(merged.partial.as_deref(), Some("Too slow"));
     }
 
     #[test]

@@ -122,12 +122,26 @@ pub fn find_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
         });
         return Some(root);
     }
-    if let Some(p) = Store::load().clones.get(&target.project_key())
-        && p.exists()
-        && git::remote_for(p, &target.host, &target.project).is_some()
-    {
-        return Some(p.clone());
+    for (key, clone) in Store::load().clones {
+        let is_it = key
+            .split_once('/')
+            .is_some_and(|(host, project)| target.is_in(host, project));
+        if is_it
+            && clone.exists()
+            && git::remote_for(&clone, &target.host, &target.project).is_some()
+        {
+            return Some(clone);
+        }
     }
+    let dest = own_clone(target)?;
+    Store::update(|s| {
+        s.clones.insert(target.project_key(), dest.clone());
+    });
+    Some(dest)
+}
+
+/// The clone the app made of the project, if it did.
+pub fn own_clone(target: &Target) -> Option<PathBuf> {
     let dest = clone_dest(target);
     (dest.join(".git").exists() || dest.join("HEAD").exists()).then_some(dest)
 }

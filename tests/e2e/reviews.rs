@@ -6,6 +6,7 @@ use bikeshedder::forge::Forge;
 use bikeshedder::forge::listing::{Answer, List, Listed, Problem, Services};
 use bikeshedder::forge::local::LocalForge;
 use bikeshedder::instance;
+use bikeshedder::store::Store;
 use bikeshedder::ui::reviews::ReviewPicker;
 use gpui::{AppContext as _, Entity, VisualTestContext};
 use gpui_component::Root;
@@ -24,7 +25,7 @@ const GITLAB: &str = "gitlab.example.com";
 struct Platforms {
     hosts: Arc<Mutex<HashMap<ForgeKind, Result<Vec<String>, Problem>>>>,
     lists: Arc<Mutex<HashMap<(String, List), Result<Answer, Problem>>>>,
-    /// What they were asked: the list, the host and the projects of the clone.
+    /// What they were asked: the list, the host and the projects.
     asked: Arc<Mutex<Vec<(List, String, Vec<String>)>>>,
     /// Where projects are cloned from.
     origin: Arc<Mutex<PathBuf>>,
@@ -85,12 +86,12 @@ impl Services for Platforms {
         list: List,
         _: ForgeKind,
         host: &str,
-        here: &[String],
+        projects: &[String],
     ) -> Result<Answer, Problem> {
         self.asked
             .lock()
             .unwrap()
-            .push((list, host.into(), here.to_vec()));
+            .push((list, host.into(), projects.to_vec()));
         self.lists
             .lock()
             .unwrap()
@@ -227,19 +228,46 @@ impl Picker {
     fn read<R>(&self, f: impl FnOnce(&ReviewPicker) -> R) -> R {
         self.cx.read(|cx| f(self.picker.read(cx)))
     }
+    /// What the list shows, but for which projects have no clone.
     fn lines(&self) -> Vec<String> {
-        self.read(|p| p.lines())
+        self.notes()
+            .into_iter()
+            .map(|l| l.replace(" (not cloned)", ""))
+            .collect()
+    }
+    fn notes(&self) -> Vec<String> {
+        self.cx.read(|cx| self.picker.read(cx).lines(cx))
+    }
+    fn has(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+    /// Answer the dialog that asks for a folder.
+    fn choose(&mut self, folder: &Path) {
+        assert!(self.cx.did_prompt_for_paths());
+        let folder = folder.to_path_buf();
+        self.cx
+            .simulate_path_prompt_response(|_| Some(vec![folder]));
+        self.settle();
+    }
+    fn projects(&self) -> Vec<String> {
+        Store::load()
+            .clones
+            .into_keys()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
     fn selected(&self) -> String {
         self.read(|p| p.selected().map(|t| t.key()))
             .unwrap_or_default()
     }
     fn problems(&self) -> Vec<String> {
-        self.read(|p| p.problems())
+        self.cx.read(|cx| self.picker.read(cx).problems(cx))
     }
     /// What stands in for an empty list.
     fn placeholder(&self) -> (String, String) {
-        self.read(|p| p.placeholder())
+        self.cx
+            .read(|cx| self.picker.read(cx).placeholder(cx))
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .unwrap_or_default()
     }
@@ -583,10 +611,26 @@ fn busy_lists() -> Platforms {
     p
 }
 
+/// App data in which `project` is on the user's list, with a clone that is at `path`.
+fn data_with(project: &str, path: &Path) -> Arc<TempDir> {
+    let data = Arc::new(tempfile::tempdir().unwrap());
+    let state = serde_json::json!({ "clones": { project: path } });
+    std::fs::write(data.path().join("state.json"), state.to_string()).unwrap();
+    data
+}
+
+/// The app with the clone of acme/app among the user's projects.
+fn with_project(platforms: &Platforms) -> (TestRepo, Picker) {
+    let repo = clone_of("git@github.com:acme/app.git");
+    let data = data_with("github.com/acme/app", repo.path());
+    let picker = Picker::open_in(platforms, &data.path().to_path_buf(), data);
+    (repo, picker)
+}
+
 #[test]
 fn switches_to_the_users_own_and_all() {
     let platforms = busy_lists();
-    let mut picker = Picker::open(&platforms);
+    let (_repo, mut picker) = with_project(&platforms);
     assert!(
         platforms
             .take_asked()
@@ -616,7 +660,7 @@ fn switches_to_the_users_own_and_all() {
 
 #[test]
 fn shortcuts_switch_and_keep_the_filter() {
-    let mut picker = Picker::open(&busy_lists());
+    let (_repo, mut picker) = with_project(&busy_lists());
     picker.type_text("someone");
     assert_eq!(picker.placeholder().0, "No reviews match");
     picker.keys("secondary-3");
@@ -669,4 +713,152 @@ fn all_includes_the_project_of_this_clone() {
             (List::All, GITLAB.into(), vec![])
         ]
     );
+}
+
+#[test]
+fn all_asks_for_the_users_projects() {
+    let platforms = busy_lists();
+    let (_repo, mut picker) = with_project(&platforms);
+    platforms.take_asked();
+    picker.click("list-all");
+    assert_eq!(
+        platforms.take_asked(),
+        [
+            (List::All, GITHUB.into(), vec!["acme/app".into()]),
+            (List::All, GITLAB.into(), vec![])
+        ]
+    );
+}
+
+#[test]
+fn without_projects_all_asks_for_a_folder() {
+    let platforms = busy_lists();
+    let mut picker = Picker::open(&platforms);
+    picker.click("list-all");
+    assert_eq!(picker.placeholder().0, "Which projects are yours?");
+
+    let work = tempfile::tempdir().unwrap();
+    for (folder, url) in [
+        ("app", "git@github.com:acme/app.git"),
+        ("pay/core", "https://gitlab.example.com/pay/core.git"),
+        ("notes", "/somewhere/else"),
+    ] {
+        let folder = work.path().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        bikeshedder::git::git(&folder, &["init", "-q"]).unwrap();
+        bikeshedder::git::git(&folder, &["remote", "add", "origin", url]).unwrap();
+    }
+    platforms.take_asked();
+    picker.click("reviews-add");
+    picker.choose(work.path());
+    assert_eq!(
+        picker.projects(),
+        ["github.com/acme/app", "gitlab.example.com/pay/core"]
+    );
+    assert!(
+        picker.has("project:github.com/acme/app"),
+        "the settings list them"
+    );
+    picker.keys("escape");
+    assert!(!picker.is_closed(), "only the settings close");
+    assert_eq!(
+        picker.lines(),
+        ["acme/app#140 My change", "acme/app#99 Someone's change"]
+    );
+    let asked = platforms.take_asked();
+    assert!(
+        asked.contains(&(List::All, GITHUB.into(), vec!["acme/app".into()]))
+            && asked.contains(&(List::All, GITLAB.into(), vec!["pay/core".into()])),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_project_taken_off_the_list_leaves_all_but_not_the_disk() {
+    let platforms = busy_lists();
+    let (repo, mut picker) = with_project(&platforms);
+    picker.click("list-all");
+    assert_eq!(picker.lines().len(), 2);
+    picker.click("reviews-projects");
+    picker.click("project-remove:github.com/acme/app");
+    picker.click("settings-done");
+    assert!(picker.projects().is_empty());
+    assert_eq!(picker.placeholder().0, "Which projects are yours?");
+    assert!(repo.path().join(".git").exists());
+
+    // What waits for the user still shows, and opening it would ask for a clone again.
+    picker.click("list-for-review");
+    assert_eq!(
+        picker.notes()[0],
+        "acme/app#128 Show moved code (not cloned)"
+    );
+}
+
+#[test]
+fn rows_say_which_projects_have_no_clone() {
+    let (_repo, picker) = with_project(&busy());
+    assert_eq!(
+        picker.notes(),
+        [
+            "acme/app#128 Show moved code",
+            "pay/core!42 Pay out in euros (draft) (not cloned)",
+            "acme/lib#7 Fix the parser (not cloned)"
+        ]
+    );
+}
+
+#[test]
+fn a_clone_from_elsewhere_can_be_chosen_to_open_a_review() {
+    let (clone, other) = (
+        clone_of("git@github.com:acme/app.git"),
+        clone_of("git@github.com:acme/other.git"),
+    );
+    let mut picker = Picker::open(&busy());
+    picker.keys("enter");
+    picker.click("clone-choose");
+    picker.choose(other.path());
+    assert!(picker.has("clone-error"));
+    assert!(picker.opened().is_empty() && picker.projects().is_empty());
+
+    picker.click("clone-choose");
+    picker.choose(clone.path());
+    let path = clone.path().canonicalize().unwrap();
+    assert_eq!(
+        picker.opened(),
+        [("github.com/acme/app!128".to_string(), path)]
+    );
+    assert_eq!(
+        picker.projects(),
+        ["github.com/acme/app"],
+        "it is one of their projects now"
+    );
+}
+
+#[test]
+fn says_where_to_sign_in_for_the_projects() {
+    let repo = clone_of("git@git.example.org:a/b.git");
+    let data = data_with("git.example.org/a/b", repo.path());
+    let mut picker = Picker::open_in(&busy(), &data.path().to_path_buf(), data);
+    assert!(picker.problems().is_empty());
+    picker.click("list-all");
+    assert_eq!(
+        picker.problems(),
+        [
+            "Some of your projects are on git.example.org. Sign in there with `glab auth login --hostname git.example.org`."
+        ]
+    );
+}
+
+#[test]
+fn keys_stay_in_the_settings_while_they_are_open() {
+    let mut picker = Picker::open(&busy());
+    let before = picker.selected();
+    picker.keys("secondary-,");
+    picker.click("section-projects");
+    picker.keys("down enter");
+    assert!(picker.opened().is_empty());
+    picker.keys("escape");
+    assert_eq!(picker.selected(), before);
+    picker.type_text("parser");
+    assert_eq!(picker.lines().len(), 1, "the filter has the focus again");
 }

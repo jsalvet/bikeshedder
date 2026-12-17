@@ -3,9 +3,9 @@
 
 mod general;
 mod keyboard;
+pub mod projects;
 mod servers;
 
-use super::app::ReviewApp;
 use super::*;
 use crate::config;
 use general::General;
@@ -16,38 +16,48 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use keyboard::Keyboard;
+use projects::Projects;
 use servers::Servers;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     General,
+    Projects,
     Keyboard,
     Servers,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, &'static str); 3] = [
+    const ALL: [(Section, &'static str, &'static str); 4] = [
         (Section::General, "section-general", "General"),
+        (Section::Projects, "section-projects", "Projects"),
         (Section::Keyboard, "section-keyboard", "Keyboard"),
         (Section::Servers, "section-servers", "Language servers"),
     ];
 }
 
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct Settings {
-    app: WeakEntity<ReviewApp>,
+    /// Closes the dialog, in the window that shows it.
+    close: Close,
     focus: FocusHandle,
     section: Section,
     general: Entity<General>,
+    projects: Entity<Projects>,
     keyboard: Entity<Keyboard>,
     servers: Entity<Servers>,
     scroll: ScrollHandle,
 }
 
 impl Settings {
-    /// `clone` is the user's own clone of the repository under review, `files` what is in it.
+    /// `clone` is the user's own clone of the repository under review, `files` what is in it. From
+    /// the review picker, it is where `bs` runs.
     pub fn new(
-        app: WeakEntity<ReviewApp>,
+        close: Close,
+        section: Section,
         clone: PathBuf,
         files: &[String],
         window: &mut Window,
@@ -55,15 +65,38 @@ impl Settings {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
-            app,
-            section: Section::General,
+        let mut settings = Self {
+            close,
+            section,
             general: cx.new(|cx| General::new(window, cx)),
+            projects: cx.new(Projects::new),
             keyboard: cx.new(|_| Keyboard::new(focus.clone())),
             servers: cx.new(|cx| Servers::new(clone, files, window, cx)),
             focus,
             scroll: ScrollHandle::new(),
+        };
+        settings.show(section, window, cx);
+        settings
+    }
+
+    fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.section = section;
+        match section {
+            Section::Servers => self.servers.update(cx, |s, cx| s.look(window, cx)),
+            Section::Projects => {
+                // Reviews that opened since may have added some.
+                crate::projects::reload(cx);
+                self.projects.update(cx, |s, cx| s.look(cx));
+            }
+            Section::General | Section::Keyboard => {}
         }
+        self.scroll = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// Ask for a folder of projects to add.
+    pub fn add_projects(&mut self, cx: &mut Context<Self>) {
+        self.projects.update(cx, |p, cx| p.add(cx));
     }
 
     /// Save what is typed but not entered yet, before the dialog closes.
@@ -158,6 +191,7 @@ impl Render for Settings {
         let p = palette(cx);
         let (content, path): (AnyView, _) = match self.section {
             Section::General => (self.general.clone().into(), crate::settings::path()),
+            Section::Projects => (self.projects.clone().into(), crate::store::path()),
             Section::Keyboard => (self.keyboard.clone().into(), keys::path()),
             Section::Servers => (self.servers.clone().into(), crate::settings::path()),
         };
@@ -176,12 +210,7 @@ impl Render for Settings {
                 .on_click(cx.listener(move |s, _, window, cx| {
                     // Also takes the focus from a text field, which saves what it has.
                     s.focus.focus(window, cx);
-                    s.section = section;
-                    if section == Section::Servers {
-                        s.servers.update(cx, |s, cx| s.look(window, cx));
-                    }
-                    s.scroll = ScrollHandle::new();
-                    cx.notify();
+                    s.show(section, window, cx);
                 }))
         });
         // The same size in every section. It opens 80 px from the top of the window.
@@ -289,12 +318,8 @@ impl Render for Settings {
                                     .primary()
                                     .on_click(cx.listener(|s, _, window, cx| {
                                         // Not from within its own update, as closing it updates it.
-                                        let app = s.app.clone();
-                                        window.defer(cx, move |window, cx| {
-                                            let _ = app.update(cx, |app, cx| {
-                                                app.close_settings(window, cx)
-                                            });
-                                        });
+                                        let close = s.close.clone();
+                                        window.defer(cx, move |window, cx| close(window, cx));
                                     })),
                             ),
                     ),

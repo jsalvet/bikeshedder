@@ -191,13 +191,25 @@ bs
 | --- | --- | --- |
 | For review | Those waiting for your review, or that of your GitHub teams | ⌘1 |
 | Mine | Those you opened | ⌘2 |
-| All | Those in your projects, and in the one of the clone you are in | ⌘3 |
+| All | Those in [your projects](#your-projects) | ⌘3 |
 
 Type to filter by title, project, number or author, then press Enter or click to open one.
 Inside a clone, its own project comes first. Press ⌘R to look again and Esc to close.
 
 Reviews you have given leave **For review** until someone asks you again. The lists have a
 limit, such as the newest 100 from each host, and say so when there are more.
+
+### Your projects
+
+**All** lists what is open in your projects. The first time, choose the folder you keep your
+code in, and the app adds every clone of a GitHub or GitLab project in it. A project you open
+a review of is added too, and the one of the clone you run `bs` in always counts.
+
+Click **Projects…** in the list, or open **Projects** in the [settings](#settings), to add more
+or take some off. That never touches your files.
+
+Reviews of other projects still show under **For review** and **Mine**, with a note that they
+aren’t cloned. When you open one, choose the folder of a clone you have or let the app make one.
 
 ### Open a shared review
 
@@ -254,6 +266,7 @@ Press ⌘, or click the sliders at the bottom right. Changes apply at once, also
 other open reviews once you switch to them.
 
 - **General:** a light or dark theme, or the system’s, and the font and size of code.
+- **Projects:** [your projects](#your-projects) and where their clones are.
 - **Keyboard:** [the shortcuts](#change-the-shortcuts).
 - **Language servers:** see which are installed, turn them off for some languages, or name
   the program to run.

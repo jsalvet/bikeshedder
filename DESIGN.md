@@ -13,7 +13,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ## 2. Goals, non-goals, anti-goals
 
 ### Goals
-- Open a review from the command line with an MR/PR number or URL, or pick one from a list: those waiting for the user's review, their own, or all in their projects.
+- Open a review from the command line with an MR/PR number or URL, or pick one from a list: those waiting for the user's review, their own, or all in their projects. The app keeps a list of those projects and their clones.
 - Review in an isolated git worktree, so the user's own checkout is never touched.
 - Show a fast, syntax-highlighted unified diff of the whole MR in one scroll.
 - Show existing review comments inline in the diff, rendered as GitLab/GitHub-flavoured markdown, and keep them up to date while the MR is open (comments are often posted by other tools through `glab` during the review).
@@ -50,7 +50,9 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ### 4.1 Starting a review
 - Run `bs <number>` from inside a local clone, or `bs <url>` from anywhere. `bs` alone opens the **review picker**.
 - **The review picker** is a small window listing open MRs and PRs, each with its title, project and number, author, age and whether it is a draft. Typing filters, the arrows and Enter or a click open one, and Escape closes the window. The review opens in a window of its own and the picker closes, or the review's window comes to the front if it is already open.
-- A switch at its top, or cmd-1 to cmd-3, chooses the list: **For review** (waiting for the user's review, where it starts), **Mine** (opened by them) or **All** (everything open in their projects, and in the clone's project even if it isn't theirs).
+- A switch at its top, or cmd-1 to cmd-3, chooses the list: **For review** (waiting for the user's review, where it starts), **Mine** (opened by them) or **All** (everything open in their projects).
+- **Their projects** are a list the user controls, in the settings: each with a local clone, so what All lists opens without asking. They add a folder, and every clone in it joins the list. So does a project they open a review of. Taking one off never touches the disk. No pulling, switching branches or deleting clones: the app is not a Git client.
+- Reviews of other projects show under For review and Mine, marked as not cloned.
 - It lists every service the user is signed in to, also inside a clone, as reviews of other projects wait just as much, and an empty list would be misleading. The clone's own project comes first. The rest is sorted by age, newest first.
 - The tool resolves the host, project and MR through `glab` (GitLab) or `gh` (GitHub). It fetches the MR metadata, diff refs and discussions.
 - It fetches the MR's head and creates a **git worktree** for it, then opens the window and starts the language servers the change needs on that worktree.
@@ -125,15 +127,16 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 
 - **Keyboard:** Zed/VS Code habits. cmd-click or F12 for definition; shift-F12 for usages; cmd-shift-click or middle-click to open in a new tab; ctrl-minus / ctrl-shift-minus for back/forward; cmd-shift-F for search; cmd-F to find in view; cmd-P for the file finder; cmd-T for symbol search; a refresh key. The settings (cmd-,) can switch to a JetBrains or Vim layout and set the keys of each action. They are saved in `~/.config/bikeshedder/keys.toml`, keeping what else the user wrote there; tooltips and menus show the keys in use.
 - **Menu bar (macOS):** runs the same actions as the shortcuts (`src/ui/menu.rs`). Its items don't show keys that type, such as `j`: macOS would run them while the user types in a text field.
-- **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use a project → clone path remembered from earlier runs. Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
+- **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use the one on the list of projects (`src/projects.rs`, kept in `state.json`). Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
 - **The review picker** (`src/ui/reviews.rs`, `src/forge/listing.rs`):
   - The window opens at once. Each host is asked on its own in the background, and its rows show as they arrive. One that fails is named below the list, with what to do about it, and the others still work. `gh` or `glab` missing or signed out counts as a problem only if the user has no other service, or is in a clone from that kind of service.
   - Hosts come from `gh auth status` and `glab auth status`, self-hosted ones included. `glab` checks them in turn and can take half a minute when one doesn't answer, so the hosts are remembered in `state.json` and asked right away the next time.
   - "Waiting" is what each platform's own review-request list means: on GitHub requests to the user or their teams, on GitLab reviews not given yet or asked for again. Up to 100 per host.
-  - "All" means the projects the user is a member of. Everything they may see would be all of GitHub. It asks for the 100 most active projects of a host and the newest 100 MRs of each, or 30 on GitHub, which runs out of time with more in large organizations.
+  - "All" asks for the newest 100 MRs of each project on the list, and of the clone's that `bs` runs in. Not for the projects the user is a member of: in a company, those can be hundreds they never look at.
   - A list that a service has more of says so below it.
   - A list loads when it first shows, and again only on request (the refresh key).
-  - Without a local clone, it asks in the window whether to make one, not on the terminal.
+  - Without a local clone, it asks in the window whether to make one or use one the user has elsewhere, not on the terminal.
+- **Adding a folder** looks five folders deep for repositories, but not inside them, through links or in hidden folders. A clone of a fork counts as the project of its `upstream` remote, where its changes are reviewed. Of several clones of one project, the one in use stays, unless the user picks another one's own folder.
 - **Fetching the MR head:** use `refs/merge-requests/<iid>/head` on GitLab and `refs/pull/<n>/head` on GitHub, so MRs from forks work too.
 - **Worktree location:** under the tool's data directory, keyed by host/project/MR number (macOS: `~/Library/Application Support/bikeshedder/worktrees/...`). A cleanup command removes worktrees for merged or closed MRs. No automatic deletion.
 - **Diff computation:** compute locally with git from the MR's diff refs (base/start/head SHAs from GitLab; the merge base for GitHub), so line positions match exactly what the platform expects when posting comments.
