@@ -16,6 +16,9 @@ use std::time::Duration;
 /// How long a copied command says so.
 const COPIED: Duration = Duration::from_millis(1500);
 
+/// Of a small switch.
+const SWITCH_WIDTH: Pixels = px(28.);
+
 pub struct Servers {
     /// Where to look for the programs from.
     clone: PathBuf,
@@ -61,7 +64,11 @@ impl Servers {
                         for ix in s.save_paths(cx) {
                             s.look_for(ix, window, cx);
                         }
-                        s.editing = None;
+                        // Not when the focus leaves it: what is clicked below it would move away
+                        // before the mouse is up.
+                        if matches!(ev, InputEvent::PressEnter { .. }) {
+                            s.editing = None;
+                        }
                         cx.notify();
                     }
                 }));
@@ -119,9 +126,12 @@ impl Servers {
         changed
     }
 
-    fn edit_path(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editing = Some(ix);
-        self.rows[ix].path.update(cx, |i, cx| i.focus(window, cx));
+    /// Show the box for the row's path, or hide it again.
+    fn toggle_path(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = (self.editing != Some(ix)).then_some(ix);
+        if self.editing.is_some() {
+            self.rows[ix].path.update(cx, |i, cx| i.focus(window, cx));
+        }
         cx.notify();
     }
 
@@ -238,30 +248,42 @@ impl Render for Servers {
                 }
             };
             let custom = !on || set.server_paths.contains_key(key);
-            h_flex()
-                .debug_selector(move || format!("server-row:{key}"))
+            let button = if custom {
+                Some(reset_button(format!("server-reset:{key}"), cx).on_click(cx.listener(move |s, _, window, cx| s.reset(ix, window, cx))))
+            } else if server.env_path().is_none() {
+                Some(icon_button(format!("server-set-path:{key}"), icons::PENCIL, "Set the path of the program", cx).on_click(cx.listener(move |s, _, window, cx| s.toggle_path(ix, window, cx))))
+            } else {
+                None
+            };
+            let line = h_flex()
                 .gap_3()
                 // There is nothing to turn off where nothing is installed.
                 .when(!is_missing, |d| d.child(
                     div()
                         .debug_selector(move || format!("server-on:{key}"))
+                        .w(SWITCH_WIDTH)
+                        .flex_none()
                         .child(gpui_component::switch::Switch::new(key).small().checked(on).accessibility_label(server.language).on_click(cx.listener(move |s, on: &bool, _, cx| {
                             let on = *on;
                             s.change(|cx| settings::set_server_enabled(key, on, cx), cx)
                         }))),
                 ))
                 .child(v_flex().flex_1().min_w_0().when(!on, |d| d.text_color(p.muted)).child(server.language).child(about))
-                .child({
-                    // One place for both, as a row that can be reset has its path or is off.
-                    let button = if custom {
-                        Some(reset_button(format!("server-reset:{key}"), cx).on_click(cx.listener(move |s, _, window, cx| s.reset(ix, window, cx))))
-                    } else if path.is_none() {
-                        Some(icon_button(format!("server-set-path:{key}"), icons::PENCIL, "Set the path of the program", cx).on_click(cx.listener(move |s, _, window, cx| s.edit_path(ix, window, cx))))
-                    } else {
-                        None
-                    };
-                    h_flex().flex_none().gap_2().children(path.map(|p| div().w(px(240.)).child(p))).child(div().size(px(20.)).children(button))
-                })
+                .child(div().size(px(20.)).flex_none().children(button));
+            // The path goes below, as wide as the text, so neither squeezes the other.
+            let path = path.map(|path| {
+                h_flex()
+                    .gap_3()
+                    .pb_1()
+                    .when(!is_missing, |d| d.child(div().w(SWITCH_WIDTH).flex_none()))
+                    .child(div().flex_1().min_w_0().child(path))
+                    .child(div().w(px(20.)).flex_none())
+            });
+            v_flex()
+                .debug_selector(move || format!("server-row:{key}"))
+                .gap_2()
+                .child(line)
+                .children(path)
                 .into_any_element()
         };
         let heading = |text: &'static str| div().text_size(LABEL_SIZE).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase());

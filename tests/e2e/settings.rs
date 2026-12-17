@@ -158,6 +158,16 @@ fn a_language_server_runs_from_the_path_in_the_settings() {
     let mut review = Review::open(&repo, "main", "feature");
     open(&mut review, "section-servers");
     assert!(review.bounds("server-path:go").is_none(), "only when it is asked for");
+    review.wait_until("it to be looked for", |r| r.bounds("server-missing:go").or_else(|| r.bounds("server-found:go")).is_some());
+    review.click("server-set-path:go");
+    let about = review.bounds("server-missing:go").or_else(|| review.bounds("server-found:go")).unwrap();
+    assert!(review.bounds("server-path:go").unwrap().top() >= about.bottom(), "below the text, so it doesn't squeeze it");
+    review.click("server-set-path:go");
+    assert!(review.bounds("server-path:go").is_none(), "the same button hides it");
+    review.click("server-set-path:go");
+    // Another one takes its place, though its row moves.
+    review.click("server-set-path:rust");
+    assert!(review.bounds("server-path:go").is_none() && review.bounds("server-path:rust").is_some());
     review.click("server-set-path:go");
     review.type_text("/nonexistent/gopls");
     review.keys("enter");
