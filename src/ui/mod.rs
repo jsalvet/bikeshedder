@@ -86,6 +86,9 @@ pub struct Palette {
     pub add_fg: Hsla,
     pub del_bg: Hsla,
     pub del_fg: Hsla,
+    /// Behind the words that changed within a line, on top of the line's own tint.
+    pub add_word: Hsla,
+    pub del_word: Hsla,
     pub gutter: Hsla,
     pub hover: Hsla,
     /// Segmented switch: the recessed track and the raised selected option.
@@ -120,6 +123,8 @@ pub fn palette(cx: &App) -> Palette {
         add_fg: if dark { gpui::hsla(140. / 360., 0.45, 0.62, 1.) } else { gpui::hsla(140. / 360., 0.55, 0.32, 1.) },
         del_bg: if dark { gpui::hsla(0., 0.50, 0.35, 0.26) } else { gpui::hsla(0., 0.75, 0.55, 0.12) },
         del_fg: if dark { gpui::hsla(0., 0.60, 0.68, 1.) } else { gpui::hsla(0., 0.60, 0.45, 1.) },
+        add_word: if dark { gpui::hsla(140. / 360., 0.50, 0.42, 0.34) } else { gpui::hsla(140. / 360., 0.60, 0.42, 0.28) },
+        del_word: if dark { gpui::hsla(0., 0.60, 0.50, 0.34) } else { gpui::hsla(0., 0.75, 0.55, 0.26) },
         gutter: a(t.muted_foreground, 0.5),
         hover: a(t.muted_foreground, 0.08),
         // Translucent, so a switch is a step lighter (darker in light mode) than whatever it

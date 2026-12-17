@@ -166,6 +166,8 @@ pub struct MovedEdit {
     pub from_hunk: usize,
     /// Indexes into that hunk's lines.
     pub lines: std::ops::Range<usize>,
+    /// The lines of `hunk` they became; empty if they were dropped.
+    pub became: std::ops::Range<usize>,
 }
 
 impl FileClass {
@@ -1445,6 +1447,7 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
                     from_file: src.file,
                     from_hunk: src.hunk,
                     lines: src.lines[s0]..src.lines[s1 - 1] + 1,
+                    became: if d1 > d0 { dst.lines[d0]..dst.lines[d1 - 1] + 1 } else { 0..0 },
                 });
             }
         }
@@ -1886,7 +1889,7 @@ def f(x):
         assert_eq!(c[0].summary, "moved code");
         assert_eq!(c[1].reasons[0][3], None, "the edited line is read where it went");
         assert_eq!(c[1].category, Category::Core);
-        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..6 }]);
+        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..6, became: 3..6 }]);
     }
 
     #[test]
@@ -1895,7 +1898,7 @@ def f(x):
         let new = [&BLOCK_A[..], &BLOCK_B[..]].concat();
         let c = run(&move_patch(&old, &new), &[], &none);
         assert_eq!(c[0].reasons[0][3], Some(Reason::MovedEdited { file: 1 }));
-        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..4 }]);
+        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..4, became: 0..0 }]);
         // Folds split where the dropped line goes in.
         let diffs = parse(&move_patch(&old, &new));
         let runs = split_runs(fold_runs(&diffs[1].hunks[0].lines, &c[1].reasons[0], MIN_FOLD, Level::Focus), &[3]);

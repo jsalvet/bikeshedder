@@ -3,7 +3,7 @@
 use crate::cli::Target;
 use crate::diff_model::{self, FileDiff, FileStatus};
 use crate::forge::{Forge, Snapshot};
-use crate::{classify, generated, git, store::Store, util};
+use crate::{classify, generated, git, store::Store, util, words};
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,6 +57,8 @@ pub struct ChangedFile {
     pub generated: bool,
     /// Whether the file needs reading, and why each changed line may not.
     pub class: classify::FileClass,
+    /// The words that changed within its changed lines.
+    pub words: words::FileWords,
     pub old_text: Option<Arc<TextFile>>,
     pub new_text: Option<Arc<TextFile>>,
     /// Identity of the file's final content, for "viewed" tracking.
@@ -253,7 +255,7 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
             .clone()
             .or_else(|| d.old_blob.clone().map(|b| format!("deleted:{b}")))
             .unwrap_or_else(|| util::short_hash(&format!("{:?}", d.hunks.iter().map(|h| h.lines.len()).collect::<Vec<_>>())));
-        files.push(ChangedFile { diff: d, generated, class: Default::default(), old_text, new_text, fingerprint });
+        files.push(ChangedFile { diff: d, generated, class: Default::default(), words: Default::default(), old_text, new_text, fingerprint });
     }
     let classes = {
         let inputs: Vec<classify::Input> = files
@@ -265,8 +267,21 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
     for (f, c) in files.iter_mut().zip(classes) {
         f.class = c;
     }
+    for i in 0..files.len() {
+        files[i].words = changed_words(&files, &files[i]);
+    }
     let has_core = files.iter().any(|f| f.class.category == classify::Category::Core);
     Ok(DiffSet { from: from.to_string(), to: to.to_string(), files, has_core })
+}
+
+/// The changed words of `file`, also in the lines that came from others of `files` with edits.
+fn changed_words(files: &[ChangedFile], file: &ChangedFile) -> words::FileWords {
+    words::FileWords {
+        hunks: file.diff.hunks.iter().map(|h| words::in_hunk(&h.lines)).collect(),
+        moved: (file.class.moved_edits.iter())
+            .map(|e| words::between(&files[e.from_file].diff.hunks[e.from_hunk].lines[e.lines.clone()], &file.diff.hunks[e.hunk].lines[e.became.clone()]))
+            .collect(),
+    }
 }
 
 /// The head SHA of the user's last review, if any, preferring the most recent signal.
