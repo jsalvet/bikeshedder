@@ -6,7 +6,7 @@ mod dependencies;
 mod library;
 mod server;
 
-pub use server::{Project, SERVERS, Server};
+pub use server::{Project, SERVERS, SET_IN_SETTINGS, Server};
 use server::Program;
 
 use anyhow::{Context as _, Result, anyhow, bail};

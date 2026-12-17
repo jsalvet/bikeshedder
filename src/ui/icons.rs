@@ -27,6 +27,7 @@ pub const NOISE: &str = "icons/noise.svg";
 pub const RESET: &str = "icons/reset.svg";
 pub const PLUS: &str = "icons/plus.svg";
 pub const CROSS: &str = "icons/cross.svg";
+pub const PENCIL: &str = "icons/pencil.svg";
 /// Two sheets, one behind the other.
 pub const COPY: &str = "icons/copy.svg";
 /// For gpui-component, which asks for it by this path.
@@ -40,7 +41,7 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 19] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, PLUS, CROSS, COPY, SEARCH, SETTINGS, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
+const ALL: [&str; 20] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, PLUS, CROSS, PENCIL, COPY, SEARCH, SETTINGS, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
 
 fn source(path: &str) -> Option<String> {
     let body = match path {
@@ -57,6 +58,7 @@ fn source(path: &str) -> Option<String> {
         RESET => r#"<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/>"#,
         PLUS => r#"<path stroke-width="2" d="M8 3.5v9M3.5 8h9"/>"#,
         CROSS => r#"<path stroke-width="2" d="m4 4 8 8m0-8-8 8"/>"#,
+        PENCIL => r#"<path d="M10.75 2.75a1.6 1.6 0 0 1 2.5 2.5L5.5 13l-3 .5.5-3z"/><path d="m9.5 4 2.5 2.5"/>"#,
         COPY => r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>"#,
         SEARCH => r#"<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/>"#,
         SETTINGS => r#"<path d="M2 5h6.25M11.75 5H14M2 11h2.25M7.75 11H14"/><circle cx="10" cy="5" r="1.75"/><circle cx="6" cy="11" r="1.75"/>"#,

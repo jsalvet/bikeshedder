@@ -157,7 +157,8 @@ fn a_language_server_runs_from_the_path_in_the_settings() {
     repo.gopls = None;
     let mut review = Review::open(&repo, "main", "feature");
     open(&mut review, "section-servers");
-    review.click("server-path:go");
+    assert!(review.bounds("server-path:go").is_none(), "only when it is asked for");
+    review.click("server-set-path:go");
     review.type_text("/nonexistent/gopls");
     review.keys("enter");
     review.wait_until("it to fail", |r| matches!(status(r, "gopls"), Some(Status::Failed(e)) if e.contains("/nonexistent/gopls")));
@@ -182,11 +183,26 @@ fn clicking_an_install_command_copies_it() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
     open(&mut review, "section-servers");
+    // The repository has Rust files, so that is listed whether or not its server is installed.
+    assert!(review.bounds("server-row:rust").is_some());
     let servers = review::lsp::SERVERS;
-    let known = |r: &mut Review, key: &str| ["found", "missing"].iter().any(|s| r.bounds(&format!("server-{s}:{key}")).is_some());
-    review.wait_until("the programs to be looked for", |r| servers.iter().take(8).all(|s| known(r, s.key)));
-    // Whichever isn't installed here.
-    let Some(server) = servers.iter().take(8).find(|s| review.bounds(&format!("server-missing:{}", s.key)).is_some()) else { return };
+    // Those that aren't installed here are listed once asked for, after looking for all.
+    let mut done = false;
+    for _ in 0..500 {
+        done = review.bounds("servers-missing").is_some();
+        if done {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        review.advance(20);
+    }
+    if !done {
+        return; // all of them are
+    }
+    let missing = |r: &mut Review| servers.iter().find(|s| s.key != "rust" && r.bounds(&format!("server-missing:{}", s.key)).is_some());
+    assert!(missing(&mut review).is_none());
+    review.click("servers-missing");
+    let server = missing(&mut review).unwrap();
     review.click(&format!("server-missing:{}", server.key));
     let copied = review.cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some(server.install()));
