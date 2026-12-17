@@ -1894,8 +1894,8 @@ impl ReviewApp {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_none() {
             let this = cx.entity().downgrade();
-            let clone = self.clone_path.clone();
-            self.settings = Some(cx.new(|cx| Settings::new(this, clone, window, cx)));
+            let (clone, files) = (self.clone_path.clone(), self.repo_files.clone());
+            self.settings = Some(cx.new(|cx| Settings::new(this, clone, &files, window, cx)));
             cx.notify();
         }
     }

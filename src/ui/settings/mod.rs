@@ -45,8 +45,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// `clone` is the user's own clone of the repository under review.
-    pub fn new(app: WeakEntity<ReviewApp>, clone: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `clone` is the user's own clone of the repository under review, `files` what is in it.
+    pub fn new(app: WeakEntity<ReviewApp>, clone: PathBuf, files: &[String], window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -54,7 +54,7 @@ impl Settings {
             section: Section::General,
             general: cx.new(|cx| General::new(window, cx)),
             keyboard: cx.new(|_| Keyboard::new(focus.clone())),
-            servers: cx.new(|cx| Servers::new(clone, window, cx)),
+            servers: cx.new(|cx| Servers::new(clone, files, window, cx)),
             focus,
             scroll: ScrollHandle::new(),
         }

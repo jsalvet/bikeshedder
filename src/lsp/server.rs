@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
+/// Ends what is wrong with a path from the settings, for where they aren't in view.
+pub const SET_IN_SETTINGS: &str = ", set in Settings";
+
 /// The repository under review, as far as servers care.
 #[derive(Clone, Default)]
 pub struct Project {
@@ -363,6 +366,11 @@ impl Server {
         self.install
     }
 
+    /// Whether any of `files` is in its language.
+    pub fn serves_any(&self, files: &[String]) -> bool {
+        files.iter().any(|f| self.serves(f))
+    }
+
     fn serves(&self, path: &str) -> bool {
         self.extensions.contains(&extension(path))
     }
@@ -415,10 +423,20 @@ impl Server {
                     .output()
                     .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
         };
-        if let Some((path, source)) = self.env_path().or_else(|| Some((project.programs.get(self.key)?.clone(), "in the settings".into()))) {
+        let from_env = self.env_path().map(|(path, variable)| (path, format!(", set by {variable}")));
+        if let Some((path, source)) = from_env.or_else(|| Some((project.programs.get(self.key)?.clone(), SET_IN_SETTINGS.to_string()))) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);
-            return if runs(&path, program) { Ok((path, program)) } else { Err(format!("{} does not run ({source})", path.display())) };
+            let shown = crate::config::shorten(&path);
+            return if runs(&path, program) {
+                Ok((path, program))
+            } else if path.is_file() {
+                Err(format!("{shown} does not work as a language server for {}{source}", self.language))
+            } else if path.is_absolute() {
+                Err(format!("there is no program at {shown}{source}"))
+            } else {
+                Err(format!("“{shown}” is not a full path{source}"))
+            };
         }
         let found = self.programs.iter().find_map(|program| {
             let path = on_path(program.exe).chain((program.places)()).find(|path| runs(path, program))?;
@@ -598,6 +616,18 @@ fn modules(p: &Project, s: &Server, marker: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrong_path_says_what_is_wrong_with_it() {
+        let server = SERVERS.iter().find(|s| s.key == "kotlin").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("notes.txt");
+        std::fs::write(&text, "not a program").unwrap();
+        let error = |path: &str| server.look(dir.path(), Some(path.into())).unwrap_err();
+        assert_eq!(error("asd"), "“asd” is not a full path, set in Settings");
+        assert_eq!(error("/nonexistent/kotlin-lsp"), "there is no program at /nonexistent/kotlin-lsp, set in Settings");
+        assert_eq!(error(text.to_str().unwrap()), format!("{} does not work as a language server for Kotlin, set in Settings", text.display()));
+    }
 
     fn project(files: &[&str], changed: &[&str]) -> Project {
         let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
