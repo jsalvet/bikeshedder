@@ -100,35 +100,33 @@ pub struct Repo {
     pub worktree: PathBuf,
 }
 
-/// Find the local clone to work from, asking on the terminal before cloning.
-pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<PathBuf> {
+/// The local clone to work from, if there is one.
+pub fn find_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
     if let Some(root) = git::repo_root(cwd).and_then(|r| git::common_repo_root(&r).or(Some(r))) {
         if git::remote_for(&root, &target.host, &target.project).is_some() {
             Store::update(|s| {
                 s.clones.insert(target.project_key(), root.clone());
             });
-            return Ok(root);
+            return Some(root);
         }
     }
     if let Some(p) = Store::load().clones.get(&target.project_key()) {
         if p.exists() && git::remote_for(p, &target.host, &target.project).is_some() {
-            return Ok(p.clone());
+            return Some(p.clone());
         }
     }
-    let dest = util::data_dir().join("clones").join(target.host.replace(':', "_")).join(&target.project);
-    if dest.join(".git").exists() || dest.join("HEAD").exists() {
-        return Ok(dest);
-    }
-    eprint!(
-        "No local clone of {} found.\nClone it into {} (partial clone, file contents fetched on demand)? [Y/n] ",
-        target.project,
-        dest.display()
-    );
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    if answer.trim().eq_ignore_ascii_case("n") {
-        bail!("no local clone; run `bs` from inside a clone of {}", target.project);
-    }
+    let dest = clone_dest(target);
+    (dest.join(".git").exists() || dest.join("HEAD").exists()).then_some(dest)
+}
+
+/// Where a project without a local clone is cloned to.
+pub fn clone_dest(target: &Target) -> PathBuf {
+    util::data_dir().join("clones").join(target.host.replace(':', "_")).join(&target.project)
+}
+
+/// Clone the project, without the contents of its files.
+pub fn clone_project(target: &Target, forge: &dyn Forge) -> Result<PathBuf> {
+    let dest = clone_dest(target);
     let url = forge.clone_url()?;
     eprintln!("Cloning {url} …");
     git::clone_partial(&url, &dest)?;
@@ -136,6 +134,24 @@ pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<P
         s.clones.insert(target.project_key(), dest.clone());
     });
     Ok(dest)
+}
+
+/// Find the local clone to work from, asking on the terminal before cloning.
+pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<PathBuf> {
+    if let Some(clone) = find_clone(target, cwd) {
+        return Ok(clone);
+    }
+    eprint!(
+        "No local clone of {} found.\nClone it into {} (partial clone, file contents fetched on demand)? [Y/n] ",
+        target.project,
+        clone_dest(target).display()
+    );
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if answer.trim().eq_ignore_ascii_case("n") {
+        bail!("no local clone; run `bs` from inside a clone of {}", target.project);
+    }
+    clone_project(target, forge)
 }
 
 pub fn worktree_path(target: &Target) -> PathBuf {

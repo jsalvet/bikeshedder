@@ -1,22 +1,24 @@
 use anyhow::{Context as _, Result, anyhow};
 use bikeshedder::cli::{self, Arg, Target};
 use bikeshedder::ui::app::ReviewApp;
-use bikeshedder::{forge, git, session, util};
+use bikeshedder::ui::reviews::ReviewPicker;
+use bikeshedder::{forge, git, instance, session, util};
 use gpui::*;
 use gpui_component::Root;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-const USAGE: &str = "usage: bs <MR/PR number | URL>
+const USAGE: &str = "usage: bs                   list the MRs and PRs waiting for your review, yours or all
+       bs <MR/PR number | URL>
        bs --cleanup         remove worktrees of merged or closed MRs
        bs --local <base>..<head>
                             review a local commit range offline (comments stay local)
        bs --keys            print the keyboard shortcuts, as a file to change them with
        bs --version         print the version
 
-Run with a number from inside a clone of the project, or with a GitLab MR /
-GitHub PR URL from anywhere. Uses your existing `glab` / `gh` login.";
+Run without arguments to pick a review from a list, with a number from inside a
+clone of the project, or with a GitLab MR / GitHub PR URL from anywhere. Uses
+your existing `glab` / `gh` login.";
 
 /// Host name `--local` reviews are keyed under (also the first part of their worktree path).
 const LOCAL_HOST: &str = "local";
@@ -32,7 +34,7 @@ fn main() {
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None | Some("-h") | Some("--help") => {
+        Some("-h") | Some("--help") => {
             println!("{USAGE}");
             return Ok(());
         }
@@ -52,7 +54,11 @@ fn run() -> Result<()> {
         _ => {}
     }
     let cwd = std::env::current_dir()?;
-    if args[0] == "--local" {
+    let Some(arg) = args.first() else {
+        launch(|cx| open_picker(cwd, cx));
+        return Ok(());
+    };
+    if arg == "--local" {
         let range = args.get(1).ok_or_else(|| anyhow!("usage: bs --local <base>..<head>"))?;
         let (base, head) = range.split_once("..").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((range.clone(), "HEAD".into()));
         let head = if head.is_empty() { "HEAD".to_string() } else { head };
@@ -61,29 +67,26 @@ fn run() -> Result<()> {
         let name = main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
         let number = u64::from_str_radix(&util::short_hash(&format!("{}:{range}", main.display()))[..6], 16).unwrap_or(0);
         let target = Target { kind: cli::ForgeKind::GitLab, host: LOCAL_HOST.into(), project: name, number };
-        let forge: std::sync::Arc<dyn forge::Forge> = std::sync::Arc::new(forge::local::LocalForge::new(target.clone(), main.clone(), base, head));
-        launch(target, forge, main, None, PathBuf::new());
+        let forge = Arc::new(forge::local::LocalForge::new(target.clone(), main.clone(), base, head));
+        launch(|cx| open_first_review(target, forge, main, None, cx));
         return Ok(());
     }
-    let target = match cli::parse_arg(&args[0])? {
+    let target = match cli::parse_arg(arg)? {
         Arg::Url(t) => t,
         Arg::Number(n) => target_from_repo(&cwd, n)?,
     };
 
     // One window per MR: if it is already open, focus it instead.
-    let sock = util::data_dir().join("sockets").join(format!("{}.sock", util::short_hash(&target.key())));
-    if let Ok(mut s) = UnixStream::connect(&sock) {
-        let _ = s.write_all(b"focus\n");
+    let address = instance::address(&target.key());
+    if instance::focus(&address) {
         eprintln!("{} is already open; focused its window.", target.key());
         return Ok(());
     }
-    let _ = std::fs::remove_file(&sock);
-    std::fs::create_dir_all(sock.parent().unwrap())?;
-    let listener = UnixListener::bind(&sock).ok();
+    let listener = instance::Listener::bind(&address).ok();
 
     let forge = forge::connect(&target);
     let clone = session::resolve_clone(&target, &cwd, forge.as_ref())?;
-    launch(target, forge, clone, listener, sock);
+    launch(|cx| open_first_review(target, forge, clone, listener, cx));
     Ok(())
 }
 
@@ -116,7 +119,8 @@ fn set_dock_icon() {
     unsafe { objc2_app_kit::NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
-fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<UnixListener>, sock: PathBuf) {
+/// Run the app, whose first window `open` opens.
+fn launch(open: impl FnOnce(&mut App) + 'static) {
     let headless = headless();
     let mut app = gpui_platform::application().with_assets(bikeshedder::ui::icons::Assets);
     if headless {
@@ -126,71 +130,12 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         bikeshedder::ui::init(cx);
-        let title = format!("{} {} — Bikeshedder", target.project.rsplit('/').next().unwrap_or(&target.project), target.label());
-        let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // Claude-desktop-style chrome: content runs under a transparent title bar, the
-            // traffic lights sit in the sidebar's top strip, and the window background is a
-            // blur of what's behind it, which the translucent sidebar lets through.
-            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(16.))) }),
-            show: !headless,
-            focus: !headless,
-            window_background: WindowBackgroundAppearance::Blurred,
-            // The header and sidebar strip move the window themselves (`ReviewApp::window_drag`),
-            // so AppKit doesn't delay clicks on header buttons to detect title bar double-clicks.
-            app_owns_titlebar_drag: true,
-            ..Default::default()
-        };
-        // gpui 0.3 opens windows asynchronously: everything that needs the
-        // handle runs once the open task resolves.
-        let open = cx.open_window(opts, move |window, cx| {
-            bikeshedder::ui::sync_theme(window, cx);
-            let view = cx.new(|cx| ReviewApp::new(target.clone(), forge.clone(), clone.clone(), window, cx));
-            cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
-        });
+        open(cx);
         if !headless {
             #[cfg(target_os = "macos")]
             set_dock_icon();
             cx.activate(true);
         }
-        cx.spawn(async move |cx| {
-            let window = open.await.expect("failed to open window");
-            #[cfg(feature = "dev")]
-            {
-                let _ = cx.update(|cx| {
-                    let app = window.update(cx, |root, _, _| root.view().clone().downcast::<ReviewApp>().ok().map(|e| e.downgrade())).ok().flatten();
-                    if let Some(app) = app {
-                        bikeshedder::ui::dev::run_script(window.into(), app, cx);
-                    }
-                });
-            }
-
-            // Focus requests from later `bs` invocations for the same MR.
-            if let Some(listener) = listener {
-                let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-                std::thread::spawn(move || {
-                    for stream in listener.incoming().flatten() {
-                        let mut line = String::new();
-                        let _ = BufReader::new(stream).read_line(&mut line);
-                        let _ = tx.unbounded_send(());
-                    }
-                });
-                use futures::StreamExt as _;
-                while rx.next().await.is_some() {
-                    let _ = cx.update(|cx| {
-                        cx.activate(true);
-                        let _ = window.update(cx, |_, window, _| window.activate_window());
-                    });
-                }
-            }
-        })
-        .detach();
-        cx.on_app_quit(move |_| {
-            let _ = std::fs::remove_file(&sock);
-            async {}
-        })
-        .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -198,6 +143,121 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
         })
         .detach();
     });
+}
+
+fn window_options(title: String, size: Size<Pixels>, cx: &mut App) -> WindowOptions {
+    let headless = headless();
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+        // Claude-desktop-style chrome: content runs under a transparent title bar, and the
+        // traffic lights sit in the top strip.
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(16.))) }),
+        show: !headless,
+        focus: !headless,
+        // The top strips move the window themselves (`WindowDrag`), so AppKit doesn't delay
+        // clicks on header buttons to detect title bar double-clicks.
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
+}
+
+/// Open the window that lists reviews to pick one from.
+fn open_picker(cwd: PathBuf, cx: &mut App) {
+    let opts = window_options("Bikeshedder".into(), size(px(720.), px(520.)), cx);
+    let open = cx.open_window(opts, move |window, cx| {
+        bikeshedder::ui::sync_theme(window, cx);
+        let view = cx.new(|cx| {
+            let picker: WeakEntity<ReviewPicker> = cx.entity().downgrade();
+            let open = move |target: Target, forge, clone, window: &mut Window, cx: &mut App| {
+                let listener = instance::Listener::bind(&instance::address(&target.key())).ok();
+                let review = open_review(target, forge, clone, listener, cx);
+                let (this, picker) = (window.window_handle(), picker.clone());
+                cx.spawn(async move |cx| match review.await {
+                    // Only now: the app quits with its last window.
+                    Ok(_) => {
+                        let _ = this.update(cx, |_, window, _| window.remove_window());
+                    }
+                    Err(e) => {
+                        let _ = picker.update(cx, |p, cx| p.open_failed(format!("Could not open a window: {e:#}"), cx));
+                    }
+                })
+                .detach();
+            };
+            ReviewPicker::new(Arc::new(forge::listing::Cli), cwd, std::rc::Rc::new(open), window, cx)
+        });
+        cx.new(|cx| Root::new(view, window, cx))
+    });
+    cx.spawn(async move |_cx| {
+        let _window = open.await.expect("failed to open window");
+        // Script commands for a review do nothing here.
+        #[cfg(feature = "dev")]
+        _cx.update(|cx| bikeshedder::ui::dev::run_script(_window.into(), WeakEntity::new_invalid(), cx));
+    })
+    .detach();
+}
+
+/// Open the review that `bs` was run for.
+fn open_first_review(target: Target, forge: Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<instance::Listener>, cx: &mut App) {
+    let review = open_review(target, forge, clone, listener, cx);
+    cx.spawn(async move |_| review.await.expect("failed to open window")).detach();
+}
+
+/// Open a review's window. Later runs of `bs` for the same review reach it through `listener`.
+fn open_review(target: Target, forge: Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<instance::Listener>, cx: &mut App) -> Task<Result<()>> {
+    let title = format!("{} {} — Bikeshedder", target.project.rsplit('/').next().unwrap_or(&target.project), target.label());
+    let address = instance::address(&target.key());
+    let opts = WindowOptions {
+        // A blur of what's behind the window, which the translucent sidebar lets through.
+        window_background: WindowBackgroundAppearance::Blurred,
+        ..window_options(title, size(px(1440.), px(920.)), cx)
+    };
+    // gpui 0.3 opens windows asynchronously: everything that needs the
+    // handle runs once the open task resolves.
+    let open = cx.open_window(opts, move |window, cx| {
+        bikeshedder::ui::sync_theme(window, cx);
+        let view = cx.new(|cx| ReviewApp::new(target, forge, clone, window, cx));
+        cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
+    });
+    if listener.is_some() {
+        cx.on_app_quit(move |_| {
+            let _ = std::fs::remove_file(&address);
+            async {}
+        })
+        .detach();
+    }
+    cx.spawn(async move |cx| {
+        let window = open.await?;
+        #[cfg(feature = "dev")]
+        {
+            let _ = cx.update(|cx| {
+                let app = window.update(cx, |root, _, _| root.view().clone().downcast::<ReviewApp>().ok().map(|e| e.downgrade())).ok().flatten();
+                if let Some(app) = app {
+                    bikeshedder::ui::dev::run_script(window.into(), app, cx);
+                }
+            });
+        }
+
+        // Focus requests from later `bs` invocations for the same MR.
+        if let Some(listener) = listener {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+            std::thread::spawn(move || {
+                listener.listen(|| {
+                    let _ = tx.unbounded_send(());
+                })
+            });
+            cx.spawn(async move |cx| {
+                use futures::StreamExt as _;
+                while rx.next().await.is_some() {
+                    let _ = cx.update(|cx| {
+                        cx.activate(true);
+                        let _ = window.update(cx, |_, window, _| window.activate_window());
+                    });
+                }
+            })
+            .detach();
+        }
+        Ok(())
+    })
 }
 
 /// Remove worktrees whose MR is merged or closed.

@@ -7,7 +7,7 @@ use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
 use super::settings::Settings;
 use super::sidebar::Sidebar;
-use super::window_controls::{Side, window_controls};
+use super::window_controls::{Side, TRAFFIC_LIGHTS_INSET, WindowDrag, window_controls};
 use super::*;
 use crate::classify::Level;
 use crate::cli::Target;
@@ -145,8 +145,7 @@ pub struct ReviewApp {
     pub panel_height: Pixels,
     /// While dragging the panel's edge: where the drag started and the height then.
     panel_resizing: Option<(Pixels, Pixels)>,
-    /// A left press on the window-drag area that has not moved yet.
-    drag_armed: bool,
+    drag: WindowDrag,
     picker: Option<Entity<Picker>>,
     settings: Option<Entity<Settings>>,
     finish: Option<Entity<FinishReviewModal>>,
@@ -253,7 +252,7 @@ impl ReviewApp {
             sidebar_resizing: false,
             panel_height: Store::load().panel_height.map(px).unwrap_or(PANEL_HEIGHT).max(PANEL_MIN),
             panel_resizing: None,
-            drag_armed: false,
+            drag: WindowDrag::default(),
             picker: None,
             settings: None,
             finish: None,
@@ -2005,7 +2004,7 @@ impl ReviewApp {
         let left_controls = if self.sidebar_open { None } else { window_controls(Side::Left, window, cx) };
         let right_controls = window_controls(Side::Right, window, cx);
         let Some(snap) = self.snap.clone() else {
-            return self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
+            return self.drag.area(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border))
                 .children(left_controls)
                 .child(div().flex_1().text_color(p.muted).child(format!("{} {}", self.target.project, self.target.label())))
                 .children(right_controls)
@@ -2026,7 +2025,7 @@ impl ReviewApp {
         let mode = self.mode;
         let web_url = info.web_url.clone();
 
-        self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
+        self.drag.area(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border))
             .children(left_controls)
             .child(
                 h_flex()
@@ -2405,7 +2404,7 @@ impl ReviewApp {
             .bg(p.glass)
             .border_r_1()
             .border_color(p.border)
-            .child(self.window_drag(h_flex().h(px(44.)).flex_none().w_full().px_4(), cx).children(window_controls(Side::Left, window, cx)))
+            .child(self.drag.area(h_flex().h(px(44.)).flex_none().w_full().px_4()).children(window_controls(Side::Left, window, cx)))
             .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
             .child(
                 // Drag the edge to resize; double-click it for the default width.
@@ -2474,37 +2473,6 @@ impl ReviewApp {
         let width = f32::from(self.sidebar_width);
         Store::update(|s| s.sidebar_width = Some(width));
         cx.notify();
-    }
-
-    /// Makes `el` move the window when dragged and zoom it on double-click, like a title bar.
-    /// Controls inside it (buttons) prevent the default on mouse down and keep their clicks.
-    fn window_drag<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|app, ev: &MouseDownEvent, window, _| {
-                app.drag_armed = false;
-                if window.default_prevented() {
-                    return;
-                }
-                if ev.click_count == 2 {
-                    if cfg!(target_os = "macos") {
-                        window.titlebar_double_click();
-                    } else {
-                        window.zoom_window();
-                    }
-                } else {
-                    app.drag_armed = true;
-                }
-            }),
-        )
-        .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag_armed = false))
-        .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, _| {
-            if ev.pressed_button != Some(MouseButton::Left) {
-                app.drag_armed = false;
-            } else if std::mem::take(&mut app.drag_armed) {
-                window.start_window_move();
-            }
-        }))
     }
 }
 
@@ -2581,9 +2549,6 @@ const SIDEBAR_MIN: Pixels = px(180.);
 const SIDEBAR_MAX: Pixels = px(720.);
 const PANEL_HEIGHT: Pixels = px(260.);
 const PANEL_MIN: Pixels = px(120.);
-
-/// Left padding that clears the macOS traffic lights (see `traffic_light_position` in main.rs).
-const TRAFFIC_LIGHTS_INSET: Pixels = px(84.);
 
 pub fn shorten_external(p: &Path) -> String {
     let s = p.to_string_lossy();

@@ -10,6 +10,8 @@ From the project directory, open a review by number.
 bs 128
 ```
 
+Or run `bs` alone to pick one from a list, starting with those waiting for your review.
+
 [Install](#install) · [Try it locally](#try-it-locally) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## Features
@@ -161,6 +163,27 @@ bs --local HEAD~1..HEAD
 ```
 
 To review a whole branch, use `bs --local main..my-branch` with your own branch names.
+
+### Pick a review
+
+Run `bs` without arguments to list open pull requests and merge requests, on every GitHub
+and GitLab host you are signed in to.
+
+```sh
+bs
+```
+
+| List | Shows | Shortcut |
+| --- | --- | --- |
+| For review | Those waiting for your review, or that of your GitHub teams | ⌘1 |
+| Mine | Those you opened | ⌘2 |
+| All | Those in your projects, and in the one of the clone you are in | ⌘3 |
+
+Type to filter by title, project, number or author, then press Enter or click to open one.
+Inside a clone, its own project comes first. Press ⌘R to look again and Esc to close.
+
+Reviews you have given leave **For review** until someone asks you again. The lists have a
+limit, such as the newest 100 from each host, and say so when there are more.
 
 ### Open a shared review
 

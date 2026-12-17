@@ -6,6 +6,7 @@ pub mod forge;
 pub mod generated;
 pub mod git;
 pub mod highlight;
+pub mod instance;
 pub mod lsp;
 pub mod search;
 pub mod session;
