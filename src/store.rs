@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Store {
-    /// project key (host/path) -> local clone path
+    /// project key (host/path) -> local clone path. These are the user's projects, which the
+    /// settings list (see `projects`).
     #[serde(default)]
     pub clones: HashMap<String, PathBuf>,
     /// MR key -> per-MR state
@@ -62,7 +63,7 @@ pub struct MrState {
     pub reviewed: Option<(String, DateTime<Utc>)>,
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     crate::util::data_dir().join("state.json")
 }
 
