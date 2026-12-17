@@ -57,7 +57,8 @@ edits visible.
 search. Where the server finds nothing, or there is none, the first two search the repository
 for the word instead.
 
-It needs the language's server, from your `PATH` or its usual folder:
+It needs the language's server, from your `PATH` or its usual folder. Where the command below is
+for macOS only, **Settings** › **Language servers** shows what to do on Windows:
 
 | Language | Server | Install | The repository needs |
 | --- | --- | --- | --- |
@@ -82,6 +83,7 @@ missing JDK. A server that crashes starts again the next time you use it.
 - **Dependencies:** TypeScript, JavaScript, Python and PHP use the packages installed in
   your clone: `node_modules`, `vendor`, and a virtual environment in `.venv`, `venv` or
   `env`. If the change updates dependencies, you see the versions you have installed.
+  On Windows, `node_modules` and `vendor` need Developer Mode, which lets the app create links.
 - **C, C++ and Objective-C:** if `compile_commands.json` isn't committed, the app uses the
   one in your clone or a folder right inside it, such as `build/`. Without one, Swift's
   server takes over in repositories with a `Package.swift`.
@@ -138,6 +140,12 @@ On macOS or Linux, you can also build it with Cargo. On Debian or Ubuntu, first 
 ```sh
 cargo install bikeshedder --locked
 ```
+
+On Windows 10 or 11, download `bikeshedder-<version>-x86_64-pc-windows-msvc.zip` from the
+[latest release](https://github.com/jsalvet/bikeshedder/releases/latest) and put `bs.exe` in a folder
+on your `PATH`. To build it with the same Cargo command instead, first install the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+**Desktop development with C++**.
 
 To build from a checkout of this repository, run `cargo install --path . --locked`.
 You’ll need Git to use the app.
@@ -200,7 +208,8 @@ For GitLab, the app remembers it locally.
 <summary><strong>Worktrees and cleanup</strong></summary>
 
 Reopening a review reuses its worktree and build outputs. On macOS, the worktrees
-live under `~/Library/Application Support/bikeshedder/worktrees/`.
+live under `~/Library/Application Support/bikeshedder/worktrees/`. On Windows, they live under
+`%LOCALAPPDATA%\bikeshedder\worktrees\`.
 
 Run `bs --cleanup` to remove worktrees for merged or closed requests.
 It keeps local reviews and lists their paths.
@@ -246,6 +255,9 @@ The languages are `rust`, `go`, `typescript`, `python`, `c`, `swift`, `csharp`, 
 `kotlin`, `ruby`, `php` and `dart`. The variables under **Language support** go before the
 paths here.
 
+On Windows, `~` is your user folder, such as `C:\Users\you`. Put paths with backslashes in
+single quotes: `path = 'C:\tools\ty.exe'`.
+
 </details>
 
 ## Keyboard shortcuts
@@ -253,7 +265,7 @@ paths here.
 <details>
 <summary><strong>Navigation, search and review controls</strong></summary>
 
-These are the macOS keys. On Linux, use Ctrl for ⌘ and ⌃, Alt for ⌥ and Shift for ⇧.
+These are the macOS keys. On Linux and Windows, use Ctrl for ⌘ and ⌃, Alt for ⌥ and Shift for ⇧.
 To go back and forward there, use Alt+← / Alt+→ as in browsers, or Ctrl+Alt+- / Ctrl+Shift+- as in VS Code.
 To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 for the next and previous match.
 

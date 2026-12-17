@@ -130,7 +130,7 @@ fn the_window_buttons_show_where_the_desktop_leaves_them_to_the_app() {
         r.settle();
     };
     decorate(&mut review, gpui::Decorations::Server);
-    assert!(review.bounds("window-close").is_none(), "the desktop draws its own");
+    assert_eq!(review.bounds("window-close").is_some(), cfg!(windows), "other desktops draw their own");
 
     decorate(&mut review, gpui::Decorations::Client { tiling: gpui::Tiling::default() });
     let (close, finish) = (review.bounds("window-close").unwrap(), review.bounds("finish").unwrap());

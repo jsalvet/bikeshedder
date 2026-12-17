@@ -1,24 +1,26 @@
 //! Thin wrappers around the `git` CLI. All functions block; call them off the UI thread.
 
-use crate::util::{run, run_bytes, run_env, run_output};
+use crate::util::{native, run, run_bytes, run_env, run_output};
 use anyhow::{Context as _, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
-    run("git", args, Some(repo))
+    // Git for Windows refuses paths over 260 characters unless told otherwise.
+    let long_paths: &[&str] = if cfg!(windows) { &["-c", "core.longpaths=true"] } else { &[] };
+    run("git", long_paths.iter().chain(args), Some(repo))
 }
 
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     run("git", ["rev-parse", "--show-toplevel"], Some(dir))
         .ok()
-        .map(|s| PathBuf::from(s.trim()))
+        .map(|s| native(s.trim()))
 }
 
 /// The main repository (not a worktree) that `dir` belongs to.
 pub fn common_repo_root(dir: &Path) -> Option<PathBuf> {
     let common = run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], Some(dir)).ok()?;
-    let common = PathBuf::from(common.trim());
+    let common = native(common.trim());
     if common.file_name().is_some_and(|n| n == ".git") {
         common.parent().map(Path::to_path_buf)
     } else {

@@ -43,7 +43,7 @@ jobs:
             exit 1
           fi
 
-  test-linux:
+  test-linux-windows:
     if: github.ref_type == 'tag'
     needs: version
     uses: ./.github/workflows/test.yml
@@ -70,13 +70,19 @@ jobs:
           - { target: aarch64-apple-darwin, os: macos-latest }
           - { target: x86_64-apple-darwin, os: macos-latest }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
       # Keeps function names for crash reports.
       CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      # Runs without the Visual C++ Redistributable.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
 
@@ -100,18 +106,26 @@ jobs:
         run: |
           name="bikeshedder-$VERSION-$TARGET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/bs" LICENSE README.md "dist/$name"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/bs.exe" LICENSE README.md "dist/$name"
+            # No folder in it: Windows makes one when it extracts a zip.
+            (cd "dist/$name" && 7z a "../$name.zip" *)
+          else
+            cp "target/$TARGET/release/bs" LICENSE README.md "dist/$name"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
 
   crates-io:
     if: github.ref_type == 'tag'
-    needs: [version, test-linux, test-macos, build]
+    needs: [version, test-linux-windows, test-macos, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -157,7 +171,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Bikeshedder ${GITHUB_REF_NAME#v}"
 
   homebrew:

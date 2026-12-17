@@ -15,7 +15,7 @@ pub fn read(path: &Path) -> std::io::Result<String> {
 /// Change a TOML file, keeping what else is in it. `change` also gets the text as it is now.
 pub fn edit(path: &Path, change: impl FnOnce(&str, &mut DocumentMut)) -> Result<()> {
     // Follow a link, such as into a folder of dotfiles, rather than replace it.
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = crate::util::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let text = read(&path).with_context(|| format!("reading {}", path.display()))?;
     let mut doc: DocumentMut = text.parse().with_context(|| format!("{} has a mistake in it. Fix it there first", path.display()))?;
     change(&text, &mut doc);
@@ -47,7 +47,8 @@ pub fn table<'a>(parent: &'a mut dyn TableLike, name: &str) -> &'a mut dyn Table
 
 /// A path as the user writes it, where `~` is their home folder.
 pub fn expand(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), dirs::home_dir()) {
+    let inner = path.strip_prefix("~/").or_else(|| path.strip_prefix(r"~\").filter(|_| cfg!(windows)));
+    match (inner, dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => path.into(),
     }
@@ -56,5 +57,19 @@ pub fn expand(path: &str) -> PathBuf {
 /// A path as people write it, with `~` for their home folder.
 pub fn shorten(path: &Path) -> String {
     let rest = dirs::home_dir().and_then(|h| Some(path.strip_prefix(h).ok()?.display().to_string()));
-    rest.map_or_else(|| path.display().to_string(), |rest| format!("~/{rest}"))
+    rest.map_or_else(|| path.display().to_string(), |rest| format!("~{}{rest}", std::path::MAIN_SEPARATOR))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_is_a_tilde() {
+        let path = dirs::home_dir().unwrap().join("bin").join("ty");
+        assert_eq!(shorten(&path), if cfg!(windows) { r"~\bin\ty" } else { "~/bin/ty" });
+        assert_eq!(expand(&shorten(&path)), path);
+        assert_eq!(expand("~/bin/ty"), path);
+        assert_eq!(expand("~other/ty"), Path::new("~other/ty"));
+    }
 }

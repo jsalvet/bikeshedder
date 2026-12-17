@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result, bail};
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Run a command and return its stdout as a String. Fails with stderr on non-zero exit.
@@ -93,20 +93,47 @@ fn spawn_and_wait(program: &str, cmd: &mut Command, stdin: Option<&[u8]>) -> Res
 }
 
 /// Directory for the tool's persistent data (worktrees, state, sockets).
-pub fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("BIKESHEDDER_DATA_DIR") {
         return dir.into();
     }
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("bikeshedder")
+    // On Windows, not the folder that roams between machines: worktrees are large.
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("bikeshedder")
+}
+
+/// `path` the way Git and diffs spell paths, with `/` on Windows too.
+pub fn slashes(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() }
+}
+
+/// A path that Git printed, the way the system spells it.
+pub fn native(path: &str) -> PathBuf {
+    if cfg!(windows) { Path::new(path).components().collect() } else { path.into() }
+}
+
+/// Like `Path::canonicalize`, but never with the `\\?\` that Windows puts in front: other programs
+/// don't expect it, and such a path is inside no ordinary one.
+pub fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    Ok(if cfg!(windows) { without_verbatim(&real.to_string_lossy()).into() } else { real })
+}
+
+fn without_verbatim(path: &str) -> String {
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.starts_with(r"UNC\") => format!(r"\\{}", &rest[4..]),
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+        _ => path.to_string(),
+    }
 }
 
 /// Directory for the files the user writes to configure the tool.
-pub fn config_dir() -> std::path::PathBuf {
+pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("BIKESHEDDER_CONFIG_DIR") {
         return dir.into();
     }
     // `~/.config` on macOS too, where people keep the configuration of their command-line tools.
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     base.or_else(|| dirs::home_dir().map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("bikeshedder")
 }
 
@@ -126,5 +153,18 @@ pub fn human_time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
         3600..=86399 => format!("{} h ago", secs / 3600),
         86400..=2_591_999 => format!("{} d ago", secs / 86400),
         _ => t.format("%Y-%m-%d").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verbatim_paths() {
+        assert_eq!(without_verbatim(r"\\?\C:\a\b"), r"C:\a\b");
+        assert_eq!(without_verbatim(r"\\?\UNC\server\share\a"), r"\\server\share\a");
+        assert_eq!(without_verbatim(r"\\?\Volume{1}\a"), r"\\?\Volume{1}\a", "has no other name");
+        assert_eq!(without_verbatim(r"C:\a"), r"C:\a");
     }
 }

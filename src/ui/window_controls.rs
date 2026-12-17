@@ -1,7 +1,9 @@
 //! The window's minimize, maximize and close buttons, for desktops that leave them to the
-//! app, such as GNOME on Wayland. macOS and other Linux desktops draw their own.
+//! app: GNOME on Wayland, for one, and Windows, where the app draws the title bar. macOS and
+//! other Linux desktops draw their own.
 
 use super::icons;
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{ActiveTheme as _, h_flex};
 
@@ -14,7 +16,8 @@ pub enum Side {
 
 /// The buttons for one end of the title bar, or `None` if there are none to draw there.
 pub fn window_controls(side: Side, window: &Window, cx: &App) -> Option<AnyElement> {
-    if !matches!(window.window_decorations(), Decorations::Client { .. }) {
+    let ours = if cfg!(windows) { !window.is_fullscreen() } else { matches!(window.window_decorations(), Decorations::Client { .. }) };
+    if !ours {
         return None;
     }
     let layout = cx.button_layout().unwrap_or(WindowButtonLayout {
@@ -53,6 +56,22 @@ fn button(button: WindowButton, maximized: bool, cx: &App) -> impl IntoElement {
         .rounded_md()
         .hover(|s| s.bg(if close { danger.opacity(0.25) } else { p.hover }))
         .child(icons::icon(icon, p.fg, px(14.)))
+        .map(|b| if cfg!(windows) { native(button, b) } else { clickable(button, b) })
+}
+
+/// Windows handles the buttons itself, where told that there is one. That makes it offer its
+/// layouts over the maximize button.
+fn native(button: WindowButton, el: Stateful<Div>) -> Stateful<Div> {
+    // Not the title bar underneath.
+    el.occlude().window_control_area(match button {
+        WindowButton::Minimize => WindowControlArea::Min,
+        WindowButton::Maximize => WindowControlArea::Max,
+        WindowButton::Close => WindowControlArea::Close,
+    })
+}
+
+fn clickable(button: WindowButton, el: Stateful<Div>) -> Stateful<Div> {
+    el
         // Not a drag of the title bar underneath.
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();

@@ -1,11 +1,9 @@
 use anyhow::{Context as _, Result, anyhow};
 use bikeshedder::cli::{self, Arg, Target};
 use bikeshedder::ui::app::ReviewApp;
-use bikeshedder::{forge, git, session, util};
+use bikeshedder::{forge, git, instance, session, util};
 use gpui::*;
 use gpui_component::Root;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 
 const USAGE: &str = "usage: bs <MR/PR number | URL>
@@ -22,7 +20,8 @@ GitHub PR URL from anywhere. Uses your existing `glab` / `gh` login.";
 const LOCAL_HOST: &str = "local";
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // gpui warns about each font that isn't installed, which is how we find out which ones are.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
     if let Err(e) = run() {
         eprintln!("bs: {e:#}");
         std::process::exit(1);
@@ -71,19 +70,17 @@ fn run() -> Result<()> {
     };
 
     // One window per MR: if it is already open, focus it instead.
-    let sock = util::data_dir().join("sockets").join(format!("{}.sock", util::short_hash(&target.key())));
-    if let Ok(mut s) = UnixStream::connect(&sock) {
-        let _ = s.write_all(b"focus\n");
+    let address = instance::address(&target.key());
+    if instance::focus(&address) {
         eprintln!("{} is already open; focused its window.", target.key());
         return Ok(());
     }
-    let _ = std::fs::remove_file(&sock);
-    std::fs::create_dir_all(sock.parent().unwrap())?;
-    let listener = UnixListener::bind(&sock).ok();
+    std::fs::create_dir_all(address.parent().unwrap())?;
+    let listener = instance::Listener::bind(&address).ok();
 
     let forge = forge::connect(&target);
     let clone = session::resolve_clone(&target, &cwd, forge.as_ref())?;
-    launch(target, forge, clone, listener, sock);
+    launch(target, forge, clone, listener, address);
     Ok(())
 }
 
@@ -116,7 +113,7 @@ fn set_dock_icon() {
     unsafe { objc2_app_kit::NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
-fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<UnixListener>, sock: PathBuf) {
+fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<instance::Listener>, address: PathBuf) {
     let headless = headless();
     let mut app = gpui_platform::application().with_assets(bikeshedder::ui::icons::Assets);
     if headless {
@@ -155,7 +152,14 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
             cx.activate(true);
         }
         cx.spawn(async move |cx| {
-            let window = open.await.expect("failed to open window");
+            let window = match open.await {
+                Ok(window) => window,
+                Err(e) => {
+                    // Such as over SSH, where there is no desktop to show it on.
+                    eprintln!("bs: could not open a window: {e:#}");
+                    std::process::exit(1);
+                }
+            };
             #[cfg(feature = "dev")]
             {
                 let _ = cx.update(|cx| {
@@ -170,11 +174,9 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
             if let Some(listener) = listener {
                 let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
                 std::thread::spawn(move || {
-                    for stream in listener.incoming().flatten() {
-                        let mut line = String::new();
-                        let _ = BufReader::new(stream).read_line(&mut line);
+                    listener.listen(|| {
                         let _ = tx.unbounded_send(());
-                    }
+                    })
                 });
                 use futures::StreamExt as _;
                 while rx.next().await.is_some() {
@@ -187,7 +189,7 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
         })
         .detach();
         cx.on_app_quit(move |_| {
-            let _ = std::fs::remove_file(&sock);
+            let _ = std::fs::remove_file(&address);
             async {}
         })
         .detach();
@@ -208,7 +210,7 @@ fn cleanup() -> Result<()> {
     let mut dirs = vec![];
     collect_worktrees(&root, &mut dirs);
     for dir in dirs {
-        let rel = dir.strip_prefix(&root).unwrap_or(&dir).to_string_lossy().into_owned();
+        let rel = util::slashes(dir.strip_prefix(&root).unwrap_or(&dir));
         let mut parts: Vec<&str> = rel.split('/').collect();
         let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else { continue };
         if parts.len() < 2 {

@@ -65,7 +65,7 @@ fn a_font_is_chosen_from_those_installed() {
     let mut review = Review::open(&repo, "main", "feature");
     let font = |review: &Review| review.cx.read(|cx| cx.theme().mono_font_family.to_string());
     let before = font(&review);
-    let wanted = if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
+    let wanted = if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "DejaVu Sans Mono" };
     if !review.cx.read(|cx| bikeshedder::ui::font_installed(wanted, cx)) {
         return;
     }
@@ -86,7 +86,7 @@ fn a_font_is_chosen_from_those_installed() {
     assert_eq!(font(&review), before);
 
     // Those that aren't monospaced are there, too.
-    let other = if cfg!(target_os = "macos") { "Georgia" } else { "DejaVu Serif" };
+    let other = if cfg!(any(target_os = "macos", windows)) { "Georgia" } else { "DejaVu Serif" };
     if review.cx.read(|cx| bikeshedder::ui::font_installed(other, cx)) {
         review.click("code-font");
         review.type_text(other);

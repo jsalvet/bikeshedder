@@ -1522,7 +1522,7 @@ impl CodeView {
         if let Some(app) = app {
             let hl = if l.file == usize::MAX {
                 match &self.kind {
-                    ViewKind::File(abs) => app.highlights_for("fs", &abs.to_string_lossy()).and_then(|h| l.new.and_then(|n| h.get(n as usize - 1).cloned())),
+                    ViewKind::File(abs) => app.highlights_for("fs", &crate::util::slashes(abs)).and_then(|h| l.new.and_then(|n| h.get(n as usize - 1).cloned())),
                     _ => None,
                 }
             } else {

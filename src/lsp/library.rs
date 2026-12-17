@@ -30,7 +30,12 @@ fn name(uri: &str) -> PathBuf {
     let extension = Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
     // What a class file reads as.
     let file = if extension == "class" { format!("{}.java", file.trim_end_matches(".class")) } else { file.to_string() };
-    folders.iter().rev().take(2).rev().collect::<PathBuf>().join(file)
+    folders.iter().rev().take(2).rev().copied().chain([&*file]).map(file_name).collect()
+}
+
+/// `name` without what Windows doesn't allow in one.
+fn file_name(name: &str) -> String {
+    if cfg!(windows) { name.replace(['<', '>', ':', '"', '|', '?', '*', '\\'], "_") } else { name.to_string() }
 }
 
 #[cfg(test)]
@@ -43,6 +48,6 @@ mod tests {
         assert_eq!(name("jar:///m2/kotlin-stdlib.jar!/kotlin/io/Console.kt"), Path::new("kotlin/io/Console.kt"));
         assert_eq!(name("jrt:///jdk!/java.base/java/lang/String.class"), Path::new("java/lang/String.java"));
         assert_eq!(name("jar:///a.jar!/../../etc/x.kt"), Path::new("etc/x.kt"), "stays in its folder");
-        assert_eq!(name("x:"), Path::new("x:"));
+        assert_eq!(name("x:"), Path::new(if cfg!(windows) { "x_" } else { "x:" }));
     }
 }

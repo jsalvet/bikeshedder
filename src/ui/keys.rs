@@ -8,7 +8,13 @@ use std::path::PathBuf;
 use toml::{Table, Value};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-const HOST: OperatingSystem = if cfg!(target_os = "macos") { OperatingSystem::Mac } else { OperatingSystem::Linux };
+const HOST: OperatingSystem = if cfg!(target_os = "macos") {
+    OperatingSystem::Mac
+} else if cfg!(windows) {
+    OperatingSystem::Windows
+} else {
+    OperatingSystem::Linux
+};
 
 /// The keys of one action in a layout. `secondary` is ⌘ on macOS and Ctrl elsewhere.
 struct Keys {
@@ -351,7 +357,7 @@ impl Shortcut {
         self.0.iter().map(|k| k.unparse(os)).collect::<Vec<_>>().join(" ")
     }
 
-    /// As the platform writes it: `⌘⇧F` on macOS, `Ctrl+Shift+F` on Linux.
+    /// As the platform writes it: `⌘⇧F` on macOS, `Ctrl+Shift+F` elsewhere.
     pub fn label(&self, os: OperatingSystem) -> String {
         self.0.iter().map(|k| keystroke_label(k, os)).collect::<Vec<_>>().join(" ")
     }
@@ -386,7 +392,7 @@ fn keystroke_label(k: &Keystroke, os: OperatingSystem) -> String {
     let m = &k.modifiers;
     let mut label = String::new();
     for (held, on_mac, elsewhere) in
-        [(m.function, "fn ", "Fn+"), (m.platform, "⌘", "Super+"), (m.control, "⌃", "Ctrl+"), (m.alt, "⌥", "Alt+"), (m.shift, "⇧", "Shift+")]
+        [(m.function, "fn ", "Fn+"), (m.platform, "⌘", if os == OperatingSystem::Windows { "Win+" } else { "Super+" }), (m.control, "⌃", "Ctrl+"), (m.alt, "⌥", "Alt+"), (m.shift, "⇧", "Shift+")]
     {
         if held {
             label.push_str(if mac { on_mac } else { elsewhere });
@@ -551,7 +557,7 @@ impl Keymap {
              # The shortcuts to start from: \"vscode\", \"jetbrains\" or \"vim\".\n\
              layout = \"{}\"\n\n\
              # To change an action's keys, uncomment its line. Use one shortcut, a list of them, or []\n\
-             # for none. \"g d\" is g, then d. \"secondary\" is cmd on macOS and ctrl on Linux.\n\
+             # for none. \"g d\" is g, then d. \"secondary\" is cmd on macOS and ctrl elsewhere.\n\
              [keys]\n",
             path().display(),
             self.layout.name()
@@ -871,6 +877,8 @@ mod tests {
         assert_eq!(label("secondary-shift-f", Linux), "Ctrl+Shift+F");
         assert_eq!(label("secondary-shift-enter", Mac), "⌘⇧↩");
         assert_eq!(label("alt-down", Linux), "Alt+↓");
+        assert_eq!(label("secondary-shift-f", OperatingSystem::Windows), "Ctrl+Shift+F");
+        assert_eq!(label("cmd-f5", OperatingSystem::Windows), "Win+F5");
         assert_eq!(label("ctrl--", Mac), "⌃-");
         assert_eq!(label("g shift-d", Mac), "G ⇧D");
         assert_eq!(label("shift-f12", Mac), "⇧F12");
