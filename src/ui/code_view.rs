@@ -7,7 +7,7 @@ use super::*;
 use crate::classify::{self, Category, Reason};
 use crate::diff_model::LineKind;
 use crate::forge::Discussion;
-use crate::search::{SearchOptions, find_in_text};
+use crate::search::{SearchOptions, TextFinder};
 use crate::session::{ChangedFile, TextFile};
 use crate::words::Changed;
 use gpui::prelude::FluentBuilder as _;
@@ -2324,10 +2324,10 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let opts = SearchOptions::default();
+        let finder = TextFinder::new(&query, &SearchOptions::default());
         for (i, row) in self.rows.iter().enumerate() {
             if let Row::Line(l) = row {
-                for r in find_in_text(l.text.as_str(), &query, &opts) {
+                for r in finder.find(l.text.as_str()) {
                     find.matches.push((i, r.clone()));
                     self.match_index.entry(i).or_default().push(r);
                 }

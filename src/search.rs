@@ -151,18 +151,25 @@ pub fn search(
     Ok(())
 }
 
-/// Find matches inside a single in-memory string (for find-in-view).
-pub fn find_in_text(text: &str, query: &str, opts: &SearchOptions) -> Vec<Range<usize>> {
-    use grep_matcher::Matcher;
-    let Ok(m) = build_matcher(query, opts) else {
-        return vec![];
-    };
-    let mut out = Vec::new();
-    let _ = m.find_iter(text.as_bytes(), |mm| {
-        out.push(mm.start()..mm.end());
-        true
-    });
-    out
+/// Finds a query in in-memory strings (for find-in-view). Build it once per query and use it
+/// for every line: compiling the matcher costs more the longer the query is.
+pub struct TextFinder(Option<grep_regex::RegexMatcher>);
+
+impl TextFinder {
+    pub fn new(query: &str, opts: &SearchOptions) -> Self {
+        Self(build_matcher(query, opts).ok())
+    }
+
+    pub fn find(&self, text: &str) -> Vec<Range<usize>> {
+        use grep_matcher::Matcher;
+        let Some(m) = &self.0 else { return vec![] };
+        let mut out = Vec::new();
+        let _ = m.find_iter(text.as_bytes(), |mm| {
+            out.push(mm.start()..mm.end());
+            true
+        });
+        out
+    }
 }
 
 #[cfg(test)]
@@ -203,7 +210,7 @@ mod tests {
             regex: false,
         };
         assert_eq!(
-            find_in_text("Payout payouts Payout_x Payout", "Payout", &opts),
+            TextFinder::new("Payout", &opts).find("Payout payouts Payout_x Payout"),
             vec![0..6, 24..30]
         );
     }
