@@ -465,6 +465,10 @@ pub struct CodeView {
     selection: Option<Selection>,
     /// The left button went down on a line and is still down: moving the pointer selects.
     selecting: bool,
+    /// Where the pointer is during that drag, and the ticks scrolling the list while it is held
+    /// near or past the list's top or bottom.
+    drag_pointer: Option<Point<Pixels>>,
+    drag_scroll: Option<Task<()>>,
     find: Option<FindState>,
     menu: Option<ContextMenu>,
     file_rel: Option<String>,
@@ -548,6 +552,8 @@ impl CodeView {
             cursor: None,
             selection: None,
             selecting: false,
+            drag_pointer: None,
+            drag_scroll: None,
             find: None,
             menu: None,
             file_rel: None,
@@ -723,7 +729,7 @@ impl CodeView {
             })
         });
         if self.selection.is_none() {
-            self.selecting = false;
+            self.end_drag();
         }
         self.recompute_find(cx);
         if let Some((line, col)) = self.pending_reveal.take() {
@@ -1806,7 +1812,7 @@ impl CodeView {
             return;
         }
         if ev.pressed_button != Some(MouseButton::Left) {
-            self.selecting = false;
+            self.end_drag();
             return;
         }
         let Some(Row::Line(l)) = self.rows.get(row) else {
@@ -1820,6 +1826,73 @@ impl CodeView {
             self.cursor = Some(head);
             cx.notify();
         }
+    }
+
+    /// The pointer moved anywhere in the window during a drag that selects.
+    fn on_drag_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_drag();
+            return;
+        }
+        self.drag_pointer = Some(ev.position);
+        let pulls = drag_scroll_speed(ev.position.y, self.list.viewport_bounds()).is_some();
+        if pulls && self.drag_scroll.is_none() {
+            self.drag_scroll = Some(cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                    let more = view
+                        .update(cx, |v, cx| v.drag_scroll_tick(cx))
+                        .unwrap_or(false);
+                    if !more {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn end_drag(&mut self) {
+        self.selecting = false;
+        self.drag_pointer = None;
+        self.drag_scroll = None;
+    }
+
+    /// Scroll a step toward the pointer held near or past an edge, and select up to the line
+    /// now at that edge. Whether to keep going.
+    fn drag_scroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let view = self.list.viewport_bounds();
+        let speed = self
+            .drag_pointer
+            .filter(|_| self.selecting)
+            .and_then(|p| drag_scroll_speed(p.y, view));
+        let Some(speed) = speed else {
+            self.drag_scroll = None;
+            return false;
+        };
+        self.list.scroll_by(speed);
+        // The lines in view, as far as they were measured.
+        let first = self.list.logical_scroll_top().item_ix;
+        let shown = (first..self.rows.len())
+            .map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?)))
+            .take_while(|(_, b)| b.top() < view.bottom())
+            .filter(|(_, b)| b.bottom() > view.top())
+            .filter_map(|(ix, _)| match &self.rows[ix] {
+                Row::Line(l) => Some((ix, l.text.as_str().len())),
+                _ => None,
+            });
+        let head = if speed > px(0.) {
+            shown.last()
+        } else {
+            shown.map(|(ix, _)| (ix, 0)).next()
+        };
+        if let (Some(head), Some(s)) = (head, &mut self.selection) {
+            s.head = head;
+            self.cursor = Some(head);
+        }
+        cx.notify();
+        true
     }
 
     pub fn selection(&self) -> Option<Selection> {
@@ -1867,13 +1940,13 @@ impl CodeView {
                 anchor: (first, 0),
                 head: last,
             });
-            self.selecting = false;
+            self.end_drag();
             cx.notify();
         }
     }
 
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        self.selecting = false;
+        self.end_drag();
         let had = self.selection.take().is_some_and(|s| !s.is_empty());
         if had {
             cx.notify();
@@ -3172,6 +3245,50 @@ impl CodeView {
     }
 }
 
+/// While a drag selects, follow the pointer through the whole window, also off the lines and
+/// outside the list, and end the drag where the button comes up.
+fn follow_drag(view: WeakEntity<CodeView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moved = view.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble {
+                    let _ = moved.update(cx, |v, cx| v.on_drag_move(ev, cx));
+                }
+            });
+            let view = view.clone();
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
+                    let _ = view.update(cx, |v, cx| {
+                        v.end_drag();
+                        cx.notify();
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// How far a drag scrolls each tick with the pointer at height `y`: from the last 16px inside
+/// the list's edge on, faster the farther out. Negative scrolls up.
+fn drag_scroll_speed(y: Pixels, list: Bounds<Pixels>) -> Option<Pixels> {
+    const ZONE: f32 = 16.;
+    const RAMP: f32 = 96.;
+    const SLOW: f32 = 4.;
+    const FAST: f32 = 48.;
+    let speed = |past: Pixels| px(SLOW + (FAST - SLOW) * (f32::from(past) / RAMP).min(1.));
+    if y > list.bottom() - px(ZONE) {
+        Some(speed(y - (list.bottom() - px(ZONE))))
+    } else if y < list.top() + px(ZONE) {
+        Some(-speed(list.top() + px(ZONE) - y))
+    } else {
+        None
+    }
+}
+
 /// Put `top` over `base`, splitting ranges where they overlap. Both are in order and don't
 /// overlap among themselves, and so is the result.
 fn layer(
@@ -3246,6 +3363,9 @@ impl Render for CodeView {
                 .size_full(),
             )
             .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
+            .when(self.selecting, |d| {
+                d.child(follow_drag(cx.entity().downgrade()))
+            })
             .vertical_scrollbar(&ListBar(self.list.clone()))
             .children(find_bar)
             .children(menu)

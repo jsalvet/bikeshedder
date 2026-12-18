@@ -114,3 +114,80 @@ fn select_all_takes_every_line() {
     assert!(all.contains("pub fn three() -> u32 {"), "{all}");
     assert!(all.contains("going away"), "{all}");
 }
+
+#[test]
+fn dragging_past_the_bottom_scrolls_and_selects_on() {
+    let repo = crate::long_files_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    let row = row_of(&review, "a.txt line 3");
+    let b = review.bounds(&format!("code:{row}")).unwrap();
+    let top = review.read_view(|v| v.scroll_top());
+    review.cx.simulate_mouse_down(
+        point(b.left() + px(1.), b.center().y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    // Below the list, at the bottom of the window, and held there.
+    let low = point(b.left() + px(40.), px(918.));
+    review
+        .cx
+        .simulate_mouse_move(low, Some(MouseButton::Left), Modifiers::none());
+    review.advance(500);
+    let scrolled = review.read_view(|v| v.scroll_top());
+    assert!(
+        scrolled.item_ix > top.item_ix,
+        "still at {scrolled:?} from {top:?}"
+    );
+    let text = selected(&review).expect("a selection");
+    assert!(text.starts_with("a.txt line 3\na.txt line 4\n"), "{text}");
+    let lines = text.lines().count();
+    assert!(lines > 40, "only {lines} lines selected");
+
+    // Letting go stops it.
+    review
+        .cx
+        .simulate_mouse_up(low, MouseButton::Left, Modifiers::none());
+    review.settle();
+    let at = review.read_view(|v| v.scroll_top());
+    review.advance(500);
+    assert_eq!(review.read_view(|v| v.scroll_top()), at);
+    assert_eq!(selected(&review).map(|t| t.lines().count()), Some(lines));
+}
+
+#[test]
+fn dragging_above_the_list_scrolls_back_up() {
+    let repo = crate::long_files_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    review.scroll_over("code:3", 900.);
+    // A line in the middle of what is now in view.
+    let lines: Vec<_> = (40..100)
+        .map(|n| (n, row_of(&review, &format!("a.txt line {n}"))))
+        .collect();
+    let (n, row) = lines
+        .into_iter()
+        .find(|(_, row)| {
+            review
+                .bounds(&format!("code:{row}"))
+                .is_some_and(|b| b.top() > px(400.))
+        })
+        .expect("a line halfway down");
+    let b = review.bounds(&format!("code:{row}")).unwrap();
+    // Past the end of the line, short of the scrollbar.
+    review.cx.simulate_mouse_down(
+        point(b.right() - px(60.), b.center().y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let high = point(b.left() + px(40.), px(2.));
+    review
+        .cx
+        .simulate_mouse_move(high, Some(MouseButton::Left), Modifiers::none());
+    review.advance(2000);
+    review
+        .cx
+        .simulate_mouse_up(high, MouseButton::Left, Modifiers::none());
+    review.settle();
+    let text = selected(&review).expect("a selection");
+    assert!(text.starts_with("a.txt line 1\n"), "{text}");
+    assert!(text.ends_with(&format!("a.txt line {n}")), "{text}");
+}
