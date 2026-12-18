@@ -1,0 +1,6 @@
+# Each test runs in its own process, so the e2e tests, which share process-wide
+# state, run in parallel here and one at a time under plain `cargo test`.
+
+[profile.ci]
+# Report every failing test, not just the first.
+fail-fast = false

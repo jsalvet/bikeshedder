@@ -2,7 +2,7 @@
 //!
 //! Each test builds a throwaway repository, opens it the way `bs --local
 //! main..feature` does, and drives the window with keystrokes and clicks. See
-//! `harness.rs` for how; run with `cargo test --test e2e`.
+//! `harness.rs` for how; run with `cargo nextest run --test e2e`.
 
 mod harness;
 

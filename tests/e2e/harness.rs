@@ -93,7 +93,8 @@ fn test_app_context() -> TestAppContext {
 }
 
 /// Tests share process-wide state (`BIKESHEDDER_DATA_DIR`, gpui thread-locals), so they
-/// run one at a time.
+/// run one at a time within a process. nextest runs each test in its own process, so
+/// there they still run in parallel.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// The review app open on a local commit range.

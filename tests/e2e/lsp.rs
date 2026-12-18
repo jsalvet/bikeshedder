@@ -348,7 +348,7 @@ const SAMPLES: &[Sample] = &[
 
 /// Follows a symbol with each language's real server, as found on this machine. Slow, and some
 /// servers download what they need to build the samples, so it runs only when asked to:
-/// `BIKESHEDDER_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture`, or a list of
+/// `BIKESHEDDER_E2E_SERVERS=1 cargo nextest run --test e2e real_servers --no-capture`, or a list of
 /// file extensions such as `BIKESHEDDER_E2E_SERVERS=ts,py`.
 #[test]
 fn real_servers_follow_a_symbol() {

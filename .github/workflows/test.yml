@@ -32,13 +32,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
         run: cargo build --all-targets --locked
 
       - name: Unit tests
-        run: cargo test --lib --bins --locked
+        run: cargo nextest run --profile ci --lib --bins --locked
 
       - name: End-to-end tests
-        run: cargo test --test e2e --locked
+        run: cargo nextest run --profile ci --test e2e --locked

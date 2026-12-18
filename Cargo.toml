@@ -9,7 +9,7 @@ repository = "https://github.com/jsalvet/bikeshedder"
 readme = "README.md"
 keywords = ["code-review", "github", "gitlab", "diff", "gpui"]
 categories = ["development-tools"]
-exclude = [".github/", "packaging/"]
+exclude = [".config/", ".github/", "packaging/"]
 
 [lib]
 name = "bikeshedder"

@@ -351,17 +351,22 @@ Built with Rust and [GPUI](https://www.gpui.rs/). See the [design notes](DESIGN.
 for the architecture.
 
 ```sh
-cargo test
+cargo nextest run
 cargo run --features dev -- --local main..HEAD
 ```
+
+Tests run with [nextest](https://nexte.st/) (`cargo install cargo-nextest --locked`).
+Plain `cargo test` works too, but takes about four times as long.
 
 <details>
 <summary><strong>Headless tests and UI scripts</strong></summary>
 
-Run `cargo test --test e2e` to exercise the real UI against temporary Git
+Run `cargo nextest run --test e2e` to exercise the real UI against temporary Git
 repositories. The [suite](tests/e2e/) drives clicks and keystrokes in a hidden
 GPUI window, then checks app state and files on disk. It runs offline without
-`gh` or `glab`. Tests run one at a time because they set `BIKESHEDDER_DATA_DIR`.
+`gh` or `glab`. The tests set `BIKESHEDDER_DATA_DIR`, so they run one at a time
+within a process: nextest gives each its own process and runs them in parallel, while
+`cargo test` runs them in turn.
 
 The [test harness](tests/e2e/harness.rs) locates elements by `debug_selector`
 tags such as `add-comment:<row>`, `viewed:<path>` and `finish`. Only debug test
@@ -373,7 +378,7 @@ your machine, run the command below. `BIKESHEDDER_E2E_SERVERS` also takes a list
 extensions, such as `ts,py`. Some servers download what they need to build the samples.
 
 ```sh
-BIKESHEDDER_E2E_SERVERS=1 cargo test --test e2e real_servers -- --nocapture
+BIKESHEDDER_E2E_SERVERS=1 cargo nextest run --test e2e real_servers --no-capture
 ```
 
 To measure navigation on a real project, name a clone and a file extension.
