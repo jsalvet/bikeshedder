@@ -25,7 +25,10 @@ pub struct TestRepo {
 
 impl TestRepo {
     pub fn new() -> Self {
-        let repo = Self { dir: tempfile::tempdir().unwrap(), gopls: None };
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+            gopls: None,
+        };
         repo.git(&["init", "-q", "-b", "main"]);
         repo.git(&["config", "user.email", "e2e@example.com"]);
         repo.git(&["config", "user.name", "e2e"]);
@@ -38,8 +41,16 @@ impl TestRepo {
     }
 
     pub fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git").args(args).current_dir(self.path()).output().unwrap();
-        assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8(out.stdout).unwrap()
     }
 
@@ -87,7 +98,8 @@ fn test_app_context() -> TestAppContext {
     #[cfg(windows)]
     let text_system = {
         use gpui::Platform as _;
-        std::mem::ManuallyDrop::new(gpui_platform_windows::WindowsPlatform::new(false).unwrap()).text_system()
+        std::mem::ManuallyDrop::new(gpui_platform_windows::WindowsPlatform::new(false).unwrap())
+            .text_system()
     };
     TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system)
 }
@@ -113,8 +125,19 @@ impl Review {
     }
 
     /// Like `open`, with the local forge wrapped by `wrap`, to stand in for a platform.
-    pub fn open_with(repo: &TestRepo, base: &str, head: &str, wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>) -> Self {
-        let review = Self::launch_with(repo, base, head, Arc::new(tempfile::tempdir().unwrap()), wrap);
+    pub fn open_with(
+        repo: &TestRepo,
+        base: &str,
+        head: &str,
+        wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>,
+    ) -> Self {
+        let review = Self::launch_with(
+            repo,
+            base,
+            head,
+            Arc::new(tempfile::tempdir().unwrap()),
+            wrap,
+        );
         review.assert_ready();
         review
     }
@@ -130,7 +153,14 @@ impl Review {
     }
 
     /// Like `open_with`, with `text` as the user's `file`.
-    pub fn open_with_config(repo: &TestRepo, base: &str, head: &str, file: &str, text: &str, wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>) -> Self {
+    pub fn open_with_config(
+        repo: &TestRepo,
+        base: &str,
+        head: &str,
+        file: &str,
+        text: &str,
+        wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>,
+    ) -> Self {
         let data = Arc::new(tempfile::tempdir().unwrap());
         std::fs::create_dir(data.path().join("config")).unwrap();
         std::fs::write(data.path().join("config").join(file), text).unwrap();
@@ -166,16 +196,28 @@ impl Review {
         Self::launch_with(repo, base, head, data, |f| Arc::new(f))
     }
 
-    fn launch_with(repo: &TestRepo, base: &str, head: &str, data: Arc<TempDir>, wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>) -> Self {
+    fn launch_with(
+        repo: &TestRepo,
+        base: &str,
+        head: &str,
+        data: Arc<TempDir>,
+        wrap: impl FnOnce(LocalForge) -> Arc<dyn Forge>,
+    ) -> Self {
         let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: tests are serialized by `SERIAL`, and gpui's test dispatcher runs
         // all tasks on this thread, so nothing reads the environment concurrently.
         unsafe {
             // The real path, as in use: macOS reaches its temporary folder through a symlink.
-            std::env::set_var("BIKESHEDDER_DATA_DIR", bikeshedder::util::canonicalize(data.path()).unwrap());
+            std::env::set_var(
+                "BIKESHEDDER_DATA_DIR",
+                bikeshedder::util::canonicalize(data.path()).unwrap(),
+            );
             // Never the developer's own shortcuts.
             std::env::set_var("BIKESHEDDER_CONFIG_DIR", data.path().join("config"));
-            std::env::set_var("BIKESHEDDER_GOPLS", repo.gopls.as_deref().unwrap_or(Path::new("")));
+            std::env::set_var(
+                "BIKESHEDDER_GOPLS",
+                repo.gopls.as_deref().unwrap_or(Path::new("")),
+            );
         }
 
         let cx = test_app_context();
@@ -184,8 +226,18 @@ impl Review {
             bikeshedder::ui::init(cx);
         });
 
-        let target = Target { kind: ForgeKind::GitLab, host: "local".into(), project: "e2e".into(), number: 1 };
-        let forge = wrap(LocalForge::new(target.clone(), repo.path().to_path_buf(), base.into(), head.into()));
+        let target = Target {
+            kind: ForgeKind::GitLab,
+            host: "local".into(),
+            project: "e2e".into(),
+            number: 1,
+        };
+        let forge = wrap(LocalForge::new(
+            target.clone(),
+            repo.path().to_path_buf(),
+            base.into(),
+            head.into(),
+        ));
         let clone: PathBuf = repo.path().to_path_buf();
         let mut app_cx = cx.clone();
         let window = app_cx.add_window(|window, cx: &mut gpui::Context<Root>| {
@@ -196,8 +248,18 @@ impl Review {
         // The size the app opens at (see `launch` in main.rs).
         vcx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(920.)));
         vcx.run_until_parked();
-        let app = window.update(&mut vcx, |root, _, _| root.view().clone().downcast::<ReviewApp>().ok()).unwrap().expect("root view is ReviewApp");
-        let mut review = Self { cx: vcx, app, data, _serial: serial };
+        let app = window
+            .update(&mut vcx, |root, _, _| {
+                root.view().clone().downcast::<ReviewApp>().ok()
+            })
+            .unwrap()
+            .expect("root view is ReviewApp");
+        let mut review = Self {
+            cx: vcx,
+            app,
+            data,
+            _serial: serial,
+        };
         // Changes take effect at once; the tests of the motion turn it back on.
         review.app.update(&mut review.cx, |a, _| a.animate = false);
         review.settle();
@@ -218,7 +280,9 @@ impl Review {
 
     /// Let time pass (debounces, polling) and run whatever became due.
     pub fn advance(&mut self, ms: u64) {
-        self.cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
         self.settle();
     }
 
@@ -250,15 +314,21 @@ impl Review {
 
     /// Click the centre of the element tagged with `debug_selector(selector)`.
     pub fn click(&mut self, selector: &str) {
-        let bounds = self.bounds(selector).unwrap_or_else(|| panic!("`{selector}` is not on screen"));
-        self.cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        let bounds = self
+            .bounds(selector)
+            .unwrap_or_else(|| panic!("`{selector}` is not on screen"));
+        self.cx
+            .simulate_click(bounds.center(), gpui::Modifiers::none());
         self.settle();
     }
 
     /// Move the mouse over the element tagged `selector` and wait `ms` (hover delays).
     pub fn hover(&mut self, selector: &str, ms: u64) {
-        let bounds = self.bounds(selector).unwrap_or_else(|| panic!("`{selector}` is not on screen"));
-        self.cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+        let bounds = self
+            .bounds(selector)
+            .unwrap_or_else(|| panic!("`{selector}` is not on screen"));
+        self.cx
+            .simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
         self.advance(ms);
     }
 
@@ -269,18 +339,28 @@ impl Review {
 
     /// Like [`Self::drag`], in both directions.
     pub fn drag_by(&mut self, selector: &str, dx: gpui::Pixels, dy: gpui::Pixels) {
-        let bounds = self.bounds(selector).unwrap_or_else(|| panic!("`{selector}` is not on screen"));
-        let (from, to) = (bounds.center(), gpui::point(bounds.center().x + dx, bounds.center().y + dy));
+        let bounds = self
+            .bounds(selector)
+            .unwrap_or_else(|| panic!("`{selector}` is not on screen"));
+        let (from, to) = (
+            bounds.center(),
+            gpui::point(bounds.center().x + dx, bounds.center().y + dy),
+        );
         let left = Some(gpui::MouseButton::Left);
-        self.cx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
-        self.cx.simulate_mouse_move(to, left, gpui::Modifiers::none());
-        self.cx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        self.cx
+            .simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        self.cx
+            .simulate_mouse_move(to, left, gpui::Modifiers::none());
+        self.cx
+            .simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
         self.settle();
     }
 
     /// Turn the mouse wheel over the element tagged `selector`, by `dy` pixels (positive scrolls down).
     pub fn scroll_over(&mut self, selector: &str, dy: f32) {
-        let bounds = self.bounds(selector).unwrap_or_else(|| panic!("`{selector}` is not on screen"));
+        let bounds = self
+            .bounds(selector)
+            .unwrap_or_else(|| panic!("`{selector}` is not on screen"));
         self.cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-dy))),
@@ -318,12 +398,20 @@ impl Review {
 
     /// Paths of the changed files, in display order.
     pub fn changed_files(&self) -> Vec<String> {
-        self.read(|app| app.diff().map(|d| d.files.iter().map(|f| f.diff.path().to_string()).collect()).unwrap_or_default())
+        self.read(|app| {
+            app.diff()
+                .map(|d| d.files.iter().map(|f| f.diff.path().to_string()).collect())
+                .unwrap_or_default()
+        })
     }
 
     /// Diff lines of the active view as `"+ text"`, `"- text"` or `"  text"`.
     pub fn diff_lines(&self, path: &str) -> Vec<String> {
-        let file = self.changed_files().iter().position(|p| p == path).unwrap_or_else(|| panic!("{path} is not in the diff"));
+        let file = self
+            .changed_files()
+            .iter()
+            .position(|p| p == path)
+            .unwrap_or_else(|| panic!("{path} is not in the diff"));
         self.read_view(|v| {
             v.rows
                 .iter()
@@ -345,11 +433,17 @@ impl Review {
     /// The marked words of each changed line in the active view, as `"+ word"` or `"- word"`.
     pub fn changed_words(&self) -> Vec<String> {
         self.read_view(|v| {
-            let lines = v.rows.iter().filter_map(|r| if let Row::Line(l) = r { Some(l) } else { None });
+            let lines = v
+                .rows
+                .iter()
+                .filter_map(|r| if let Row::Line(l) = r { Some(l) } else { None });
             lines
                 .flat_map(|l| {
                     let sign = if l.new.is_some() { '+' } else { '-' };
-                    l.changed.iter().flat_map(|c| c.iter()).map(move |r| format!("{sign} {}", &l.text.as_str()[r.clone()]))
+                    l.changed
+                        .iter()
+                        .flat_map(|c| c.iter())
+                        .map(move |r| format!("{sign} {}", &l.text.as_str()[r.clone()]))
                 })
                 .collect()
         })
@@ -358,27 +452,41 @@ impl Review {
     /// Index of the first row of the view that is the header of `path`.
     pub fn header_row(&self, path: &str) -> usize {
         let file = self.changed_files().iter().position(|p| p == path).unwrap();
-        self.read_view(|v| v.rows.iter().position(|r| matches!(r, Row::FileHeader(f) if *f == file))).unwrap()
+        self.read_view(|v| {
+            v.rows
+                .iter()
+                .position(|r| matches!(r, Row::FileHeader(f) if *f == file))
+        })
+        .unwrap()
     }
 
     /// Index of the row showing the given new-side line of `path`.
     pub fn line_row(&self, path: &str, new_line: u32) -> usize {
         let file = self.changed_files().iter().position(|p| p == path).unwrap();
-        self.read_view(|v| v.rows.iter().position(|r| matches!(r, Row::Line(l) if l.file == file && l.new == Some(new_line))))
-            .unwrap_or_else(|| panic!("{path}:{new_line} is not shown"))
+        self.read_view(|v| {
+            v.rows.iter().position(
+                |r| matches!(r, Row::Line(l) if l.file == file && l.new == Some(new_line)),
+            )
+        })
+        .unwrap_or_else(|| panic!("{path}:{new_line} is not shown"))
     }
 
     /// Re-fetch comments and MR state now, as ⌘R does.
     pub fn refresh(&mut self) {
-        self.app.update(&mut self.cx, |app, cx| app.refresh(true, cx));
+        self.app
+            .update(&mut self.cx, |app, cx| app.refresh(true, cx));
         self.settle();
     }
 
     /// The local forge's comment database, as written to disk.
     pub fn local_db(&self) -> serde_json::Value {
         let dir = self.data.path().join("local");
-        let file = std::fs::read_dir(&dir).ok().and_then(|mut d| d.next()).map(|e| e.unwrap().path());
-        file.map(|f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap()).unwrap_or(serde_json::Value::Null)
+        let file = std::fs::read_dir(&dir)
+            .ok()
+            .and_then(|mut d| d.next())
+            .map(|e| e.unwrap().path());
+        file.map(|f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap())
+            .unwrap_or(serde_json::Value::Null)
     }
 }
 

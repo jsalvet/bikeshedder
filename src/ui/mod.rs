@@ -1,16 +1,16 @@
 pub mod app;
 pub mod badge;
+pub mod code_view;
 #[cfg(feature = "dev")]
 pub mod dev;
-pub mod code_view;
 pub mod finish;
 pub mod icons;
-pub mod noise;
 pub mod images;
 pub mod keys;
 #[cfg(target_os = "macos")]
 pub mod menu;
 pub mod motion;
+pub mod noise;
 pub mod panel;
 pub mod picker;
 pub mod settings;
@@ -123,30 +123,85 @@ pub fn palette(cx: &App) -> Palette {
         subtle: a(t.muted_foreground, 0.55),
         border: t.border,
         accent: t.primary,
-        add_bg: if dark { gpui::hsla(140. / 360., 0.45, 0.30, 0.28) } else { gpui::hsla(140. / 360., 0.60, 0.45, 0.14) },
-        add_fg: if dark { gpui::hsla(140. / 360., 0.45, 0.62, 1.) } else { gpui::hsla(140. / 360., 0.55, 0.32, 1.) },
-        del_bg: if dark { gpui::hsla(0., 0.50, 0.35, 0.26) } else { gpui::hsla(0., 0.75, 0.55, 0.12) },
-        del_fg: if dark { gpui::hsla(0., 0.60, 0.68, 1.) } else { gpui::hsla(0., 0.60, 0.45, 1.) },
-        add_word: if dark { gpui::hsla(140. / 360., 0.50, 0.42, 0.34) } else { gpui::hsla(140. / 360., 0.60, 0.42, 0.28) },
-        del_word: if dark { gpui::hsla(0., 0.60, 0.50, 0.34) } else { gpui::hsla(0., 0.75, 0.55, 0.26) },
+        add_bg: if dark {
+            gpui::hsla(140. / 360., 0.45, 0.30, 0.28)
+        } else {
+            gpui::hsla(140. / 360., 0.60, 0.45, 0.14)
+        },
+        add_fg: if dark {
+            gpui::hsla(140. / 360., 0.45, 0.62, 1.)
+        } else {
+            gpui::hsla(140. / 360., 0.55, 0.32, 1.)
+        },
+        del_bg: if dark {
+            gpui::hsla(0., 0.50, 0.35, 0.26)
+        } else {
+            gpui::hsla(0., 0.75, 0.55, 0.12)
+        },
+        del_fg: if dark {
+            gpui::hsla(0., 0.60, 0.68, 1.)
+        } else {
+            gpui::hsla(0., 0.60, 0.45, 1.)
+        },
+        add_word: if dark {
+            gpui::hsla(140. / 360., 0.50, 0.42, 0.34)
+        } else {
+            gpui::hsla(140. / 360., 0.60, 0.42, 0.28)
+        },
+        del_word: if dark {
+            gpui::hsla(0., 0.60, 0.50, 0.34)
+        } else {
+            gpui::hsla(0., 0.75, 0.55, 0.26)
+        },
         gutter: a(t.muted_foreground, 0.5),
         hover: a(t.muted_foreground, 0.08),
         // Translucent, so a switch is a step lighter (darker in light mode) than whatever it
         // sits on, and looks the same on the header and on the panel's raised grey.
         track: a(t.foreground, 0.07),
-        track_selected: if dark { a(t.foreground, 0.17) } else { gpui::rgb(0xffffff).into() },
+        track_selected: if dark {
+            a(t.foreground, 0.17)
+        } else {
+            gpui::rgb(0xffffff).into()
+        },
         // Warm neutral, like Claude's selected rows, rather than a cold blue.
-        highlight: if dark { gpui::hsla(45. / 360., 0.12, 0.88, 0.12) } else { gpui::hsla(40. / 360., 0.20, 0.25, 0.09) },
-        search: if dark { gpui::hsla(45. / 360., 0.9, 0.5, 0.35) } else { gpui::hsla(45. / 360., 1.0, 0.5, 0.35) },
+        highlight: if dark {
+            gpui::hsla(45. / 360., 0.12, 0.88, 0.12)
+        } else {
+            gpui::hsla(40. / 360., 0.20, 0.25, 0.09)
+        },
+        search: if dark {
+            gpui::hsla(45. / 360., 0.9, 0.5, 0.35)
+        } else {
+            gpui::hsla(45. / 360., 1.0, 0.5, 0.35)
+        },
         search_current: gpui::hsla(25. / 360., 1.0, 0.55, 0.75),
         panel: t.sidebar,
         // Nearly opaque: the blur strips the system tint, so a bright window behind would
         // otherwise wash the sidebar out. This keeps it close to Claude's warm gray.
-        glass: Hsla { a: if dark { 0.9 } else { 0.85 }, ..t.sidebar },
-        pending: if dark { gpui::hsla(42. / 360., 0.8, 0.6, 1.) } else { gpui::hsla(36. / 360., 0.9, 0.38, 1.) },
-        state_open: if dark { gpui::rgb(0x3fb950).into() } else { gpui::rgb(0x1a7f37).into() },
-        state_merged: if dark { gpui::rgb(0xa371f7).into() } else { gpui::rgb(0x8250df).into() },
-        state_closed: if dark { gpui::rgb(0xf85149).into() } else { gpui::rgb(0xd1242f).into() },
+        glass: Hsla {
+            a: if dark { 0.9 } else { 0.85 },
+            ..t.sidebar
+        },
+        pending: if dark {
+            gpui::hsla(42. / 360., 0.8, 0.6, 1.)
+        } else {
+            gpui::hsla(36. / 360., 0.9, 0.38, 1.)
+        },
+        state_open: if dark {
+            gpui::rgb(0x3fb950).into()
+        } else {
+            gpui::rgb(0x1a7f37).into()
+        },
+        state_merged: if dark {
+            gpui::rgb(0xa371f7).into()
+        } else {
+            gpui::rgb(0x8250df).into()
+        },
+        state_closed: if dark {
+            gpui::rgb(0xf85149).into()
+        } else {
+            gpui::rgb(0xd1242f).into()
+        },
         warn: t.warning,
     }
 }
@@ -177,16 +232,28 @@ pub fn line_height(cx: &App) -> gpui::Pixels {
 /// - [`inline_button`] inside a header row (Open file, Edit, Apply): 20 px tall, 6 px each side
 ///   and label text, like the Viewed toggle and the tags beside them.
 /// Buttons side by side are 8 px apart.
-pub fn action_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui_component::button::Button {
+pub fn action_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+) -> gpui_component::button::Button {
     sized_button(id, label.into(), px(24.), px(8.), UI_SIZE)
 }
 
 /// See [`action_button`].
-pub fn inline_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui_component::button::Button {
+pub fn inline_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+) -> gpui_component::button::Button {
     sized_button(id, label.into(), px(20.), px(6.), LABEL_SIZE)
 }
 
-fn sized_button(id: impl Into<gpui::ElementId>, label: SharedString, height: gpui::Pixels, side: gpui::Pixels, text: gpui::Pixels) -> gpui_component::button::Button {
+fn sized_button(
+    id: impl Into<gpui::ElementId>,
+    label: SharedString,
+    height: gpui::Pixels,
+    side: gpui::Pixels,
+    text: gpui::Pixels,
+) -> gpui_component::button::Button {
     use gpui::{ParentElement as _, Styled as _};
     use gpui_component::Sizable as _;
     // A pixel size makes the button pad its sides by a fifth of it and leave the height alone.
@@ -280,7 +347,12 @@ fn apply_typography(cx: &mut App) {
     let settings = crate::settings::get(cx);
     let size = px(settings.code_size);
     let wanted = settings.code_font.clone().filter(|f| font_installed(f, cx));
-    let mono = wanted.or_else(|| MONO_FAMILIES.iter().find(|f| font_installed(f, cx)).map(|f| f.to_string()));
+    let mono = wanted.or_else(|| {
+        MONO_FAMILIES
+            .iter()
+            .find(|f| font_installed(f, cx))
+            .map(|f| f.to_string())
+    });
     // The theme's own, also after another was chosen.
     let mono = mono.map_or_else(|| cx.global::<ThemeMono>().0.clone(), Into::into);
     gpui_component::Theme::update(cx, |t| {
@@ -302,7 +374,8 @@ pub fn default_code_font(cx: &App) -> Option<SharedString> {
 /// Whether there is such a font family: one there isn't resolves to the text system's fallback.
 pub fn font_installed(family: &str, cx: &App) -> bool {
     let ts = cx.text_system();
-    ts.resolve_font(&gpui::font(family.to_string())) != ts.resolve_font(&gpui::font("bikeshedder-font-that-is-not-installed"))
+    ts.resolve_font(&gpui::font(family.to_string()))
+        != ts.resolve_font(&gpui::font("bikeshedder-font-that-is-not-installed"))
 }
 
 /// A list as its scrollbar sees it. Rows not drawn yet only have an estimated height, so the
@@ -339,7 +412,11 @@ impl gpui_component::scroll::ScrollbarHandle for ListBar {
 /// Draws nothing; renders `view` once more after `list` was laid out at another width than
 /// `seen`. A list forgets the heights of all its rows then (and when first drawn), also the
 /// estimated ones that size the scrollbar, so the view has to give it those again.
-pub fn watch_list_width<V: 'static>(list: &gpui::ListState, seen: gpui::Pixels, view: gpui::WeakEntity<V>) -> impl gpui::IntoElement {
+pub fn watch_list_width<V: 'static>(
+    list: &gpui::ListState,
+    seen: gpui::Pixels,
+    view: gpui::WeakEntity<V>,
+) -> impl gpui::IntoElement {
     use gpui::Styled as _;
     let list = list.clone();
     gpui::canvas(
@@ -360,21 +437,44 @@ pub fn watch_list_width<V: 'static>(list: &gpui::ListState, seen: gpui::Pixels, 
 pub fn track(cx: &App) -> gpui::Div {
     use gpui::Styled as _;
     let p = palette(cx);
-    gpui_component::h_flex().flex_none().p(px(2.)).gap(px(2.)).rounded_lg().bg(p.track)
+    gpui_component::h_flex()
+        .flex_none()
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded_lg()
+        .bg(p.track)
 }
 
 /// One option in a [`track`]: raised when `selected`, dimmed when not `enabled`. In a toggle
 /// group several can be selected at once.
-pub fn segment(id: &'static str, label: &'static str, selected: bool, enabled: bool, tip: impl Into<SharedString>, cx: &App) -> gpui::Stateful<gpui::Div> {
+pub fn segment(
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    enabled: bool,
+    tip: impl Into<SharedString>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     segment_base(id, label, None, selected, enabled, tip.into(), selected, cx)
 }
 
 /// A [`segment`] whose raised background is drawn only when `raised`: a sliding switch draws
 /// its own block underneath instead.
 #[allow(clippy::too_many_arguments)]
-fn segment_base(id: &'static str, label: &'static str, icon: Option<&'static str>, selected: bool, enabled: bool, tip: SharedString, raised: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+fn segment_base(
+    id: &'static str,
+    label: &'static str,
+    icon: Option<&'static str>,
+    selected: bool,
+    enabled: bool,
+    tip: SharedString,
+    raised: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     use gpui::prelude::FluentBuilder as _;
-    use gpui::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _};
+    use gpui::{
+        InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    };
     let p = palette(cx);
     gpui::div()
         .id(id)
@@ -387,14 +487,37 @@ fn segment_base(id: &'static str, label: &'static str, icon: Option<&'static str
         .text_size(UI_SIZE)
         .when(selected, |d| d.text_color(p.fg))
         .when(raised, |d| d.bg(p.track_selected).shadow_xs())
-        .when(!selected && enabled, |d| d.text_color(p.muted).cursor_pointer().hover(|s| s.text_color(p.fg)))
+        .when(!selected && enabled, |d| {
+            d.text_color(p.muted)
+                .cursor_pointer()
+                .hover(|s| s.text_color(p.fg))
+        })
         .when(!enabled, |d| d.text_color(p.muted.opacity(0.5)))
-        .when(!tip.is_empty(), |d| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
+        .when(!tip.is_empty(), |d| {
+            d.tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+        })
         // An SVG is drawn in its own colour, not the text's: brighter when chosen or hovered.
         .when_some(icon, |d, icon| {
             let group: SharedString = format!("seg-{id}").into();
-            let color = if selected { p.fg } else if enabled { p.muted } else { p.muted.opacity(0.5) };
-            d.group(group.clone()).px_1p5().child(gpui::svg().path(icon).size(px(14.)).flex_none().text_color(color).group_hover(group, move |s| s.text_color(if enabled { p.fg } else { color })))
+            let color = if selected {
+                p.fg
+            } else if enabled {
+                p.muted
+            } else {
+                p.muted.opacity(0.5)
+            };
+            d.group(group.clone()).px_1p5().child(
+                gpui::svg()
+                    .path(icon)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(color)
+                    .group_hover(group, move |s| {
+                        s.text_color(if enabled { p.fg } else { color })
+                    }),
+            )
         })
         .when(!label.is_empty(), |d| d.child(label))
 }

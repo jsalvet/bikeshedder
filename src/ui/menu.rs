@@ -4,18 +4,26 @@ use super::*;
 use gpui::{Menu, MenuItem, OsAction};
 use gpui_component::input;
 
-actions!(bikeshedder, [About, Hide, HideOthers, ShowAll, Minimize, Zoom]);
+actions!(
+    bikeshedder,
+    [About, Hide, HideOthers, ShowAll, Minimize, Zoom]
+);
 
 type NewAction = fn() -> Box<dyn Action>;
 
 /// The shortcuts every Mac app has. They can't be changed in the settings, but give way to
 /// the user's own.
-const SYSTEM_KEYS: &[(&str, NewAction)] = &[("cmd-h", || Box::new(Hide)), ("cmd-alt-h", || Box::new(HideOthers)), ("cmd-m", || Box::new(Minimize))];
+const SYSTEM_KEYS: &[(&str, NewAction)] = &[
+    ("cmd-h", || Box::new(Hide)),
+    ("cmd-alt-h", || Box::new(HideOthers)),
+    ("cmd-m", || Box::new(Minimize)),
+];
 
 /// Bindings for `SYSTEM_KEYS`, without the keys that `taken` says are in use.
 pub fn system_bindings(taken: impl Fn(&str) -> bool, cx: &App) -> Vec<KeyBinding> {
     let free = SYSTEM_KEYS.iter().filter(|(key, _)| !taken(key));
-    free.map(|(key, action)| KeyBinding::load(key, action(), None, false, None, cx).unwrap()).collect()
+    free.map(|(key, action)| KeyBinding::load(key, action(), None, false, None, cx).unwrap())
+        .collect()
 }
 
 pub fn init(cx: &mut App) {
@@ -87,7 +95,11 @@ pub fn set(cx: &App) {
             MenuItem::action("Go to Definition", GoToDefinition),
             MenuItem::action("Find Usages", FindUsages),
         ]),
-        Menu::new("Review").items([MenuItem::action("Refresh Comments", Refresh), MenuItem::separator(), MenuItem::action("Finish Review…", FinishReview)]),
+        Menu::new("Review").items([
+            MenuItem::action("Refresh Comments", Refresh),
+            MenuItem::separator(),
+            MenuItem::action("Finish Review…", FinishReview),
+        ]),
         // macOS adds its own items to the menu of this name.
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
@@ -101,9 +113,18 @@ pub fn set(cx: &App) {
 
 /// gpui hands AppKit the names of these keys, where it wants the characters they type.
 fn name_keys() {
-    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
-    let Some(bar) = objc2_app_kit::NSApplication::sharedApplication(mtm).mainMenu() else { return };
-    for item in bar.itemArray().iter().filter_map(|menu| menu.submenu()).flat_map(|menu| menu.itemArray()) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let Some(bar) = objc2_app_kit::NSApplication::sharedApplication(mtm).mainMenu() else {
+        return;
+    };
+    for item in bar
+        .itemArray()
+        .iter()
+        .filter_map(|menu| menu.submenu())
+        .flat_map(|menu| menu.itemArray())
+    {
         let key = match item.keyEquivalent().to_string().as_str() {
             "enter" => "\r",
             "tab" => "\t",
@@ -115,14 +136,28 @@ fn name_keys() {
 
 fn show_about() {
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSAboutPanelOptionVersion, NSApplication};
+    use objc2_app_kit::{
+        NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
+        NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSAboutPanelOptionVersion,
+        NSApplication,
+    };
     use objc2_foundation::{NSDictionary, NSString};
-    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
     let app = NSApplication::sharedApplication(mtm);
-    let (name, version, build) = (NSString::from_str("Bikeshedder"), NSString::from_str(env!("CARGO_PKG_VERSION")), NSString::new());
+    let (name, version, build) = (
+        NSString::from_str("Bikeshedder"),
+        NSString::from_str(env!("CARGO_PKG_VERSION")),
+        NSString::new(),
+    );
     // SAFETY: on the main thread, with strings for the options that take strings and an image for the icon.
     unsafe {
-        let mut keys = vec![NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionVersion];
+        let mut keys = vec![
+            NSAboutPanelOptionApplicationName,
+            NSAboutPanelOptionApplicationVersion,
+            NSAboutPanelOptionVersion,
+        ];
         let mut values: Vec<&AnyObject> = vec![&name, &version, &build];
         let website = website_link();
         keys.push(NSAboutPanelOptionCredits);
@@ -140,15 +175,26 @@ fn show_about() {
 /// The website's address as a centred link.
 fn website_link() -> objc2::rc::Retained<objc2_foundation::NSAttributedString> {
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSFont, NSFontAttributeName, NSLinkAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextAlignment};
+    use objc2_app_kit::{
+        NSFont, NSFontAttributeName, NSLinkAttributeName, NSMutableParagraphStyle,
+        NSParagraphStyleAttributeName, NSTextAlignment,
+    };
     use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
     let url = env!("CARGO_PKG_HOMEPAGE");
     let text = NSString::from_str(url.trim_start_matches("https://"));
-    let (link, font, centred) = (NSString::from_str(url), NSFont::systemFontOfSize(NSFont::smallSystemFontSize()), NSMutableParagraphStyle::new());
+    let (link, font, centred) = (
+        NSString::from_str(url),
+        NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
+        NSMutableParagraphStyle::new(),
+    );
     centred.setAlignment(NSTextAlignment::Center);
     // SAFETY: each attribute has a value of its type; a link can be a string.
     unsafe {
-        let keys = [NSLinkAttributeName, NSFontAttributeName, NSParagraphStyleAttributeName];
+        let keys = [
+            NSLinkAttributeName,
+            NSFontAttributeName,
+            NSParagraphStyleAttributeName,
+        ];
         let values: [&AnyObject; 3] = [&link, &font, &centred];
         NSAttributedString::new_with_attributes(&text, &NSDictionary::from_slices(&keys, &values))
     }

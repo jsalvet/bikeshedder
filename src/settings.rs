@@ -15,7 +15,10 @@ pub trait Choice: Copy + Default + PartialEq + 'static {
     const ALL: &'static [(Self, &'static str)];
 
     fn name(self) -> &'static str {
-        Self::ALL.iter().find(|(c, _)| *c == self).map_or("", |(_, n)| n)
+        Self::ALL
+            .iter()
+            .find(|(c, _)| *c == self)
+            .map_or("", |(_, n)| n)
     }
 
     fn index(self) -> usize {
@@ -32,7 +35,11 @@ pub enum Theme {
 }
 
 impl Choice for Theme {
-    const ALL: &'static [(Self, &'static str)] = &[(Theme::System, "system"), (Theme::Light, "light"), (Theme::Dark, "dark")];
+    const ALL: &'static [(Self, &'static str)] = &[
+        (Theme::System, "system"),
+        (Theme::Light, "light"),
+        (Theme::Dark, "dark"),
+    ];
 }
 
 /// When language servers may start. Many run a project's own build scripts.
@@ -46,7 +53,11 @@ pub enum StartServers {
 }
 
 impl Choice for StartServers {
-    const ALL: &'static [(Self, &'static str)] = &[(StartServers::Always, "always"), (StartServers::AskForForks, "ask-for-forks"), (StartServers::Never, "never")];
+    const ALL: &'static [(Self, &'static str)] = &[
+        (StartServers::Always, "always"),
+        (StartServers::AskForForks, "ask-for-forks"),
+        (StartServers::Never, "never"),
+    ];
 }
 
 pub const CODE_SIZE: f32 = 12.5;
@@ -94,13 +105,23 @@ impl Settings {
             Table::new()
         });
         let theme = choice(&mut file, "theme", &mut problems);
-        let code_font = string(&mut file, "code-font", &mut problems).filter(|f| !f.trim().is_empty());
+        let code_font =
+            string(&mut file, "code-font", &mut problems).filter(|f| !f.trim().is_empty());
         let code_size = match file.remove("code-size") {
             None => CODE_SIZE,
-            Some(v) => v.as_float().or(v.as_integer().map(|i| i as f64)).map(|v| v as f32).filter(|v| CODE_SIZES.contains(v)).unwrap_or_else(|| {
-                problems.push(format!("code-size: {v} is not a size from {} to {}", CODE_SIZES.start(), CODE_SIZES.end()));
-                CODE_SIZE
-            }),
+            Some(v) => v
+                .as_float()
+                .or(v.as_integer().map(|i| i as f64))
+                .map(|v| v as f32)
+                .filter(|v| CODE_SIZES.contains(v))
+                .unwrap_or_else(|| {
+                    problems.push(format!(
+                        "code-size: {v} is not a size from {} to {}",
+                        CODE_SIZES.start(),
+                        CODE_SIZES.end()
+                    ));
+                    CODE_SIZE
+                }),
         };
 
         let mut servers = table(&mut file, "language-servers", &mut problems);
@@ -113,26 +134,53 @@ impl Settings {
                 Some(Value::Boolean(false)) => {
                     servers_off.insert(server.key);
                 }
-                Some(v) => problems.push(format!("{}: enabled is true or false, not {v}", server.key)),
+                Some(v) => {
+                    problems.push(format!("{}: enabled is true or false, not {v}", server.key))
+                }
             }
-            if let Some(path) = string(&mut own, "path", &mut problems).filter(|p| !p.trim().is_empty()) {
+            if let Some(path) =
+                string(&mut own, "path", &mut problems).filter(|p| !p.trim().is_empty())
+            {
                 server_paths.insert(server.key, path);
             }
-            problems.extend(own.keys().map(|k| format!("{}: unknown setting “{k}”", server.key)));
+            problems.extend(
+                own.keys()
+                    .map(|k| format!("{}: unknown setting “{k}”", server.key)),
+            );
         }
-        problems.extend(servers.keys().map(|k| format!("unknown language “{k}”. Use {}", SERVERS.iter().map(|s| s.key).collect::<Vec<_>>().join(", "))));
+        problems.extend(servers.keys().map(|k| {
+            format!(
+                "unknown language “{k}”. Use {}",
+                SERVERS.iter().map(|s| s.key).collect::<Vec<_>>().join(", ")
+            )
+        }));
         problems.extend(file.keys().map(|k| format!("unknown setting “{k}”")));
-        Self { text: text.into(), theme, code_font, code_size, start_servers, servers_off, server_paths, problems }
+        Self {
+            text: text.into(),
+            theme,
+            code_font,
+            code_size,
+            start_servers,
+            servers_off,
+            server_paths,
+            problems,
+        }
     }
 }
 
 fn choice<C: Choice>(table: &mut Table, name: &str, problems: &mut Vec<String>) -> C {
-    let Some(v) = table.remove(name) else { return C::default() };
-    C::ALL.iter().find(|(_, n)| v.as_str() == Some(n)).map(|(c, _)| *c).unwrap_or_else(|| {
-        let names: Vec<String> = C::ALL.iter().map(|(_, n)| format!("\"{n}\"")).collect();
-        problems.push(format!("{name}: {v} is not one of {}", names.join(", ")));
-        C::default()
-    })
+    let Some(v) = table.remove(name) else {
+        return C::default();
+    };
+    C::ALL
+        .iter()
+        .find(|(_, n)| v.as_str() == Some(n))
+        .map(|(c, _)| *c)
+        .unwrap_or_else(|| {
+            let names: Vec<String> = C::ALL.iter().map(|(_, n)| format!("\"{n}\"")).collect();
+            problems.push(format!("{name}: {v} is not one of {}", names.join(", ")));
+            C::default()
+        })
 }
 
 fn string(table: &mut Table, name: &str, problems: &mut Vec<String>) -> Option<String> {
@@ -150,7 +198,9 @@ fn table(parent: &mut Table, name: &str, problems: &mut Vec<String>) -> Table {
         None => Table::new(),
         Some(Value::Table(t)) => t,
         Some(_) => {
-            problems.push(format!("“{name}” is a table: put its settings under [{name}]"));
+            problems.push(format!(
+                "“{name}” is a table: put its settings under [{name}]"
+            ));
             Table::new()
         }
     }
@@ -177,7 +227,13 @@ pub fn reload(cx: &mut App) -> bool {
 /// What is wrong in `settings.toml`, as one message.
 pub fn problems(cx: &App) -> Option<String> {
     let problems = &get(cx).problems;
-    (!problems.is_empty()).then(|| format!("Some settings in {} don’t work.\n{}", config::shorten(&path()), problems.join("\n")))
+    (!problems.is_empty()).then(|| {
+        format!(
+            "Some settings in {} don’t work.\n{}",
+            config::shorten(&path()),
+            problems.join("\n")
+        )
+    })
 }
 
 // ---------------------------------------------------------------- changing them
@@ -189,23 +245,41 @@ fn edit(cx: &mut App, change: impl FnOnce(&mut DocumentMut)) -> anyhow::Result<(
 }
 
 pub fn set_theme(theme: Theme, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |doc| config::set(doc.as_table_mut(), "theme", theme.name().into()))
+    edit(cx, |doc| {
+        config::set(doc.as_table_mut(), "theme", theme.name().into())
+    })
 }
 
 pub fn set_code_font(font: Option<&str>, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |doc| set_or_remove(doc, "code-font", font.map(Into::into)))
+    edit(cx, |doc| {
+        set_or_remove(doc, "code-font", font.map(Into::into))
+    })
 }
 
 pub fn set_code_size(size: f32, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |doc| set_or_remove(doc, "code-size", (size != CODE_SIZE).then(|| f64::from(size).into())))
+    edit(cx, |doc| {
+        set_or_remove(
+            doc,
+            "code-size",
+            (size != CODE_SIZE).then(|| f64::from(size).into()),
+        )
+    })
 }
 
 pub fn set_start_servers(start: StartServers, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |doc| config::set(config::table(doc.as_table_mut(), "language-servers"), "start", start.name().into()))
+    edit(cx, |doc| {
+        config::set(
+            config::table(doc.as_table_mut(), "language-servers"),
+            "start",
+            start.name().into(),
+        )
+    })
 }
 
 pub fn set_server_enabled(key: &str, enabled: bool, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |doc| set_server(doc, key, "enabled", (!enabled).then(|| false.into())))
+    edit(cx, |doc| {
+        set_server(doc, key, "enabled", (!enabled).then(|| false.into()))
+    })
 }
 
 pub fn set_server_path(key: &str, path: Option<&str>, cx: &mut App) -> anyhow::Result<()> {
@@ -259,7 +333,10 @@ mod tests {
     fn an_empty_file_is_the_defaults() {
         let s = Settings::parse("");
         assert_eq!(s.problems, [""; 0]);
-        assert_eq!((s.theme, s.code_font, s.code_size, s.start_servers), (Theme::System, None, CODE_SIZE, StartServers::Always));
+        assert_eq!(
+            (s.theme, s.code_font, s.code_size, s.start_servers),
+            (Theme::System, None, CODE_SIZE, StartServers::Always)
+        );
         assert!(s.servers_off.is_empty() && s.server_paths.is_empty());
     }
 
@@ -269,7 +346,15 @@ mod tests {
             "theme = 'dark'\ncode-font = 'Menlo'\ncode-size = 14\n[language-servers]\nstart = 'ask-for-forks'\nrust.enabled = false\n[language-servers.go]\npath = '~/bin/gopls'",
         );
         assert_eq!(s.problems, [""; 0]);
-        assert_eq!((s.theme, s.code_font.as_deref(), s.code_size, s.start_servers), (Theme::Dark, Some("Menlo"), 14., StartServers::AskForForks));
+        assert_eq!(
+            (
+                s.theme,
+                s.code_font.as_deref(),
+                s.code_size,
+                s.start_servers
+            ),
+            (Theme::Dark, Some("Menlo"), 14., StartServers::AskForForks)
+        );
         assert_eq!(s.servers_off, HashSet::from(["rust"]));
         assert_eq!(s.server_paths["go"], "~/bin/gopls");
     }
@@ -280,8 +365,20 @@ mod tests {
             "theme = 'blue'\ncode-font = 3\ncode-size = 200\nfont = 'x'\n[language-servers]\nstart = true\ncobol.enabled = false\nrust = { enabled = 'no', args = [] }\ngo.enabled = false",
         );
         let problems = s.problems.join("\n");
-        for part in ["theme: \"blue\"", "code-font: 3", "code-size: 200", "“font”", "start: true", "“cobol”", "rust: enabled", "rust: unknown setting “args”"] {
-            assert!(problems.contains(part), "{part} is missing from:\n{problems}");
+        for part in [
+            "theme: \"blue\"",
+            "code-font: 3",
+            "code-size: 200",
+            "“font”",
+            "start: true",
+            "“cobol”",
+            "rust: enabled",
+            "rust: unknown setting “args”",
+        ] {
+            assert!(
+                problems.contains(part),
+                "{part} is missing from:\n{problems}"
+            );
         }
         assert_eq!(s.problems.len(), 8, "{problems}");
         assert_eq!(s.servers_off, HashSet::from(["go"]));
@@ -290,7 +387,10 @@ mod tests {
 
     #[test]
     fn changes_keep_the_rest_of_the_file() {
-        let mut doc: DocumentMut = "# Mine\ntheme = 'dark' # always\n\n[language-servers.go]\npath = '/g' # ours\n".parse().unwrap();
+        let mut doc: DocumentMut =
+            "# Mine\ntheme = 'dark' # always\n\n[language-servers.go]\npath = '/g' # ours\n"
+                .parse()
+                .unwrap();
         config::set(doc.as_table_mut(), "theme", "light".into());
         set_server(&mut doc, "rust", "enabled", Some(false.into()));
         set_server(&mut doc, "go", "enabled", Some(false.into()));
@@ -300,7 +400,10 @@ mod tests {
         );
         set_server(&mut doc, "rust", "enabled", None);
         set_server(&mut doc, "go", "enabled", None);
-        assert_eq!(doc.to_string(), "# Mine\ntheme = \"light\" # always\n\n[language-servers.go]\npath = '/g' # ours\n");
+        assert_eq!(
+            doc.to_string(),
+            "# Mine\ntheme = \"light\" # always\n\n[language-servers.go]\npath = '/g' # ours\n"
+        );
         set_server(&mut doc, "go", "path", None);
         assert_eq!(doc.to_string(), "# Mine\ntheme = \"light\" # always\n");
     }

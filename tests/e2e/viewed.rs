@@ -4,7 +4,13 @@ use bikeshedder::ui::app::DiffMode;
 
 fn is_viewed(review: &Review, path: &str) -> bool {
     review.read(|app| {
-        let f = app.diff().unwrap().files.iter().find(|f| f.diff.path() == path).unwrap();
+        let f = app
+            .diff()
+            .unwrap()
+            .files
+            .iter()
+            .find(|f| f.diff.path() == path)
+            .unwrap();
         app.is_viewed(path, &f.fingerprint)
     })
 }
@@ -18,10 +24,16 @@ fn marking_a_file_viewed_collapses_it_and_persists() {
     review.click("viewed:src/new.rs");
     assert!(is_viewed(&review, "src/new.rs"));
     review.finish_animations();
-    assert!(review.diff_lines("src/new.rs").is_empty(), "a viewed file is collapsed");
+    assert!(
+        review.diff_lines("src/new.rs").is_empty(),
+        "a viewed file is collapsed"
+    );
 
     let review = review.reopen(&repo, "main", "feature");
-    assert!(is_viewed(&review, "src/new.rs"), "still viewed after reopening");
+    assert!(
+        is_viewed(&review, "src/new.rs"),
+        "still viewed after reopening"
+    );
     assert!(!is_viewed(&review, "src/lib.rs"));
 }
 
@@ -33,7 +45,10 @@ fn clicking_viewed_again_unmarks_it() {
     assert!(is_viewed(&review, "src/new.rs"));
     review.click("viewed:src/new.rs");
     assert!(!is_viewed(&review, "src/new.rs"));
-    assert_eq!(review.diff_lines("src/new.rs"), ["+ pub const NEW: bool = true;"]);
+    assert_eq!(
+        review.diff_lines("src/new.rs"),
+        ["+ pub const NEW: bool = true;"]
+    );
 }
 
 #[test]
@@ -47,8 +62,14 @@ fn a_viewed_file_that_changes_again_needs_review_again() {
     repo.commit("tweak");
     let review = review.reopen(&repo, "main", "feature");
 
-    assert!(!is_viewed(&review, "src/new.rs"), "changed since it was viewed");
-    assert!(is_viewed(&review, "src/lib.rs"), "unchanged, so still viewed");
+    assert!(
+        !is_viewed(&review, "src/new.rs"),
+        "changed since it was viewed"
+    );
+    assert!(
+        is_viewed(&review, "src/lib.rs"),
+        "unchanged, so still viewed"
+    );
 }
 
 // ------------------------------------------------------------------ platform sync
@@ -73,7 +94,10 @@ pub struct Platform {
 impl Platform {
     fn with(viewed: &[(&str, bool)]) -> Self {
         let p = Self::default();
-        p.viewed.lock().unwrap().extend(viewed.iter().map(|(k, v)| (k.to_string(), *v)));
+        p.viewed
+            .lock()
+            .unwrap()
+            .extend(viewed.iter().map(|(k, v)| (k.to_string(), *v)));
         p
     }
     fn set(&self, path: &str, viewed: bool) {
@@ -81,7 +105,10 @@ impl Platform {
     }
     /// A change that `author` opened from their fork.
     pub fn fork_of(author: &str) -> Self {
-        Self { fork_of: Some(author.into()), ..Self::default() }
+        Self {
+            fork_of: Some(author.into()),
+            ..Self::default()
+        }
     }
     pub fn forge(&self) -> impl FnOnce(LocalForge) -> Arc<dyn Forge> + use<> {
         let p = self.clone();
@@ -125,7 +152,11 @@ impl Forge for SyncingForge {
     }
     fn set_viewed(&self, path: &str, viewed: bool) -> anyhow::Result<()> {
         self.platform.set(path, viewed);
-        self.platform.saves.lock().unwrap().push((path.into(), viewed));
+        self.platform
+            .saves
+            .lock()
+            .unwrap()
+            .push((path.into(), viewed));
         Ok(())
     }
     fn post_comment(&self, c: &NewComment) -> anyhow::Result<()> {
@@ -140,7 +171,12 @@ impl Forge for SyncingForge {
     fn set_resolved(&self, d: &Discussion, resolved: bool) -> anyhow::Result<()> {
         self.inner.set_resolved(d, resolved)
     }
-    fn submit_review(&self, outcome: ReviewOutcome, summary: &str, head_sha: &str) -> anyhow::Result<()> {
+    fn submit_review(
+        &self,
+        outcome: ReviewOutcome,
+        summary: &str,
+        head_sha: &str,
+    ) -> anyhow::Result<()> {
         self.inner.submit_review(outcome, summary, head_sha)
     }
     fn unapprove(&self) -> anyhow::Result<()> {
@@ -169,7 +205,10 @@ fn files_viewed_on_the_platform_open_as_viewed() {
     let platform = Platform::with(&[("src/new.rs", true), ("src/lib.rs", false)]);
     let review = Review::open_with(&repo, "main", "feature", platform.forge());
     assert!(is_viewed(&review, "src/new.rs"));
-    assert!(review.diff_lines("src/new.rs").is_empty(), "collapsed like a file viewed here");
+    assert!(
+        review.diff_lines("src/new.rs").is_empty(),
+        "collapsed like a file viewed here"
+    );
     assert!(!is_viewed(&review, "src/lib.rs"));
 }
 
@@ -183,10 +222,17 @@ fn toggling_viewed_saves_it_on_the_platform() {
     review.click("viewed:src/new.rs");
     assert_eq!(
         *platform.saves.lock().unwrap(),
-        [("src/lib.rs".to_string(), true), ("src/new.rs".to_string(), true), ("src/new.rs".to_string(), false)]
+        [
+            ("src/lib.rs".to_string(), true),
+            ("src/new.rs".to_string(), true),
+            ("src/new.rs".to_string(), false)
+        ]
     );
     review.refresh();
-    assert!(is_viewed(&review, "src/lib.rs"), "the platform agrees after a refresh");
+    assert!(
+        is_viewed(&review, "src/lib.rs"),
+        "the platform agrees after a refresh"
+    );
     assert!(!is_viewed(&review, "src/new.rs"));
 }
 
@@ -203,7 +249,10 @@ fn changes_on_the_platform_show_after_a_refresh() {
     review.refresh();
     assert!(!is_viewed(&review, "src/new.rs"));
     assert!(is_viewed(&review, "src/lib.rs"));
-    assert!(platform.saves.lock().unwrap().is_empty(), "taking the platform's marks saves nothing back");
+    assert!(
+        platform.saves.lock().unwrap().is_empty(),
+        "taking the platform's marks saves nothing back"
+    );
 }
 
 #[test]
@@ -218,10 +267,16 @@ fn a_refresh_fetched_before_a_toggle_was_saved_does_not_undo_it() {
         app.toggle_viewed("src/lib.rs", cx);
     });
     review.settle();
-    assert!(platform.stale.lock().unwrap().is_none(), "the refresh got the stale answer");
+    assert!(
+        platform.stale.lock().unwrap().is_none(),
+        "the refresh got the stale answer"
+    );
     assert!(is_viewed(&review, "src/lib.rs"));
     review.refresh();
-    assert!(is_viewed(&review, "src/lib.rs"), "and a later refresh agrees");
+    assert!(
+        is_viewed(&review, "src/lib.rs"),
+        "and a later refresh agrees"
+    );
 }
 
 #[test]
@@ -239,7 +294,9 @@ fn files_can_be_marked_viewed_since_the_last_review() {
     review.advance(61_000);
     review.click("reload");
     review.click("mode-since");
-    review.wait_until("the since-last-review diff", |r| r.read(|app| app.mode) == DiffMode::Since);
+    review.wait_until("the since-last-review diff", |r| {
+        r.read(|app| app.mode) == DiffMode::Since
+    });
     assert_eq!(review.changed_files(), ["old.txt", "src/lib.rs"]);
 
     for path in ["old.txt", "src/lib.rs"] {
@@ -247,7 +304,11 @@ fn files_can_be_marked_viewed_since_the_last_review() {
         review.settle();
         assert!(is_viewed(&review, path), "{path}");
     }
-    assert_eq!(*platform.saves.lock().unwrap(), [("src/lib.rs".to_string(), true)], "old.txt is not among the files the platform knows");
+    assert_eq!(
+        *platform.saves.lock().unwrap(),
+        [("src/lib.rs".to_string(), true)],
+        "old.txt is not among the files the platform knows"
+    );
     review.keys("secondary-shift-m");
     assert!(is_viewed(&review, "src/lib.rs"), "in the whole change too");
 

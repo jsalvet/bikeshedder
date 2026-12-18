@@ -6,8 +6,8 @@ mod dependencies;
 mod library;
 mod server;
 
-pub use server::{Project, SERVERS, SET_IN_SETTINGS, Server};
 use server::Program;
+pub use server::{Project, SERVERS, SET_IN_SETTINGS, Server};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::oneshot;
@@ -49,13 +49,28 @@ impl Location {
     /// Some servers start a declaration at the comment or attributes above it: moves on to the
     /// line that has its name.
     fn land_on(&mut self, name: &str) {
-        let Ok(text) = std::fs::read_to_string(&self.path) else { return };
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return;
+        };
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
-        let find = |line: &str| line.match_indices(name).map(|(i, _)| i).find(|&i| !line[..i].ends_with(is_word) && !line[i + name.len()..].starts_with(is_word));
-        let lines = text.lines().enumerate().skip(self.line as usize - 1).take(self.end.saturating_sub(self.line) as usize + 1);
-        let is_comment = |l: &str| ["/*", "*", "//", "#"].iter().any(|p| l.trim_start().starts_with(p));
+        let find = |line: &str| {
+            line.match_indices(name).map(|(i, _)| i).find(|&i| {
+                !line[..i].ends_with(is_word) && !line[i + name.len()..].starts_with(is_word)
+            })
+        };
+        let lines = text
+            .lines()
+            .enumerate()
+            .skip(self.line as usize - 1)
+            .take(self.end.saturating_sub(self.line) as usize + 1);
+        let is_comment = |l: &str| {
+            ["/*", "*", "//", "#"]
+                .iter()
+                .any(|p| l.trim_start().starts_with(p))
+        };
         for (n, line) in lines {
-            if let Some(col) = find(line).filter(|_| n as u32 + 1 == self.line || !is_comment(line)) {
+            if let Some(col) = find(line).filter(|_| n as u32 + 1 == self.line || !is_comment(line))
+            {
                 if n as u32 + 1 != self.line {
                     (self.line, self.col) = (n as u32 + 1, col);
                 }
@@ -84,8 +99,16 @@ struct Places {
 
 impl Places {
     fn new(project: &Project) -> Self {
-        let both = |p: &Path| [p.to_path_buf(), crate::util::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())];
-        Self { root: both(&project.root), main: both(&project.main) }
+        let both = |p: &Path| {
+            [
+                p.to_path_buf(),
+                crate::util::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
+            ]
+        };
+        Self {
+            root: both(&project.root),
+            main: both(&project.main),
+        }
     }
 
     /// Dependencies come from the clone, and may lead back to the repository's own code there
@@ -93,12 +116,21 @@ impl Places {
     /// it differs, as lines may have moved.
     fn localize(&self, mut found: Vec<Location>) -> Vec<Location> {
         for l in &mut found {
-            let Some(inner) = self.main.iter().find_map(|m| l.path.strip_prefix(m).ok()) else { continue };
-            if inner.components().any(|c| matches!(c.as_os_str().to_str(), Some("node_modules" | "site-packages"))) {
+            let Some(inner) = self.main.iter().find_map(|m| l.path.strip_prefix(m).ok()) else {
+                continue;
+            };
+            if inner.components().any(|c| {
+                matches!(
+                    c.as_os_str().to_str(),
+                    Some("node_modules" | "site-packages")
+                )
+            }) {
                 continue;
             }
             let here = self.root[0].join(inner);
-            if std::fs::read(&here).is_ok_and(|text| std::fs::read(&l.path).is_ok_and(|t| t == text)) {
+            if std::fs::read(&here)
+                .is_ok_and(|text| std::fs::read(&l.path).is_ok_and(|t| t == text))
+            {
                 l.path = here;
             }
         }
@@ -142,19 +174,32 @@ impl Drop for LspClient {
 
 pub fn path_to_uri(p: &Path) -> String {
     let s = p.to_string_lossy();
-    if cfg!(windows) { format!("file:{}", escape(&windows_uri_path(&s))) } else { format!("file://{}", escape(&s)) }
+    if cfg!(windows) {
+        format!("file:{}", escape(&windows_uri_path(&s)))
+    } else {
+        format!("file://{}", escape(&s))
+    }
 }
 
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = urlencoding::decode(uri.strip_prefix("file://")?).ok()?;
-    Some(if cfg!(windows) { windows_path(&rest) } else { rest.into_owned() }.into())
+    Some(
+        if cfg!(windows) {
+            windows_path(&rest)
+        } else {
+            rest.into_owned()
+        }
+        .into(),
+    )
 }
 
 fn escape(path: &str) -> String {
     let mut out = String::new();
     for b in path.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b':' if cfg!(windows) => out.push(':'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -165,7 +210,11 @@ fn escape(path: &str) -> String {
 /// What follows `file:` for a Windows path: `///C:/a` for `C:\a`, `//server/a` for `\\server\a`.
 fn windows_uri_path(path: &str) -> String {
     let path = path.replace('\\', "/");
-    if path.starts_with("//") { path } else { format!("///{path}") }
+    if path.starts_with("//") {
+        path
+    } else {
+        format!("///{path}")
+    }
 }
 
 /// The Windows path for what follows `file://` in an address. Some servers write the drive in
@@ -175,7 +224,11 @@ fn windows_path(rest: &str) -> String {
     match path.strip_prefix('\\') {
         Some(local) => {
             let is_drive = local.as_bytes().get(1) == Some(&b':') && local.is_char_boundary(1);
-            if is_drive { local[..1].to_ascii_uppercase() + &local[1..] } else { local.to_string() }
+            if is_drive {
+                local[..1].to_ascii_uppercase() + &local[1..]
+            } else {
+                local.to_string()
+            }
         }
         None => format!(r"\\{path}"),
     }
@@ -201,7 +254,13 @@ impl LspClient {
     /// Start `server` on `folders` of `project`. `on_status` is called (from a background
     /// thread) on status changes. `prime`: whether to open files up front, if the server needs
     /// some to load projects.
-    pub fn start(server: &'static Server, project: &Project, folders: &[PathBuf], prime: bool, on_status: Arc<dyn Fn(Status) + Send + Sync>) -> Result<Arc<Self>> {
+    pub fn start(
+        server: &'static Server,
+        project: &Project,
+        folders: &[PathBuf],
+        prime: bool,
+        on_status: Arc<dyn Fn(Status) + Send + Sync>,
+    ) -> Result<Arc<Self>> {
         let root = project.root.as_path();
         let (path, program) = server.find(project).map_err(|e| anyhow!(e))?;
         let mut command = Command::new(&path);
@@ -209,9 +268,18 @@ impl LspClient {
         (server.set_up)(project, &mut command).map_err(|e| anyhow!(e))?;
         if let Some((args, done)) = server.prepare {
             for folder in folders.iter().filter(|f| !f.join(done).exists()) {
-                let out = Command::new(&path).args(args).current_dir(folder).stdin(Stdio::null()).output();
+                let out = Command::new(&path)
+                    .args(args)
+                    .current_dir(folder)
+                    .stdin(Stdio::null())
+                    .output();
                 if !out.as_ref().is_ok_and(|o| o.status.success()) {
-                    log::warn!("{} {} failed in {}: {out:?}", program.name, args.join(" "), folder.display());
+                    log::warn!(
+                        "{} {} failed in {}: {out:?}",
+                        program.name,
+                        args.join(" "),
+                        folder.display()
+                    );
                 }
             }
         }
@@ -224,13 +292,22 @@ impl LspClient {
             .with_context(|| format!("failed to start {}", path.display()))?;
         let stderr = child.stderr.take().unwrap();
         // The last thing it complained about, to say why it exited.
-        let complaint = std::thread::Builder::new().name(format!("{}-stderr", program.name)).spawn(move || {
-            BufReader::new(stderr).split(b'\n').map_while(Result::ok).fold(String::new(), |last, line| {
-                let line = String::from_utf8_lossy(&line).trim().to_string();
-                // Not the frames of a stack trace below it.
-                if line.is_empty() || line.starts_with("from ") || line.starts_with("at ") { last } else { line }
-            })
-        })?;
+        let complaint = std::thread::Builder::new()
+            .name(format!("{}-stderr", program.name))
+            .spawn(move || {
+                BufReader::new(stderr)
+                    .split(b'\n')
+                    .map_while(Result::ok)
+                    .fold(String::new(), |last, line| {
+                        let line = String::from_utf8_lossy(&line).trim().to_string();
+                        // Not the frames of a stack trace below it.
+                        if line.is_empty() || line.starts_with("from ") || line.starts_with("at ") {
+                            last
+                        } else {
+                            line
+                        }
+                    })
+            })?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let client = Arc::new_cyclic(|me| Self {
@@ -442,7 +519,11 @@ impl LspClient {
     /// Whether it may find more in a moment: some servers answer "nothing" while they load,
     /// and take a while to say that they do.
     pub fn is_settling(&self) -> bool {
-        self.loading.load(Ordering::Relaxed) || self.initialized_at.get().is_none_or(|t| t.elapsed() < Duration::from_secs(5))
+        self.loading.load(Ordering::Relaxed)
+            || self
+                .initialized_at
+                .get()
+                .is_none_or(|t| t.elapsed() < Duration::from_secs(5))
     }
 
     /// Tell the server we got its capabilities, then send what was held back meanwhile.
@@ -476,12 +557,23 @@ impl LspClient {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }))
     }
 
-    pub fn request(&self, method: &str, params: Value) -> impl std::future::Future<Output = Result<Value>> + use<> {
+    pub fn request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl std::future::Future<Output = Result<Value>> + use<> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        let running = self.pending.lock().unwrap().as_mut().map(|p| p.insert(id, tx)).is_some();
+        let running = self
+            .pending
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(|p| p.insert(id, tx))
+            .is_some();
         let name = self.name();
-        let sent = self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let sent =
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         async move {
             if !running {
                 bail!("{name} is not running");
@@ -497,7 +589,8 @@ impl LspClient {
             return;
         }
         if let Ok(text) = std::fs::read_to_string(path) {
-            let language = (self.server.language_id)(path.extension().and_then(|e| e.to_str()).unwrap_or(""));
+            let language =
+                (self.server.language_id)(path.extension().and_then(|e| e.to_str()).unwrap_or(""));
             let _ = self.notify(
                 "textDocument/didOpen",
                 json!({ "textDocument": { "uri": path_to_uri(path), "languageId": language, "version": 1, "text": text } }),
@@ -510,7 +603,10 @@ impl LspClient {
     /// sourcekit-lsp never gets to files that were opened before it had loaded their package.
     fn close(&self, path: &Path) {
         if self.opened.lock().unwrap().remove(path) {
-            let _ = self.notify("textDocument/didClose", json!({ "textDocument": { "uri": path_to_uri(path) } }));
+            let _ = self.notify(
+                "textDocument/didClose",
+                json!({ "textDocument": { "uri": path_to_uri(path) } }),
+            );
         }
     }
 
@@ -518,14 +614,35 @@ impl LspClient {
     /// files and points `answer`, a list of locations, at those.
     async fn save_library_code(&self, answer: &mut Value) {
         for item in answer.as_array_mut().into_iter().flatten() {
-            let key = if item["uri"].is_string() { "uri" } else { "targetUri" };
-            let Some(uri) = item[key].as_str().filter(|u| !u.starts_with("file:")).map(str::to_string) else { continue };
+            let key = if item["uri"].is_string() {
+                "uri"
+            } else {
+                "targetUri"
+            };
+            let Some(uri) = item[key]
+                .as_str()
+                .filter(|u| !u.starts_with("file:"))
+                .map(str::to_string)
+            else {
+                continue;
+            };
             let scheme = uri.split(':').next().unwrap_or_default();
             // jdtls offers the standard request too, but has no text there.
             let text = if scheme == "jdt" {
-                self.request("java/classFileContents", json!({ "uri": uri })).await.map(|t| t.as_str().map(str::to_string))
-            } else if self.schemes.get().is_some_and(|s| s.iter().any(|s| s == scheme)) {
-                let text = self.request("workspace/textDocumentContent", json!({ "textDocument": { "uri": uri } })).await;
+                self.request("java/classFileContents", json!({ "uri": uri }))
+                    .await
+                    .map(|t| t.as_str().map(str::to_string))
+            } else if self
+                .schemes
+                .get()
+                .is_some_and(|s| s.iter().any(|s| s == scheme))
+            {
+                let text = self
+                    .request(
+                        "workspace/textDocumentContent",
+                        json!({ "textDocument": { "uri": uri } }),
+                    )
+                    .await;
                 text.map(|t| t["text"].as_str().map(str::to_string))
             } else {
                 continue;
@@ -533,7 +650,11 @@ impl LspClient {
             match text.map(|t| t.filter(|t| !t.is_empty()).map(|t| library::save(&uri, &t))) {
                 Ok(Some(Ok(file))) => {
                     // The top of the file stands for "somewhere in here": look all through it.
-                    let range = if item["range"].is_object() { "range" } else { "targetSelectionRange" };
+                    let range = if item["range"].is_object() {
+                        "range"
+                    } else {
+                        "targetSelectionRange"
+                    };
                     if item[range]["start"]["line"] == 0 {
                         item[range]["end"]["line"] = u32::MAX.into();
                     }
@@ -555,7 +676,12 @@ impl LspClient {
         })
     }
 
-    pub fn definition(&self, path: &Path, line: u32, col: usize) -> impl std::future::Future<Output = Result<Vec<Location>>> + use<> {
+    pub fn definition(
+        &self,
+        path: &Path,
+        line: u32,
+        col: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<Location>>> + use<> {
         self.ensure_open(path);
         let req = self.request("textDocument/definition", Self::position(path, line, col));
         let (places, path, me) = (self.places.clone(), path.to_path_buf(), self.me.clone());
@@ -569,7 +695,10 @@ impl LspClient {
                 client.save_library_code(&mut answer).await;
             }
             let mut found = places.localize(parse_locations(&answer));
-            let line = std::fs::read_to_string(path).ok().and_then(|t| t.lines().nth(line as usize - 1).map(str::to_string)).unwrap_or_default();
+            let line = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|t| t.lines().nth(line as usize - 1).map(str::to_string))
+                .unwrap_or_default();
             if let Some(word) = word_around(&line, col) {
                 found.iter_mut().for_each(|l| l.land_on(word));
             }
@@ -577,7 +706,12 @@ impl LspClient {
         }
     }
 
-    pub fn references(&self, path: &Path, line: u32, col: usize) -> impl std::future::Future<Output = Result<Vec<Location>>> + use<> {
+    pub fn references(
+        &self,
+        path: &Path,
+        line: u32,
+        col: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<Location>>> + use<> {
         self.ensure_open(path);
         let mut params = Self::position(path, line, col);
         params["context"] = json!({ "includeDeclaration": true });
@@ -592,7 +726,10 @@ impl LspClient {
         }
     }
 
-    pub fn workspace_symbols(&self, query: &str) -> impl std::future::Future<Output = Result<Vec<Symbol>>> + use<> {
+    pub fn workspace_symbols(
+        &self,
+        query: &str,
+    ) -> impl std::future::Future<Output = Result<Vec<Symbol>>> + use<> {
         let req = self.request("workspace/symbol", json!({ "query": query }));
         let server = self.server;
         // Some search the standard library and dependencies too, which drowns the repository's
@@ -603,8 +740,13 @@ impl LspClient {
             let mut out = Vec::new();
             for s in v.as_array().into_iter().flatten() {
                 let loc = parse_locations(&s["location"]);
-                let Some(mut location) = loc.into_iter().next() else { continue };
-                if own.as_ref().is_some_and(|p| !p.root.iter().any(|r| location.path.starts_with(r))) {
+                let Some(mut location) = loc.into_iter().next() else {
+                    continue;
+                };
+                if own
+                    .as_ref()
+                    .is_some_and(|p| !p.root.iter().any(|r| location.path.starts_with(r)))
+                {
                     continue;
                 }
                 let name = s["name"].as_str().unwrap_or_default();
@@ -612,7 +754,9 @@ impl LspClient {
                 location.land_on(name.split('(').next().unwrap_or(name));
                 out.push(Symbol {
                     name: name.to_string(),
-                    kind: server.symbol_kind(s["kind"].as_u64().unwrap_or(0)).to_string(),
+                    kind: server
+                        .symbol_kind(s["kind"].as_u64().unwrap_or(0))
+                        .to_string(),
                     container: s["containerName"].as_str().map(str::to_string),
                     location,
                 });
@@ -626,7 +770,9 @@ impl LspClient {
 fn word_around(line: &str, col: usize) -> Option<&str> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let (before, after) = (line.get(..col)?, line.get(col..)?);
-    let start = before.rfind(|c| !is_word(c)).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let start = before.rfind(|c| !is_word(c)).map_or(0, |i| {
+        i + before[i..].chars().next().map_or(1, char::len_utf8)
+    });
     let end = col + after.find(|c| !is_word(c)).unwrap_or(after.len());
     (start < end).then(|| &line[start..end])
 }
@@ -645,10 +791,19 @@ fn parse_locations(v: &Value) -> Vec<Location> {
     };
     let mut out = Vec::new();
     for item in items {
-        let uri = item.get("uri").or_else(|| item.get("targetUri")).and_then(Value::as_str);
-        let range = item.get("range").or_else(|| item.get("targetSelectionRange"));
-        let (Some(uri), Some(range)) = (uri, range) else { continue };
-        let Some(path) = uri_to_path(uri) else { continue };
+        let uri = item
+            .get("uri")
+            .or_else(|| item.get("targetUri"))
+            .and_then(Value::as_str);
+        let range = item
+            .get("range")
+            .or_else(|| item.get("targetSelectionRange"));
+        let (Some(uri), Some(range)) = (uri, range) else {
+            continue;
+        };
+        let Some(path) = uri_to_path(uri) else {
+            continue;
+        };
         let line0 = range["start"]["line"].as_u64().unwrap_or(0) as u32;
         let ch = range["start"]["character"].as_u64().unwrap_or(0) as u32;
         let col = std::fs::read_to_string(&path)
@@ -656,7 +811,12 @@ fn parse_locations(v: &Value) -> Vec<Location> {
             .and_then(|t| t.lines().nth(line0 as usize).map(|l| utf16_to_byte(l, ch)))
             .unwrap_or(0);
         let end = (range["end"]["line"].as_u64().unwrap_or(0) as u32).saturating_add(1);
-        out.push(Location { path, line: line0 + 1, col, end });
+        out.push(Location {
+            path,
+            line: line0 + 1,
+            col,
+            end,
+        });
     }
     out
 }
@@ -672,11 +832,16 @@ fn read_message(r: &mut impl BufRead) -> Result<Option<Value>> {
         if line.is_empty() {
             break;
         }
-        if let Some((_, v)) = line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("Content-Length")) {
+        if let Some((_, v)) = line
+            .split_once(':')
+            .filter(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+        {
             len = Some(v.trim().parse::<usize>()?);
         }
     }
-    let Some(len) = len else { bail!("missing Content-Length") };
+    let Some(len) = len else {
+        bail!("missing Content-Length")
+    };
     let mut buf = vec![0; len];
     r.read_exact(&mut buf)?;
     Ok(Some(serde_json::from_slice(&buf)?))
@@ -706,7 +871,12 @@ mod tests {
         let path = dir.path().join("a.php");
         std::fs::write(&path, "<?php\n/**\n * Calls pay often.\n */\n#[A]\npublic function pay() {\n}\nfunction other() { pay(); }\n").unwrap();
         let land = |line, end, name| {
-            let mut l = Location { path: path.clone(), line, col: 0, end };
+            let mut l = Location {
+                path: path.clone(),
+                line,
+                col: 0,
+                end,
+            };
             l.land_on(name);
             (l.line, l.col)
         };
@@ -720,29 +890,71 @@ mod tests {
     fn locations_in_the_clone_show_the_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let (main, root) = (dir.path().join("main"), dir.path().join("wt"));
-        for (file, text) in [("main/same.py", "a"), ("wt/same.py", "a"), ("main/edited.py", "a"), ("wt/edited.py", "b"), ("main/node_modules/d/i.ts", "a"), ("wt/node_modules/d/i.ts", "a")] {
+        for (file, text) in [
+            ("main/same.py", "a"),
+            ("wt/same.py", "a"),
+            ("main/edited.py", "a"),
+            ("wt/edited.py", "b"),
+            ("main/node_modules/d/i.ts", "a"),
+            ("wt/node_modules/d/i.ts", "a"),
+        ] {
             let path = dir.path().join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let places = Places::new(&Project { root: root.clone(), main: main.clone(), ..Default::default() });
-        let at = |p: PathBuf| Location { path: p, line: 1, col: 0, end: 1 };
-        let found = places.localize(vec![at(main.join("same.py")), at(root.join("same.py")), at(main.join("edited.py")), at(main.join("node_modules/d/i.ts"))]);
+        let places = Places::new(&Project {
+            root: root.clone(),
+            main: main.clone(),
+            ..Default::default()
+        });
+        let at = |p: PathBuf| Location {
+            path: p,
+            line: 1,
+            col: 0,
+            end: 1,
+        };
+        let found = places.localize(vec![
+            at(main.join("same.py")),
+            at(root.join("same.py")),
+            at(main.join("edited.py")),
+            at(main.join("node_modules/d/i.ts")),
+        ]);
         let paths: Vec<_> = found.into_iter().map(|l| l.path).collect();
-        assert_eq!(paths, [root.join("same.py"), main.join("edited.py"), main.join("node_modules/d/i.ts")]);
+        assert_eq!(
+            paths,
+            [
+                root.join("same.py"),
+                main.join("edited.py"),
+                main.join("node_modules/d/i.ts")
+            ]
+        );
     }
 
     #[test]
     fn uris() {
-        let p = Path::new(if cfg!(windows) { r"C:\a b\c.rs" } else { "/tmp/a b/c.rs" });
-        assert_eq!(path_to_uri(p), if cfg!(windows) { "file:///C:/a%20b/c.rs" } else { "file:///tmp/a%20b/c.rs" });
+        let p = Path::new(if cfg!(windows) {
+            r"C:\a b\c.rs"
+        } else {
+            "/tmp/a b/c.rs"
+        });
+        assert_eq!(
+            path_to_uri(p),
+            if cfg!(windows) {
+                "file:///C:/a%20b/c.rs"
+            } else {
+                "file:///tmp/a%20b/c.rs"
+            }
+        );
         assert_eq!(uri_to_path(&path_to_uri(p)).unwrap(), p);
     }
 
     #[test]
     fn windows_uris() {
         assert_eq!(windows_uri_path(r"C:\a\b.rs"), "///C:/a/b.rs");
-        assert_eq!(windows_uri_path(r"\\server\share\b.rs"), "//server/share/b.rs");
+        assert_eq!(
+            windows_uri_path(r"\\server\share\b.rs"),
+            "//server/share/b.rs"
+        );
         assert_eq!(windows_path("/c:/a/b.rs"), r"C:\a\b.rs");
         assert_eq!(windows_path("server/share/b.rs"), r"\\server\share\b.rs");
     }

@@ -11,7 +11,9 @@ use super::window_controls::{Side, window_controls};
 use super::*;
 use crate::classify::Level;
 use crate::cli::Target;
-use crate::forge::{Anchor, Discussion, Forge, NewComment, Note, Profile, ReviewOutcome, Snapshot, User};
+use crate::forge::{
+    Anchor, Discussion, Forge, NewComment, Note, Profile, ReviewOutcome, Snapshot, User,
+};
 use crate::highlight::{self, LineHighlights};
 use crate::lsp::{self, LspClient, Server};
 use crate::session::{self, DiffSet, Repo, TextFile};
@@ -24,7 +26,9 @@ use gpui::*;
 use gpui_component::avatar::Avatar;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::hover_card::HoverCard;
-use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, notification::Notification, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, notification::Notification, v_flex,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -58,7 +62,15 @@ pub struct Loc {
 
 impl Loc {
     pub fn changes() -> Self {
-        Loc { kind: LocKind::Changes, line: None, col: None, label: "Changes".into(), scroll: None, source: None, page: 0 }
+        Loc {
+            kind: LocKind::Changes,
+            line: None,
+            col: None,
+            label: "Changes".into(),
+            scroll: None,
+            source: None,
+            page: 0,
+        }
     }
 }
 
@@ -72,7 +84,12 @@ impl Tab {
         &self.trail[self.cursor]
     }
     fn title(&self) -> SharedString {
-        self.trail.iter().rev().find(|l| l.kind != LocKind::Changes).map(|l| l.label.clone()).unwrap_or_else(|| "Changes".into())
+        self.trail
+            .iter()
+            .rev()
+            .find(|l| l.kind != LocKind::Changes)
+            .map(|l| l.label.clone())
+            .unwrap_or_else(|| "Changes".into())
     }
 }
 
@@ -179,7 +196,13 @@ pub struct ReviewApp {
 }
 
 impl ReviewApp {
-    pub fn new(target: Target, forge: Arc<dyn Forge>, clone_path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        target: Target,
+        forge: Arc<dyn Forge>,
+        clone_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let this = cx.entity().downgrade();
         let sidebar = cx.new(|cx| Sidebar::new(this.clone(), cx));
         let panel = cx.new(|cx| Panel::new(this.clone(), window, cx));
@@ -189,10 +212,11 @@ impl ReviewApp {
         let image_task = cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
             while img_rx.next().await.is_some() {
-                if this.update(cx, |app, cx| {
-                    app.rebuild_views(cx);
-                })
-                .is_err()
+                if this
+                    .update(cx, |app, cx| {
+                        app.rebuild_views(cx);
+                    })
+                    .is_err()
                 {
                     break;
                 }
@@ -205,8 +229,14 @@ impl ReviewApp {
             use futures::StreamExt as _;
             while let Some((path, viewed)) = viewed_rx.next().await {
                 let (f, p) = (f.clone(), path.clone());
-                let res = cx.background_executor().spawn(async move { f.set_viewed(&p, viewed) }).await;
-                if this.update(cx, |app, cx| app.viewed_saved(path, res, cx)).is_err() {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { f.set_viewed(&p, viewed) })
+                    .await;
+                if this
+                    .update(cx, |app, cx| app.viewed_saved(path, res, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -240,7 +270,10 @@ impl ReviewApp {
             servers_allowed: false,
             dark: cx.theme().is_dark(),
             repo_files: Arc::new(vec![]),
-            tabs: vec![Tab { trail: vec![Loc::changes()], cursor: 0 }],
+            tabs: vec![Tab {
+                trail: vec![Loc::changes()],
+                cursor: 0,
+            }],
             active_tab: 0,
             changes_view: None,
             file_views: HashMap::new(),
@@ -249,9 +282,17 @@ impl ReviewApp {
             panel,
             panel_open: false,
             sidebar_open: true,
-            sidebar_width: Store::load().sidebar_width.map(px).unwrap_or(SIDEBAR_WIDTH).clamp(SIDEBAR_MIN, SIDEBAR_MAX),
+            sidebar_width: Store::load()
+                .sidebar_width
+                .map(px)
+                .unwrap_or(SIDEBAR_WIDTH)
+                .clamp(SIDEBAR_MIN, SIDEBAR_MAX),
             sidebar_resizing: false,
-            panel_height: Store::load().panel_height.map(px).unwrap_or(PANEL_HEIGHT).max(PANEL_MIN),
+            panel_height: Store::load()
+                .panel_height
+                .map(px)
+                .unwrap_or(PANEL_HEIGHT)
+                .max(PANEL_MIN),
             panel_resizing: None,
             drag_armed: false,
             picker: None,
@@ -298,25 +339,39 @@ impl ReviewApp {
         .detach();
         // The shortcuts need the focus inside the app: take it back when the input that had it
         // closes (the search panel, the find bar, a comment box).
-        cx.on_focus_lost(window, |app, window, cx| app.focus.focus(window, cx)).detach();
-        window.observe_window_appearance(|window, cx| {
-            super::sync_theme(window, cx);
+        cx.on_focus_lost(window, |app, window, cx| app.focus.focus(window, cx))
+            .detach();
+        window
+            .observe_window_appearance(|window, cx| {
+                super::sync_theme(window, cx);
+            })
+            .detach();
+        cx.observe_global_in::<crate::settings::Settings>(window, |app, window, cx| {
+            app.settings_changed(window, cx)
         })
         .detach();
-        cx.observe_global_in::<crate::settings::Settings>(window, |app, window, cx| app.settings_changed(window, cx)).detach();
-        cx.observe_global::<gpui_component::Theme>(|app, cx| app.theme_changed(cx)).detach();
+        cx.observe_global::<gpui_component::Theme>(|app, cx| app.theme_changed(cx))
+            .detach();
         app.show_config_problems(super::keys::problems(cx), window, cx);
         app.show_config_problems(settings::problems(cx), window, cx);
         // The desktop's settings say where the window buttons go, and arrive after the window opens.
-        cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_button_layout_changed(window, |_, _, cx| cx.notify())
+            .detach();
         app
     }
 
-    fn show_config_problems(&self, problems: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_config_problems(
+        &self,
+        problems: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(problems) = problems {
             log::error!("{problems}");
             // Once the window has its root view, which shows the notifications.
-            window.defer(cx, move |window, cx| window.push_notification(Notification::error(problems).autohide(false), cx));
+            window.defer(cx, move |window, cx| {
+                window.push_notification(Notification::error(problems).autohide(false), cx)
+            });
         }
     }
 
@@ -366,22 +421,31 @@ impl ReviewApp {
             // Fetch the MR head while the API calls run.
             let prefetch = (!local).then(|| {
                 let (t, cp) = (target.clone(), clone_path.clone());
-                cx.background_executor().spawn(async move { session::prefetch_head(&cp, &t) })
+                cx.background_executor()
+                    .spawn(async move { session::prefetch_head(&cp, &t) })
             });
             let f = forge.clone();
-            let snap = cx.background_executor().spawn(async move { f.load() }).await;
+            let snap = cx
+                .background_executor()
+                .spawn(async move { f.load() })
+                .await;
             // The change marker too, so the first poll has something to compare against. After
             // the load, which tells the forge the head commit and CI state the marker watches;
             // it runs alongside the git work below.
             let f = forge.clone();
-            let marker = cx.background_executor().spawn(async move { f.change_marker().ok().flatten() });
+            let marker = cx
+                .background_executor()
+                .spawn(async move { f.change_marker().ok().flatten() });
             let mut snap = match snap {
                 Ok(s) => s,
                 Err(e) => return this.update(cx, |app, cx| app.fail(e, cx)).unwrap_or(()),
             };
             set_status(cx, "Fetching commits and preparing worktree…");
             let prefetched = match prefetch {
-                Some(task) => task.await.inspect_err(|e| log::info!("prefetching the MR head failed: {e:#}")).is_ok(),
+                Some(task) => task
+                    .await
+                    .inspect_err(|e| log::info!("prefetching the MR head failed: {e:#}"))
+                    .is_ok(),
                 None => false,
             };
             let (t2, cp) = (target.clone(), clone_path.clone());
@@ -389,7 +453,12 @@ impl ReviewApp {
                 .background_executor()
                 .spawn(async move {
                     let repo = session::prepare_repo(&cp, &t2, &mut snap, local, prefetched)?;
-                    let diff = session::build_diff(&repo, &snap.info.base_sha, &snap.info.head_sha, &snap.generated)?;
+                    let diff = session::build_diff(
+                        &repo,
+                        &snap.info.base_sha,
+                        &snap.info.head_sha,
+                        &snap.generated,
+                    )?;
                     let files = crate::git::ls_files(&repo.worktree).unwrap_or_default();
                     let baseline = session::review_baseline(&snap, &t2);
                     anyhow::Ok((repo, snap, diff, files, baseline))
@@ -414,7 +483,10 @@ impl ReviewApp {
         }
         let forge = self.forge.clone();
         let task = cx.spawn(async move |this, cx| {
-            let profile = cx.background_executor().spawn(async move { forge.author_profile(&author) }).await;
+            let profile = cx
+                .background_executor()
+                .spawn(async move { forge.author_profile(&author) })
+                .await;
             this.update(cx, |app, cx| match profile {
                 Ok(p) => {
                     app.author_profile = Some(p);
@@ -448,51 +520,96 @@ impl ReviewApp {
             .gap_1()
             .cursor_pointer()
             .child(small)
-            .child(div().text_size(LABEL_SIZE).text_color(p.muted).child(author.username.clone()));
+            .child(
+                div()
+                    .text_size(LABEL_SIZE)
+                    .text_color(p.muted)
+                    .child(author.username.clone()),
+            );
         let author = author.clone();
         let profile = self.author_profile.clone().unwrap_or_default();
-        HoverCard::new("author-card").open_delay(Duration::from_millis(300)).trigger(trigger).content(move |_, _, cx| {
-            let p = palette(cx);
-            let name = profile.name.clone().unwrap_or_else(|| author.name.clone());
-            let web_url = author.web_url.clone();
-            let joined = profile
-                .joined
-                .as_deref()
-                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-                .map(|d| format!("Joined {}", d.format("%b %Y")));
-            v_flex()
-                .debug_selector(|| "author-card".into())
-                .w(px(300.))
-                .gap_2()
-                .text_size(UI_SIZE)
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .child(avatar_of(&author, image.clone(), 40.))
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .flex_1()
-                                .child(h_flex().gap_2().child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name)).when_some(profile.role.clone(), |d, role| {
-                                    d.child(div().flex_none().px_1p5().rounded_sm().border_1().border_color(p.border).text_size(LABEL_SIZE).text_color(p.muted).child(role))
-                                }))
-                                .child(div().text_color(p.muted).child(format!("@{}", author.username))),
-                        ),
-                )
-                .when_some(profile.status.clone(), |d, status| d.child(div().text_color(p.pending).child(status)))
-                .when(!profile.details.is_empty(), |d| d.child(div().child(profile.details.join(" · "))))
-                .when_some(profile.bio.clone(), |d, bio| d.child(div().text_color(p.muted).line_clamp(3).child(bio)))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .text_size(LABEL_SIZE)
-                        .text_color(p.muted)
-                        .when_some(joined, |d, j| d.child(j))
-                        .when(!web_url.is_empty(), |d| {
-                            d.child(div().id("author-profile").text_color(p.accent).cursor_pointer().child("Open profile ↗").on_click(move |_, _, cx| cx.open_url(&web_url)))
-                        }),
-                )
-        })
+        HoverCard::new("author-card")
+            .open_delay(Duration::from_millis(300))
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                let p = palette(cx);
+                let name = profile.name.clone().unwrap_or_else(|| author.name.clone());
+                let web_url = author.web_url.clone();
+                let joined = profile
+                    .joined
+                    .as_deref()
+                    .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                    .map(|d| format!("Joined {}", d.format("%b %Y")));
+                v_flex()
+                    .debug_selector(|| "author-card".into())
+                    .w(px(300.))
+                    .gap_2()
+                    .text_size(UI_SIZE)
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(avatar_of(&author, image.clone(), 40.))
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .truncate()
+                                                    .child(name),
+                                            )
+                                            .when_some(profile.role.clone(), |d, role| {
+                                                d.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .px_1p5()
+                                                        .rounded_sm()
+                                                        .border_1()
+                                                        .border_color(p.border)
+                                                        .text_size(LABEL_SIZE)
+                                                        .text_color(p.muted)
+                                                        .child(role),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(p.muted)
+                                            .child(format!("@{}", author.username)),
+                                    ),
+                            ),
+                    )
+                    .when_some(profile.status.clone(), |d, status| {
+                        d.child(div().text_color(p.pending).child(status))
+                    })
+                    .when(!profile.details.is_empty(), |d| {
+                        d.child(div().child(profile.details.join(" · ")))
+                    })
+                    .when_some(profile.bio.clone(), |d, bio| {
+                        d.child(div().text_color(p.muted).line_clamp(3).child(bio))
+                    })
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_size(LABEL_SIZE)
+                            .text_color(p.muted)
+                            .when_some(joined, |d, j| d.child(j))
+                            .when(!web_url.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id("author-profile")
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .child("Open profile ↗")
+                                        .on_click(move |_, _, cx| cx.open_url(&web_url)),
+                                )
+                            }),
+                    )
+            })
     }
 
     fn fail(&mut self, e: anyhow::Error, cx: &mut Context<Self>) {
@@ -501,7 +618,17 @@ impl ReviewApp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn loaded(&mut self, repo: Repo, snap: Snapshot, diff: DiffSet, files: Vec<String>, baseline: Option<String>, viewed_seq: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn loaded(
+        &mut self,
+        repo: Repo,
+        snap: Snapshot,
+        diff: DiffSet,
+        files: Vec<String>,
+        baseline: Option<String>,
+        viewed_seq: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let repo = Arc::new(repo);
         self.baseline = baseline;
         self.repo = Some(repo.clone());
@@ -530,31 +657,58 @@ impl ReviewApp {
     /// the change needs start right away, others when first asked something. One that runs
     /// already keeps running, unless the settings now name another program.
     fn sync_servers(&mut self, cx: &mut Context<Self>) {
-        let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else { return };
+        let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else {
+            return;
+        };
         let settings = settings::get(cx).clone();
         let start = settings.start_servers;
         let project = Arc::new(lsp::Project {
             root: repo.worktree.clone(),
             main: repo.main.clone(),
             files: self.repo_files.clone(),
-            changed: self.full.iter().flat_map(|d| &d.files).map(|f| f.diff.new_path.clone()).collect(),
-            programs: settings.server_paths.iter().map(|(key, path)| (*key, crate::config::expand(path))).collect(),
+            changed: self
+                .full
+                .iter()
+                .flat_map(|d| &d.files)
+                .map(|f| f.diff.new_path.clone())
+                .collect(),
+            programs: settings
+                .server_paths
+                .iter()
+                .map(|(key, path)| (*key, crate::config::expand(path)))
+                .collect(),
         });
         let mut running = std::mem::take(&mut self.servers);
         let wanted: Vec<NavServer> = lsp::SERVERS
             .iter()
-            .filter(|server| start != StartServers::Never && !settings.servers_off.contains(server.key))
+            .filter(|server| {
+                start != StartServers::Never && !settings.servers_off.contains(server.key)
+            })
             .map(|server| {
                 let program = project.programs.get(server.key);
-                let same = |s: &NavServer| std::ptr::eq(s.server, server) && s.project.programs.get(server.key) == program;
+                let same = |s: &NavServer| {
+                    std::ptr::eq(s.server, server) && s.project.programs.get(server.key) == program
+                };
                 match running.iter().position(same) {
                     Some(ix) => running.swap_remove(ix),
-                    None => NavServer { server, project: project.clone(), folders: server.folders(&project), client: None, run: 0, status: lsp::Status::Idle, warned: false, restarts: 0 },
+                    None => NavServer {
+                        server,
+                        project: project.clone(),
+                        folders: server.folders(&project),
+                        client: None,
+                        run: 0,
+                        status: lsp::Status::Idle,
+                        warned: false,
+                        restarts: 0,
+                    },
                 }
             })
             .filter(|s| !s.folders.is_empty())
             .collect();
-        self.servers_held = start == StartServers::AskForForks && snap.from_anothers_fork() && !self.servers_allowed && !wanted.is_empty();
+        self.servers_held = start == StartServers::AskForForks
+            && snap.from_anothers_fork()
+            && !self.servers_allowed
+            && !wanted.is_empty();
         if self.servers_held {
             return;
         }
@@ -592,9 +746,15 @@ impl ReviewApp {
             .background_executor()
             .spawn(async move {
                 let on_status = tx.clone();
-                LspClient::start(server, &project, &folders, prime, Arc::new(move |s| {
-                    let _ = on_status.unbounded_send(s);
-                }))
+                LspClient::start(
+                    server,
+                    &project,
+                    &folders,
+                    prime,
+                    Arc::new(move |s| {
+                        let _ = on_status.unbounded_send(s);
+                    }),
+                )
                 .map_err(|e| {
                     let e = format!("{e:#}");
                     let _ = tx.unbounded_send(lsp::Status::Failed(e.clone()));
@@ -611,7 +771,9 @@ impl ReviewApp {
             while let Some(status) = rx.next().await {
                 let current = this.update(cx, |app, cx| {
                     // Not there if the server was stopped, or started again.
-                    let Some(s) = app.servers.iter_mut().find(|s| s.run == run) else { return false };
+                    let Some(s) = app.servers.iter_mut().find(|s| s.run == run) else {
+                        return false;
+                    };
                     s.status = status;
                     cx.notify();
                     true
@@ -635,7 +797,11 @@ impl ReviewApp {
             use futures::StreamExt as _;
             loop {
                 let active = this.update(cx, |app, _| app.window_active).unwrap_or(false);
-                let timer = cx.background_executor().timer(if active { POLL_FOCUSED } else { POLL_BACKGROUND });
+                let timer = cx.background_executor().timer(if active {
+                    POLL_FOCUSED
+                } else {
+                    POLL_BACKGROUND
+                });
                 futures::future::select(timer, rx.next()).await;
                 if this.update(cx, |app, cx| app.poll(cx)).is_err() {
                     break;
@@ -657,14 +823,21 @@ impl ReviewApp {
         }
         // The executor's clock, not `Instant::now`, so tests can fast-forward it.
         let now = cx.background_executor().now();
-        let full_every = if self.window_active { FULL_REFRESH_FOCUSED } else { FULL_REFRESH_BACKGROUND };
+        let full_every = if self.window_active {
+            FULL_REFRESH_FOCUSED
+        } else {
+            FULL_REFRESH_BACKGROUND
+        };
         if self.last_full_refresh.is_none_or(|t| now - t >= full_every) {
             return self.refresh(false, cx);
         }
         self.refreshing = true;
         let forge = self.forge.clone();
         let task = cx.spawn(async move |this, cx| {
-            let res = cx.background_executor().spawn(async move { forge.change_marker() }).await;
+            let res = cx
+                .background_executor()
+                .spawn(async move { forge.change_marker() })
+                .await;
             let _ = this.update(cx, |app, cx| {
                 app.refreshing = false;
                 match res {
@@ -678,7 +851,11 @@ impl ReviewApp {
                     }
                     // No cheap check (local reviews): refresh on a timer as before.
                     Ok(None) => {
-                        let every = if app.window_active { REFRESH_WITHOUT_MARKER } else { POLL_BACKGROUND };
+                        let every = if app.window_active {
+                            REFRESH_WITHOUT_MARKER
+                        } else {
+                            POLL_BACKGROUND
+                        };
                         let now = cx.background_executor().now();
                         if app.last_full_refresh.is_none_or(|t| now - t >= every) {
                             app.refresh(false, cx);
@@ -774,7 +951,9 @@ impl ReviewApp {
     /// from the commit it was written on to the one under review, fetching that commit if
     /// needed. Threads that can't be followed stay in their file's "outdated" group.
     fn follow_outdated(&mut self, cx: &mut Context<Self>) {
-        let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else { return };
+        let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else {
+            return;
+        };
         let jobs: Vec<(String, bool, String, String, String, u32)> = snap
             .discussions
             .iter()
@@ -782,8 +961,22 @@ impl ReviewApp {
             .filter_map(|d| {
                 let a = d.anchor.as_ref()?;
                 match (a.new_line, a.old_line) {
-                    (Some(n), _) if !a.head_sha.is_empty() => Some((d.id.clone(), true, a.head_sha.clone(), snap.info.head_sha.clone(), a.new_path.clone(), n)),
-                    (None, Some(o)) if !a.base_sha.is_empty() => Some((d.id.clone(), false, a.base_sha.clone(), snap.info.base_sha.clone(), a.old_path.clone(), o)),
+                    (Some(n), _) if !a.head_sha.is_empty() => Some((
+                        d.id.clone(),
+                        true,
+                        a.head_sha.clone(),
+                        snap.info.head_sha.clone(),
+                        a.new_path.clone(),
+                        n,
+                    )),
+                    (None, Some(o)) if !a.base_sha.is_empty() => Some((
+                        d.id.clone(),
+                        false,
+                        a.base_sha.clone(),
+                        snap.info.base_sha.clone(),
+                        a.old_path.clone(),
+                        o,
+                    )),
                     _ => None,
                 }
             })
@@ -795,18 +988,28 @@ impl ReviewApp {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut changes: HashMap<(String, String, String), Option<Vec<(u32, u32, u32, u32)>>> = HashMap::new();
+                    let mut changes: HashMap<
+                        (String, String, String),
+                        Option<Vec<(u32, u32, u32, u32)>>,
+                    > = HashMap::new();
                     let mut found = vec![];
                     for (id, new_side, from, to, path, line) in jobs {
-                        let ranges = changes.entry((from.clone(), to.clone(), path.clone())).or_insert_with(|| {
-                            if from == to {
-                                return Some(vec![]);
-                            }
-                            crate::git::ensure_commit(&repo.main, &repo.remote, &from).ok()?;
-                            // A file gone from that path (moved or deleted) has no line to follow to.
-                            crate::git::git(&repo.main, &["cat-file", "-e", &format!("{to}:{path}")]).ok()?;
-                            crate::git::changed_ranges(&repo.main, &from, &to, &path, &path).ok()
-                        });
+                        let ranges = changes
+                            .entry((from.clone(), to.clone(), path.clone()))
+                            .or_insert_with(|| {
+                                if from == to {
+                                    return Some(vec![]);
+                                }
+                                crate::git::ensure_commit(&repo.main, &repo.remote, &from).ok()?;
+                                // A file gone from that path (moved or deleted) has no line to follow to.
+                                crate::git::git(
+                                    &repo.main,
+                                    &["cat-file", "-e", &format!("{to}:{path}")],
+                                )
+                                .ok()?;
+                                crate::git::changed_ranges(&repo.main, &from, &to, &path, &path)
+                                    .ok()
+                            });
                         if let Some(r) = ranges {
                             found.push((id, (new_side, crate::git::follow_line(r, line))));
                         }
@@ -836,14 +1039,24 @@ impl ReviewApp {
         self.highlights.clear();
         self.file_texts.clear();
         self.file_views.clear();
-        self.tabs = vec![Tab { trail: vec![Loc::changes()], cursor: 0 }];
+        self.tabs = vec![Tab {
+            trail: vec![Loc::changes()],
+            cursor: 0,
+        }];
         self.active_tab = 0;
         self.load(window, cx);
     }
 
     /// ⌘⇧H: Off, or back to the last level.
     pub fn toggle_noise(&mut self, cx: &mut Context<Self>) {
-        self.set_noise(if self.noise == Level::Off { self.last_noise } else { Level::Off }, cx);
+        self.set_noise(
+            if self.noise == Level::Off {
+                self.last_noise
+            } else {
+                Level::Off
+            },
+            cx,
+        );
     }
 
     pub fn set_noise(&mut self, level: Level, cx: &mut Context<Self>) {
@@ -872,7 +1085,12 @@ impl ReviewApp {
     }
 
     /// Run `f` on a child view after the current update finishes, so it may read the app.
-    pub fn defer_view(&self, view: Entity<CodeView>, cx: &mut Context<Self>, f: impl FnOnce(&mut CodeView, &mut Context<CodeView>) + 'static) {
+    pub fn defer_view(
+        &self,
+        view: Entity<CodeView>,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut CodeView, &mut Context<CodeView>) + 'static,
+    ) {
         cx.defer(move |cx| {
             view.update(cx, |v, cx| f(v, cx));
         });
@@ -893,7 +1111,11 @@ impl ReviewApp {
         });
     }
 
-    fn with_window(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    fn with_window(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) {
         if let Some(handle) = self.window_handle {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| f(window, cx));
@@ -911,7 +1133,10 @@ impl ReviewApp {
     }
 
     pub fn discussions(&self) -> &[Discussion] {
-        self.snap.as_ref().map(|s| s.discussions.as_slice()).unwrap_or(&[])
+        self.snap
+            .as_ref()
+            .map(|s| s.discussions.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn discussion(&self, id: &str) -> Option<&Discussion> {
@@ -919,7 +1144,11 @@ impl ReviewApp {
     }
 
     pub fn pending_count(&self) -> usize {
-        self.discussions().iter().flat_map(|d| &d.notes).filter(|n| n.pending).count()
+        self.discussions()
+            .iter()
+            .flat_map(|d| &d.notes)
+            .filter(|n| n.pending)
+            .count()
     }
 
     pub fn worktree(&self) -> Option<&Path> {
@@ -940,12 +1169,18 @@ impl ReviewApp {
     }
 
     pub fn toggle_viewed(&mut self, path: &str, cx: &mut Context<Self>) {
-        let find = |d: &Option<Arc<DiffSet>>| d.as_ref().and_then(|d| d.files.iter().find(|f| f.path() == path)).map(|f| f.fingerprint.clone());
+        let find = |d: &Option<Arc<DiffSet>>| {
+            d.as_ref()
+                .and_then(|d| d.files.iter().find(|f| f.path() == path))
+                .map(|f| f.fingerprint.clone())
+        };
         // A file changed back to how the target branch has it is only in the since-last-review
         // diff. The platform doesn't know it as a changed file, so its mark stays local.
         let in_full = find(&self.full);
         let on_platform = in_full.is_some();
-        let Some(fp) = in_full.or_else(|| find(&self.since)) else { return };
+        let Some(fp) = in_full.or_else(|| find(&self.since)) else {
+            return;
+        };
         let now_viewed = !self.is_viewed(path, &fp);
         if now_viewed {
             self.viewed.insert(path.to_string(), fp.clone());
@@ -980,17 +1215,26 @@ impl ReviewApp {
         self.viewed_seq += 1;
         self.viewed_saved.insert(path.clone(), self.viewed_seq);
         if let Err(e) = res {
-            self.notify_error(&format!("Couldn't save \"Viewed\" for {path} on the server: {e:#}"), cx);
+            self.notify_error(
+                &format!("Couldn't save \"Viewed\" for {path} on the server: {e:#}"),
+                cx,
+            );
         }
     }
 
     /// Take the platform's viewed marks for the files on screen, except for files whose
     /// toggle was saved after the snapshot's fetch began (`viewed_seq`) or is still saving.
     fn apply_remote_viewed(&mut self, remote: Option<&HashMap<String, bool>>, viewed_seq: u64) {
-        let (Some(remote), Some(full)) = (remote, &self.full) else { return };
-        let files = full.files.iter().map(|f| (f.path(), f.fingerprint.as_str()));
+        let (Some(remote), Some(full)) = (remote, &self.full) else {
+            return;
+        };
+        let files = full
+            .files
+            .iter()
+            .map(|f| (f.path(), f.fingerprint.as_str()));
         let changes = remote_viewed_changes(&self.viewed, files, remote, |p| {
-            self.viewed_saving.contains_key(p) || self.viewed_saved.get(p).is_some_and(|&s| s > viewed_seq)
+            self.viewed_saving.contains_key(p)
+                || self.viewed_saved.get(p).is_some_and(|&s| s > viewed_seq)
         });
         if changes.is_empty() {
             return;
@@ -1017,11 +1261,15 @@ impl ReviewApp {
     // ---------------------------------------------------------------- highlighting
 
     pub fn highlights_for(&self, rev: &str, path: &str) -> Option<&LineHighlights> {
-        self.highlights.get(&(rev.to_string(), path.to_string())).and_then(|h| h.as_ref())
+        self.highlights
+            .get(&(rev.to_string(), path.to_string()))
+            .and_then(|h| h.as_ref())
     }
 
     fn request_diff_highlights(&mut self, cx: &mut Context<Self>) {
-        let Some(diff) = self.diff().cloned() else { return };
+        let Some(diff) = self.diff().cloned() else {
+            return;
+        };
         for f in &diff.files {
             if f.generated || f.diff.binary {
                 continue;
@@ -1035,7 +1283,13 @@ impl ReviewApp {
         }
     }
 
-    pub fn request_highlight(&mut self, rev: String, path: String, text: Arc<TextFile>, cx: &mut Context<Self>) {
+    pub fn request_highlight(
+        &mut self,
+        rev: String,
+        path: String,
+        text: Arc<TextFile>,
+        cx: &mut Context<Self>,
+    ) {
         let key = (rev, path.clone());
         if self.highlights.contains_key(&key) || highlight::language_for_path(&path).is_none() {
             return;
@@ -1043,7 +1297,10 @@ impl ReviewApp {
         self.highlights.insert(key.clone(), None);
         let theme = cx.theme().highlight_theme.clone();
         let task = cx.spawn(async move |this, cx| {
-            let h = cx.background_executor().spawn(async move { highlight::highlight(&path, &text, &theme) }).await;
+            let h = cx
+                .background_executor()
+                .spawn(async move { highlight::highlight(&path, &text, &theme) })
+                .await;
             let _ = this.update(cx, |app, cx| {
                 app.highlights.insert(key, h);
                 cx.notify();
@@ -1070,7 +1327,9 @@ impl ReviewApp {
     /// The version "Since my last review" starts from: the one last reviewed, unless that is
     /// the version on screen.
     pub fn since_baseline(&self) -> Option<&String> {
-        self.baseline.as_ref().filter(|b| self.snap.as_ref().is_some_and(|s| **b != s.info.head_sha))
+        self.baseline
+            .as_ref()
+            .filter(|b| self.snap.as_ref().is_some_and(|s| **b != s.info.head_sha))
     }
 
     pub fn set_mode(&mut self, mode: DiffMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -1079,12 +1338,18 @@ impl ReviewApp {
         }
         if mode == DiffMode::Since {
             let Some(baseline) = self.since_baseline().cloned() else {
-                let msg = if self.baseline.is_some() { "Nothing new since your last review." } else { "No earlier review of yours found for this MR." };
+                let msg = if self.baseline.is_some() {
+                    "Nothing new since your last review."
+                } else {
+                    "No earlier review of yours found for this MR."
+                };
                 self.notify_info(msg, cx);
                 return;
             };
             if self.since.is_none() {
-                let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else { return };
+                let (Some(repo), Some(snap)) = (self.repo.clone(), self.snap.clone()) else {
+                    return;
+                };
                 self.since_job += 1;
                 let job = self.since_job;
                 self.busy = Some("Computing changes since your last review…".into());
@@ -1108,7 +1373,10 @@ impl ReviewApp {
                                 app.since = Some(Arc::new(d));
                                 app.set_mode(DiffMode::Since, window, cx);
                             }
-                            Err(e) => app.notify_error(&format!("Could not compute changes since your last review: {e:#}"), cx),
+                            Err(e) => app.notify_error(
+                                &format!("Could not compute changes since your last review: {e:#}"),
+                                cx,
+                            ),
                         }
                     });
                 });
@@ -1154,7 +1422,12 @@ impl ReviewApp {
         self.tabs[self.active_tab].current()
     }
 
-    pub fn view_for(&mut self, loc: &Loc, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CodeView>> {
+    pub fn view_for(
+        &mut self,
+        loc: &Loc,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<CodeView>> {
         match &loc.kind {
             LocKind::Changes => self.changes_view.clone(),
             LocKind::File(p) => {
@@ -1233,7 +1506,14 @@ impl ReviewApp {
 
     /// Move to `loc`: in the current tab (adding a trail step, or replacing it when browsing
     /// the same results list), or in a new tab.
-    pub fn navigate(&mut self, mut loc: Loc, new_tab: bool, origin: Option<Loc>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn navigate(
+        &mut self,
+        mut loc: Loc,
+        new_tab: bool,
+        origin: Option<Loc>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.save_scroll(cx);
         loc.scroll = None;
         self.new_page(&mut loc);
@@ -1288,28 +1568,48 @@ impl ReviewApp {
     /// back. Like Safari, a gesture is locked to its axis once it has moved a little: a
     /// sideways one doesn't also scroll the text, nor does its momentum after the fingers
     /// lift. Returns whether to keep the event from the views below.
-    fn track_swipe(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn track_swipe(
+        &mut self,
+        ev: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         const DECIDE: Pixels = px(6.);
         const MOMENTUM: Duration = Duration::from_millis(1500);
         // Only trackpads report pixels; a mouse wheel's lines are never a swipe.
-        let ScrollDelta::Pixels(delta) = ev.delta else { return false };
+        let ScrollDelta::Pixels(delta) = ev.delta else {
+            return false;
+        };
         match ev.touch_phase {
             // The page behind a dialog stays.
-            TouchPhase::Started if self.picker.is_some() || self.finish.is_some() || self.settings.is_some() => {
+            TouchPhase::Started
+                if self.picker.is_some() || self.finish.is_some() || self.settings.is_some() =>
+            {
                 self.swipe = None;
                 false
             }
             TouchPhase::Started => {
                 self.swipe_id += 1;
-                let width = window.viewport_size().width - if self.sidebar_open { self.sidebar_width } else { px(0.) };
-                self.swipe = Some(Swipe { id: self.swipe_id, width, ..Default::default() });
+                let width = window.viewport_size().width
+                    - if self.sidebar_open {
+                        self.sidebar_width
+                    } else {
+                        px(0.)
+                    };
+                self.swipe = Some(Swipe {
+                    id: self.swipe_id,
+                    width,
+                    ..Default::default()
+                });
                 cx.notify();
                 false
             }
             TouchPhase::Moved => {
                 let (can_back, can_forward) = self.can_go();
                 let (same_back, same_forward) = self.same_view_steps();
-                let Some(sw) = &mut self.swipe else { return false };
+                let Some(sw) = &mut self.swipe else {
+                    return false;
+                };
                 if let Some(ended) = sw.ended {
                     // Momentum: swallowed after a sideways gesture, for a while.
                     if ended.elapsed() > MOMENTUM {
@@ -1320,7 +1620,9 @@ impl ReviewApp {
                     return sw.sideways == Some(true);
                 }
                 sw.moved += delta;
-                if sw.sideways.is_none() && (sw.moved.x.abs() >= DECIDE || sw.moved.y.abs() >= DECIDE) {
+                if sw.sideways.is_none()
+                    && (sw.moved.x.abs() >= DECIDE || sw.moved.y.abs() >= DECIDE)
+                {
                     sw.sideways = Some(sw.moved.x.abs() > sw.moved.y.abs() * 1.5);
                 }
                 if sw.sideways != Some(true) {
@@ -1328,25 +1630,49 @@ impl ReviewApp {
                 }
                 let x = sw.moved.x;
                 // A step showing the very same page (Changes twice) has nothing to slide in.
-                let possible = if x > px(0.) { can_back && !same_back } else { can_forward && !same_forward };
+                let possible = if x > px(0.) {
+                    can_back && !same_back
+                } else {
+                    can_forward && !same_forward
+                };
                 // Nothing that way: the page gives a little and resists, as in Safari.
-                sw.offset = if possible { x.clamp(-sw.width, sw.width) } else { (x * 0.15).clamp(px(-40.), px(40.)) };
+                sw.offset = if possible {
+                    x.clamp(-sw.width, sw.width)
+                } else {
+                    (x * 0.15).clamp(px(-40.), px(40.))
+                };
                 cx.notify();
                 true
             }
             _ => {
                 let (can_back, can_forward) = self.can_go();
                 let (same_back, same_forward) = self.same_view_steps();
-                let Some(sw) = &mut self.swipe else { return false };
+                let Some(sw) = &mut self.swipe else {
+                    return false;
+                };
                 if sw.sideways != Some(true) || sw.ended.is_some() {
                     return false;
                 }
                 sw.ended = Some(std::time::Instant::now());
                 let back = sw.offset > px(0.);
-                let possible = if back { can_back && !same_back } else { can_forward && !same_forward };
+                let possible = if back {
+                    can_back && !same_back
+                } else {
+                    can_forward && !same_forward
+                };
                 let complete = possible && sw.offset.abs() > sw.width * 0.25;
-                let to = if !complete { px(0.) } else if back { sw.width } else { -sw.width };
-                sw.settle = Some((sw.offset, to, Tween::new(cx.background_executor().now(), SWIPE_SETTLE, Ease::Out)));
+                let to = if !complete {
+                    px(0.)
+                } else if back {
+                    sw.width
+                } else {
+                    -sw.width
+                };
+                sw.settle = Some((
+                    sw.offset,
+                    to,
+                    Tween::new(cx.background_executor().now(), SWIPE_SETTLE, Ease::Out),
+                ));
                 let id = sw.id;
                 let task = cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(SWIPE_SETTLE).await;
@@ -1381,7 +1707,10 @@ impl ReviewApp {
     fn same_view_steps(&self) -> (bool, bool) {
         let tab = &self.tabs[self.active_tab];
         let here = &tab.trail[tab.cursor];
-        let same = |ix: Option<usize>| ix.and_then(|i| tab.trail.get(i)).is_some_and(|l| l.kind == here.kind && l.page == here.page);
+        let same = |ix: Option<usize>| {
+            ix.and_then(|i| tab.trail.get(i))
+                .is_some_and(|l| l.kind == here.kind && l.page == here.page)
+        };
         (same(tab.cursor.checked_sub(1)), same(Some(tab.cursor + 1)))
     }
 
@@ -1411,7 +1740,11 @@ impl ReviewApp {
         let width = sw.width;
         let back = shift > px(0.);
         let tab = &self.tabs[self.active_tab];
-        let target_ix = if back { tab.cursor.checked_sub(1) } else { Some(tab.cursor + 1).filter(|i| *i < tab.trail.len()) };
+        let target_ix = if back {
+            tab.cursor.checked_sub(1)
+        } else {
+            Some(tab.cursor + 1).filter(|i| *i < tab.trail.len())
+        };
         let target = target_ix.and_then(|ix| {
             let loc = self.tabs[self.active_tab].trail[ix].clone();
             let current = self.active_view();
@@ -1420,7 +1753,11 @@ impl ReviewApp {
                 return None;
             }
             // Show it where it will be once there.
-            if self.swipe.as_ref().is_some_and(|sw| sw.prepared != Some(back)) {
+            if self
+                .swipe
+                .as_ref()
+                .is_some_and(|sw| sw.prepared != Some(back))
+            {
                 if let Some(sw) = &mut self.swipe {
                     sw.prepared = Some(back);
                 }
@@ -1435,7 +1772,11 @@ impl ReviewApp {
             }
             Some(view)
         });
-        Some(Slide::Pages { shift, width, target })
+        Some(Slide::Pages {
+            shift,
+            width,
+            target,
+        })
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1484,14 +1825,35 @@ impl ReviewApp {
         self.show_current(window, cx);
     }
 
-    pub fn open_file(&mut self, abs: PathBuf, line: Option<u32>, col: Option<usize>, new_tab: bool, source: Option<u64>, origin: Option<Loc>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_file(
+        &mut self,
+        abs: PathBuf,
+        line: Option<u32>,
+        col: Option<usize>,
+        new_tab: bool,
+        source: Option<u64>,
+        origin: Option<Loc>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let label = self.loc_label(&abs, line, None);
-        let loc = Loc { kind: LocKind::File(abs), line, col, label: label.into(), scroll: None, source, page: 0 };
+        let loc = Loc {
+            kind: LocKind::File(abs),
+            line,
+            col,
+            label: label.into(),
+            scroll: None,
+            source,
+            page: 0,
+        };
         self.navigate(loc, new_tab, origin, window, cx);
     }
 
     pub fn loc_label(&self, abs: &Path, line: Option<u32>, symbol: Option<&str>) -> String {
-        let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = abs
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut s = match line {
             Some(l) => format!("{name}:{l}"),
             None => name,
@@ -1522,7 +1884,10 @@ impl ReviewApp {
     fn client_for(&mut self, abs: &Path, cx: &mut Context<Self>) -> Option<ClientTask> {
         const RESTARTS: u8 = 3;
         let server = self.servers.first()?.project.server_for(abs)?;
-        let ix = self.servers.iter().position(|s| std::ptr::eq(s.server, server))?;
+        let ix = self
+            .servers
+            .iter()
+            .position(|s| std::ptr::eq(s.server, server))?;
         let name = self.servers[ix].name();
         let s = &mut self.servers[ix];
         if matches!(s.status, lsp::Status::Failed(_)) && s.restarts < RESTARTS && s.was_running() {
@@ -1533,7 +1898,10 @@ impl ReviewApp {
         match &self.servers[ix].status {
             lsp::Status::Ready | lsp::Status::Limited(_) => {}
             lsp::Status::Idle | lsp::Status::Starting | lsp::Status::Indexing(_) => {
-                self.notify_info(&format!("{name} is still loading; results may be late or incomplete."), cx);
+                self.notify_info(
+                    &format!("{name} is still loading; results may be late or incomplete."),
+                    cx,
+                );
             }
             lsp::Status::Failed(e) => {
                 let msg = format!("{name} unavailable: {e}. Searching for text instead.");
@@ -1549,7 +1917,13 @@ impl ReviewApp {
 
     /// Ask a server something, in the background, and again while it finds nothing but is
     /// still loading, for up to `patience`. Also says whether it had settled by then.
-    fn ask<F>(&self, client: ClientTask, patience: Duration, ask: impl Fn(&LspClient) -> F + Send + 'static, cx: &App) -> Task<anyhow::Result<(Vec<lsp::Location>, bool)>>
+    fn ask<F>(
+        &self,
+        client: ClientTask,
+        patience: Duration,
+        ask: impl Fn(&LspClient) -> F + Send + 'static,
+        cx: &App,
+    ) -> Task<anyhow::Result<(Vec<lsp::Location>, bool)>>
     where
         F: Future<Output = anyhow::Result<Vec<lsp::Location>>> + Send,
     {
@@ -1575,14 +1949,28 @@ impl ReviewApp {
         })
     }
 
-    pub fn go_to_definition(&mut self, abs: PathBuf, line: u32, col: usize, symbol: String, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to_definition(
+        &mut self,
+        abs: PathBuf,
+        line: u32,
+        col: usize,
+        symbol: String,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client_for(&abs, cx) else {
             self.search_symbol_text(&symbol, window, cx);
             return;
         };
         let file = abs.clone();
         // Not for long: the page should not jump once the user has moved on.
-        let fut = self.ask(client, Duration::from_secs(10), move |c| c.definition(&file, line, col), cx);
+        let fut = self.ask(
+            client,
+            Duration::from_secs(10),
+            move |c| c.definition(&file, line, col),
+            cx,
+        );
         let origin = self.origin_loc(&abs, line, &symbol, None);
         let task = cx.spawn_in(window, async move |this, cx| {
             let res = fut.await;
@@ -1620,32 +2008,53 @@ impl ReviewApp {
         cur
     }
 
-    pub fn find_usages(&mut self, abs: PathBuf, line: u32, col: usize, symbol: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn find_usages(
+        &mut self,
+        abs: PathBuf,
+        line: u32,
+        col: usize,
+        symbol: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client_for(&abs, cx) else {
             self.search_symbol_text(&symbol, window, cx);
             return;
         };
         let file = abs.clone();
-        let fut = self.ask(client, Duration::from_secs(60), move |c| c.references(&file, line, col), cx);
+        let fut = self.ask(
+            client,
+            Duration::from_secs(60),
+            move |c| c.references(&file, line, col),
+            cx,
+        );
         let origin = self.origin_loc(&abs, line, &symbol, Some("usages"));
         self.panel_open = true;
-        self.panel.update(cx, |p, cx| p.set_loading(format!("Finding usages of {symbol}…"), cx));
+        self.panel.update(cx, |p, cx| {
+            p.set_loading(format!("Finding usages of {symbol}…"), cx)
+        });
         let task = cx.spawn_in(window, async move |this, cx| {
             let res = fut.await;
             let _ = this.update_in(cx, |app, window, cx| match res {
                 // Not even its declaration: the server can't tell, as with dynamic code.
                 Ok((locs, _)) if locs.is_empty() => {
-                    app.notify_info(&format!("No usages found for `{symbol}`. Searching for text instead."), cx);
+                    app.notify_info(
+                        &format!("No usages found for `{symbol}`. Searching for text instead."),
+                        cx,
+                    );
                     app.search_symbol_text(&symbol, window, cx);
                 }
                 Ok((locs, _)) => {
                     let title = format!("Usages of {symbol} — {}", locs.len());
                     let items = app.result_items(&locs);
                     let source = app.new_source_id();
-                    app.panel.update(cx, |p, cx| p.show_results(title, items, source, Some(origin), window, cx));
+                    app.panel.update(cx, |p, cx| {
+                        p.show_results(title, items, source, Some(origin), window, cx)
+                    });
                 }
                 Err(e) => {
-                    app.panel.update(cx, |p, cx| p.set_loading(String::new(), cx));
+                    app.panel
+                        .update(cx, |p, cx| p.set_loading(String::new(), cx));
                     app.notify_error(&format!("Find usages failed: {e:#}"), cx);
                 }
             });
@@ -1653,12 +2062,21 @@ impl ReviewApp {
         self._tasks.push(task);
     }
 
-    fn show_locations(&mut self, title: String, locs: Vec<lsp::Location>, symbol: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_locations(
+        &mut self,
+        title: String,
+        locs: Vec<lsp::Location>,
+        symbol: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let items = self.result_items(&locs);
         let source = self.new_source_id();
         let origin = self.origin_loc(Path::new(""), 0, symbol, None);
         self.panel_open = true;
-        self.panel.update(cx, |p, cx| p.show_results(title, items, source, Some(origin), window, cx));
+        self.panel.update(cx, |p, cx| {
+            p.show_results(title, items, source, Some(origin), window, cx)
+        });
     }
 
     /// Build panel rows for locations, marking those inside the MR's changed lines.
@@ -1666,13 +2084,31 @@ impl ReviewApp {
         let mut items: Vec<ResultItem> = locs
             .iter()
             .map(|l| {
-                let text = std::fs::read_to_string(&l.path).ok().and_then(|t| t.lines().nth(l.line as usize - 1).map(|s| s.to_string())).unwrap_or_default();
+                let text = std::fs::read_to_string(&l.path)
+                    .ok()
+                    .and_then(|t| t.lines().nth(l.line as usize - 1).map(|s| s.to_string()))
+                    .unwrap_or_default();
                 let rel = self.rel_path(&l.path);
-                let in_mr = rel.as_deref().is_some_and(|r| self.is_changed_line(r, l.line));
-                ResultItem { path: l.path.clone(), display: rel.unwrap_or_else(|| shorten_external(&l.path)), line: l.line, col: l.col, text, ranges: vec![], in_mr }
+                let in_mr = rel
+                    .as_deref()
+                    .is_some_and(|r| self.is_changed_line(r, l.line));
+                ResultItem {
+                    path: l.path.clone(),
+                    display: rel.unwrap_or_else(|| shorten_external(&l.path)),
+                    line: l.line,
+                    col: l.col,
+                    text,
+                    ranges: vec![],
+                    in_mr,
+                }
             })
             .collect();
-        items.sort_by(|a, b| b.in_mr.cmp(&a.in_mr).then(a.display.cmp(&b.display)).then(a.line.cmp(&b.line)));
+        items.sort_by(|a, b| {
+            b.in_mr
+                .cmp(&a.in_mr)
+                .then(a.display.cmp(&b.display))
+                .then(a.line.cmp(&b.line))
+        });
         items
     }
 
@@ -1680,17 +2116,26 @@ impl ReviewApp {
         self.full
             .as_ref()
             .and_then(|d| d.files.iter().find(|f| f.diff.new_path == rel))
-            .is_some_and(|f| f.diff.hunks.iter().flat_map(|h| &h.lines).any(|l| l.new_no == Some(line) && l.kind == crate::diff_model::LineKind::Added))
+            .is_some_and(|f| {
+                f.diff
+                    .hunks
+                    .iter()
+                    .flat_map(|h| &h.lines)
+                    .any(|l| l.new_no == Some(line) && l.kind == crate::diff_model::LineKind::Added)
+            })
     }
 
     pub fn is_changed_file(&self, rel: &str) -> bool {
-        self.full.as_ref().is_some_and(|d| d.files.iter().any(|f| f.diff.new_path == rel))
+        self.full
+            .as_ref()
+            .is_some_and(|d| d.files.iter().any(|f| f.diff.new_path == rel))
     }
 
     fn search_symbol_text(&mut self, symbol: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.panel_open = true;
         let s = symbol.to_string();
-        self.panel.update(cx, |p, cx| p.start_search(Some(s), true, window, cx));
+        self.panel
+            .update(cx, |p, cx| p.start_search(Some(s), true, window, cx));
         cx.notify();
     }
 
@@ -1698,16 +2143,30 @@ impl ReviewApp {
 
     pub fn anchor_base(&self) -> Option<(String, String, String)> {
         let s = self.snap.as_ref()?;
-        Some((s.info.base_sha.clone(), s.info.start_sha.clone(), s.info.head_sha.clone()))
+        Some((
+            s.info.base_sha.clone(),
+            s.info.start_sha.clone(),
+            s.info.head_sha.clone(),
+        ))
     }
 
     /// Build an anchor on the full MR diff for a line of `path` (old/new numbering).
     /// `direct`: the numbers already come from the full MR diff (Changes view in "All changes" mode).
     /// Otherwise new-side numbers of the head file are mapped onto the full diff.
-    pub fn anchor_for(&self, path: &str, old: Option<u32>, new: Option<u32>, start: Option<(Option<u32>, Option<u32>)>, direct: bool) -> Option<Anchor> {
+    pub fn anchor_for(
+        &self,
+        path: &str,
+        old: Option<u32>,
+        new: Option<u32>,
+        start: Option<(Option<u32>, Option<u32>)>,
+        direct: bool,
+    ) -> Option<Anchor> {
         let (base, start_sha, head) = self.anchor_base()?;
         let full = self.full.as_ref()?;
-        let file = full.files.iter().find(|f| f.diff.new_path == path || f.diff.old_path == path)?;
+        let file = full
+            .files
+            .iter()
+            .find(|f| f.diff.new_path == path || f.diff.old_path == path)?;
         let allow = self.forge.allows_comments_outside_hunks();
         let map = |o: Option<u32>, n: Option<u32>| -> Option<(Option<u32>, Option<u32>)> {
             match (direct, o, n) {
@@ -1745,7 +2204,10 @@ impl ReviewApp {
         cx.notify();
         let forge = self.forge.clone();
         let task = cx.spawn(async move |this, cx| {
-            let res = cx.background_executor().spawn(async move { action(forge.as_ref()) }).await;
+            let res = cx
+                .background_executor()
+                .spawn(async move { action(forge.as_ref()) })
+                .await;
             let _ = this.update(cx, |app, cx| {
                 app.busy = None;
                 match res {
@@ -1762,12 +2224,28 @@ impl ReviewApp {
         self._tasks.push(task);
     }
 
-    pub fn post_comment(&mut self, c: NewComment, done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
-        let label = if c.draft { "Saving draft…" } else { "Posting comment…" };
+    pub fn post_comment(
+        &mut self,
+        c: NewComment,
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let label = if c.draft {
+            "Saving draft…"
+        } else {
+            "Posting comment…"
+        };
         self.forge_action(label, move |f| f.post_comment(&c), done, cx);
     }
 
-    pub fn edit_note(&mut self, d: Discussion, n: Note, body: String, done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+    pub fn edit_note(
+        &mut self,
+        d: Discussion,
+        n: Note,
+        body: String,
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.forge_action("Saving…", move |f| f.edit_note(&d, &n, &body), done, cx);
     }
 
@@ -1776,15 +2254,36 @@ impl ReviewApp {
     }
 
     pub fn set_resolved(&mut self, d: Discussion, resolved: bool, cx: &mut Context<Self>) {
-        self.forge_action(if resolved { "Resolving…" } else { "Reopening…" }, move |f| f.set_resolved(&d, resolved), |_, _| {}, cx);
+        self.forge_action(
+            if resolved {
+                "Resolving…"
+            } else {
+                "Reopening…"
+            },
+            move |f| f.set_resolved(&d, resolved),
+            |_, _| {},
+            cx,
+        );
     }
 
     pub fn apply_suggestion(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.forge_action("Applying suggestion…", move |f| f.apply_suggestion(id), |app, cx| app.notify_info("Suggestion applied as a new commit.", cx), cx);
+        self.forge_action(
+            "Applying suggestion…",
+            move |f| f.apply_suggestion(id),
+            |app, cx| app.notify_info("Suggestion applied as a new commit.", cx),
+            cx,
+        );
     }
 
-    pub fn submit_review(&mut self, outcome: ReviewOutcome, summary: String, cx: &mut Context<Self>) {
-        let Some(head) = self.snap.as_ref().map(|s| s.info.head_sha.clone()) else { return };
+    pub fn submit_review(
+        &mut self,
+        outcome: ReviewOutcome,
+        summary: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(head) = self.snap.as_ref().map(|s| s.info.head_sha.clone()) else {
+            return;
+        };
         let reviewed = head.clone();
         self.forge_action(
             "Submitting review…",
@@ -1808,7 +2307,12 @@ impl ReviewApp {
     }
 
     pub fn i_approved(&self) -> bool {
-        self.snap.as_ref().is_some_and(|s| s.info.approved_by.iter().any(|u| u.username == s.me.username))
+        self.snap.as_ref().is_some_and(|s| {
+            s.info
+                .approved_by
+                .iter()
+                .any(|u| u.username == s.me.username)
+        })
     }
 
     // ---------------------------------------------------------------- overlays
@@ -1838,8 +2342,14 @@ impl ReviewApp {
     }
 
     /// Symbols matching `query`, from every language server that works; `None` if none does.
-    pub fn symbol_query(&mut self, query: String, cx: &mut Context<Self>) -> Option<Task<anyhow::Result<Vec<lsp::Symbol>>>> {
-        let working: Vec<usize> = (0..self.servers.len()).filter(|&ix| !matches!(self.servers[ix].status, lsp::Status::Failed(_))).collect();
+    pub fn symbol_query(
+        &mut self,
+        query: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<anyhow::Result<Vec<lsp::Symbol>>>> {
+        let working: Vec<usize> = (0..self.servers.len())
+            .filter(|&ix| !matches!(self.servers[ix].status, lsp::Status::Failed(_)))
+            .collect();
         if working.is_empty() {
             return None;
         }
@@ -1847,7 +2357,13 @@ impl ReviewApp {
             .into_iter()
             .map(|ix| {
                 let (client, query) = (self.client(ix, cx), query.clone());
-                async move { client.await.map_err(|e| anyhow::anyhow!(e))?.workspace_symbols(&query).await }
+                async move {
+                    client
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e))?
+                        .workspace_symbols(&query)
+                        .await
+                }
             })
             .collect();
         Some(cx.background_executor().spawn(async move {
@@ -1867,15 +2383,25 @@ impl ReviewApp {
 
     /// The names of the servers that are still loading, such as "rust-analyzer, gopls".
     pub fn servers_loading(&self) -> String {
-        let loading = |s: &&NavServer| matches!(s.status, lsp::Status::Starting | lsp::Status::Indexing(_));
-        self.servers.iter().filter(loading).map(|s| s.name()).collect::<Vec<_>>().join(", ")
+        let loading =
+            |s: &&NavServer| matches!(s.status, lsp::Status::Starting | lsp::Status::Indexing(_));
+        self.servers
+            .iter()
+            .filter(loading)
+            .map(|s| s.name())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn open_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let pending = self.pending_count();
-        let supports_rc = self.snap.as_ref().is_some_and(|s| s.supports_request_changes);
-        self.finish = Some(cx.new(|cx| FinishReviewModal::new(this, pending, supports_rc, window, cx)));
+        let supports_rc = self
+            .snap
+            .as_ref()
+            .is_some_and(|s| s.supports_request_changes);
+        self.finish =
+            Some(cx.new(|cx| FinishReviewModal::new(this, pending, supports_rc, window, cx)));
         cx.notify();
     }
 
@@ -1910,7 +2436,13 @@ impl ReviewApp {
 
     /// Script commands used by the `dev` feature's UI runner.
     #[cfg(feature = "dev")]
-    pub fn dev_command(&mut self, cmd: &str, arg: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn dev_command(
+        &mut self,
+        cmd: &str,
+        arg: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let parts: Vec<&str> = arg.split_whitespace().collect();
         let abs = |app: &Self, rel: &str| app.worktree().map(|w| w.join(rel));
         match cmd {
@@ -1918,7 +2450,10 @@ impl ReviewApp {
                 if let Some(v) = self.active_view() {
                     let row: usize = arg.parse().unwrap_or(0);
                     self.defer_view(v, cx, move |v, cx| {
-                        v.scroll_to_offset(ListOffset { item_ix: row, offset_in_item: px(0.) });
+                        v.scroll_to_offset(ListOffset {
+                            item_ix: row,
+                            offset_in_item: px(0.),
+                        });
                         cx.notify();
                     });
                 }
@@ -1928,7 +2463,8 @@ impl ReviewApp {
             "search" => {
                 self.panel_open = true;
                 let q = arg.to_string();
-                self.panel.update(cx, |p, cx| p.start_search(Some(q), false, window, cx));
+                self.panel
+                    .update(cx, |p, cx| p.start_search(Some(q), false, window, cx));
             }
             "find" => {
                 if let Some(v) = self.active_view() {
@@ -1953,10 +2489,20 @@ impl ReviewApp {
                 }
             }
             "def" | "usages" => {
-                if let (Some(a), Some(line), Some(col)) = (parts.first().and_then(|r| abs(self, r)), parts.get(1).and_then(|l| l.parse().ok()), parts.get(2).and_then(|c| c.parse().ok())) {
+                if let (Some(a), Some(line), Some(col)) = (
+                    parts.first().and_then(|r| abs(self, r)),
+                    parts.get(1).and_then(|l| l.parse().ok()),
+                    parts.get(2).and_then(|c| c.parse().ok()),
+                ) {
                     let text = std::fs::read_to_string(&a).unwrap_or_default();
-                    let l: String = text.lines().nth(line as usize - 1).unwrap_or("").to_string();
-                    let word = super::code_view::word_at(&l, col).map(|(_, w)| w).unwrap_or_default();
+                    let l: String = text
+                        .lines()
+                        .nth(line as usize - 1)
+                        .unwrap_or("")
+                        .to_string();
+                    let word = super::code_view::word_at(&l, col)
+                        .map(|(_, w)| w)
+                        .unwrap_or_default();
                     if cmd == "def" {
                         self.go_to_definition(a, line, col, word, false, window, cx);
                     } else {
@@ -1967,7 +2513,9 @@ impl ReviewApp {
             "comment" => {
                 if let Some(v) = self.active_view() {
                     let row: usize = arg.parse().unwrap_or(0);
-                    window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.open_composer_at(row, false, window, cx)));
+                    window.defer(cx, move |window, cx| {
+                        v.update(cx, |v, cx| v.open_composer_at(row, false, window, cx))
+                    });
                 }
             }
             "frames" => {
@@ -1978,13 +2526,17 @@ impl ReviewApp {
             "submit" => {
                 if let Some(v) = self.active_view() {
                     let draft = arg == "draft";
-                    window.defer(cx, move |window, cx| v.update(cx, |v, cx| super::threads::submit(v, draft, window, cx)));
+                    window.defer(cx, move |window, cx| {
+                        v.update(cx, |v, cx| super::threads::submit(v, draft, window, cx))
+                    });
                 }
             }
             "back" => self.go_back(window, cx),
             "baseline" => {
                 if let Some(repo) = &self.repo {
-                    self.baseline = crate::git::git(&repo.main, &["rev-parse", arg]).ok().map(|s| s.trim().to_string());
+                    self.baseline = crate::git::git(&repo.main, &["rev-parse", arg])
+                        .ok()
+                        .map(|s| s.trim().to_string());
                     self.since = None;
                 }
             }
@@ -2002,119 +2554,190 @@ impl ReviewApp {
     fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let inset = cfg!(target_os = "macos") && !self.sidebar_open && !window.is_fullscreen();
-        let left_controls = if self.sidebar_open { None } else { window_controls(Side::Left, window, cx) };
+        let left_controls = if self.sidebar_open {
+            None
+        } else {
+            window_controls(Side::Left, window, cx)
+        };
         let right_controls = window_controls(Side::Right, window, cx);
         let Some(snap) = self.snap.clone() else {
-            return self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
+            return self
+                .window_drag(
+                    h_flex()
+                        .h(px(44.))
+                        .flex_none()
+                        .px_4()
+                        .when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET))
+                        .gap_3()
+                        .border_b_1()
+                        .border_color(p.border),
+                    cx,
+                )
                 .children(left_controls)
-                .child(div().flex_1().text_color(p.muted).child(format!("{} {}", self.target.project, self.target.label())))
+                .child(div().flex_1().text_color(p.muted).child(format!(
+                    "{} {}",
+                    self.target.project,
+                    self.target.label()
+                )))
                 .children(right_controls)
                 .into_any_element();
         };
         let info = &snap.info;
         let pending = self.pending_count();
-        let badge = super::badge::Badge::of(&info.state, info.draft, info.pipeline_status.as_deref());
+        let badge =
+            super::badge::Badge::of(&info.state, info.draft, info.pipeline_status.as_deref());
         let badge_color = badge.color(&p);
         let approved = self.i_approved();
         let approvals = info.approved_by.len();
         let has_baseline = self.since_baseline().is_some();
         let since_tip: SharedString = match (has_baseline, &self.baseline) {
-            (true, _) => super::keys::hint("Only what changed since you last reviewed", &ToggleMode, cx).into(),
+            (true, _) => {
+                super::keys::hint("Only what changed since you last reviewed", &ToggleMode, cx)
+                    .into()
+            }
             (false, Some(_)) => "Nothing new since your last review".into(),
             (false, None) => "No earlier review of yours".into(),
         };
         let mode = self.mode;
         let web_url = info.web_url.clone();
 
-        self.window_drag(h_flex().h(px(44.)).flex_none().px_4().when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET)).gap_3().border_b_1().border_color(p.border), cx)
-            .children(left_controls)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .min_w_0()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .debug_selector(|| "mr-state".into())
-                            .flex_none()
-                            .gap_1()
-                            .text_color(badge_color)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(super::icons::icon(badge.icon(), badge_color, px(14.)))
-                            .child(badge.label()),
-                    )
-                    // Only the number opens the MR on the web: the title is part of the bar that
-                    // drags the window, and a click meant to move it kept opening the browser.
-                    .child({
-                        let web_url = web_url.clone();
-                        let site = if self.target.kind == crate::cli::ForgeKind::GitHub { "Open on GitHub" } else { "Open on GitLab" };
-                        in_title_bar(div())
-                            .id("mr-number")
-                            .debug_selector(|| "mr-number".into())
-                            .flex_none()
-                            .text_color(p.muted)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(p.fg).underline())
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(site).build(window, cx))
-                            .child(self.target.label())
-                            .on_click(move |_, _, cx| cx.open_url(&web_url))
-                    })
-                    .child(
+        self.window_drag(
+            h_flex()
+                .h(px(44.))
+                .flex_none()
+                .px_4()
+                .when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET))
+                .gap_3()
+                .border_b_1()
+                .border_color(p.border),
+            cx,
+        )
+        .children(left_controls)
+        .child(
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .child(
+                    h_flex()
+                        .debug_selector(|| "mr-state".into())
+                        .flex_none()
+                        .gap_1()
+                        .text_color(badge_color)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(super::icons::icon(badge.icon(), badge_color, px(14.)))
+                        .child(badge.label()),
+                )
+                // Only the number opens the MR on the web: the title is part of the bar that
+                // drags the window, and a click meant to move it kept opening the browser.
+                .child({
+                    let web_url = web_url.clone();
+                    let site = if self.target.kind == crate::cli::ForgeKind::GitHub {
+                        "Open on GitHub"
+                    } else {
+                        "Open on GitLab"
+                    };
+                    in_title_bar(div())
+                        .id("mr-number")
+                        .debug_selector(|| "mr-number".into())
+                        .flex_none()
+                        .text_color(p.muted)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(p.fg).underline())
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(site).build(window, cx)
+                        })
+                        .child(self.target.label())
+                        .on_click(move |_, _, cx| cx.open_url(&web_url))
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(info.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(p.muted)
+                        .text_size(LABEL_SIZE)
+                        .child(format!("{} → {}", info.source_branch, info.target_branch)),
+                )
+                .child(self.author_chip(&info.author, cx))
+                .when(approvals > 0, |d| {
+                    d.child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_ellipsis()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(info.title.clone()),
+                            .flex_none()
+                            .text_size(LABEL_SIZE)
+                            .text_color(p.add_fg)
+                            .child(format!(
+                                "✓ {approvals} approval{}",
+                                if approvals == 1 { "" } else { "s" }
+                            )),
                     )
-                    .child(div().flex_none().text_color(p.muted).text_size(LABEL_SIZE).child(format!("{} → {}", info.source_branch, info.target_branch)))
-                    .child(self.author_chip(&info.author, cx))
-                    .when(approvals > 0, |d| d.child(div().flex_none().text_size(LABEL_SIZE).text_color(p.add_fg).child(format!("✓ {approvals} approval{}", if approvals == 1 { "" } else { "s" })))),
-            )
-            .child(
-                // A segmented switch, like Claude's: a recessed track with the active option raised.
-                in_title_bar(super::switch::sliding(
-                    cx.entity_id(),
-                    "mode",
-                    (mode == DiffMode::Since) as usize,
-                    vec![
-                        super::switch::Choice {
-                            id: "mode-all",
-                            label: "All changes",
-                            icon: None,
-                            enabled: true,
-                            tip: "Every change in the MR".into(),
-                            on_click: Box::new(cx.listener(|app, _, window, cx| app.set_mode(DiffMode::All, window, cx))),
+                }),
+        )
+        .child(
+            // A segmented switch, like Claude's: a recessed track with the active option raised.
+            in_title_bar(super::switch::sliding(
+                cx.entity_id(),
+                "mode",
+                (mode == DiffMode::Since) as usize,
+                vec![
+                    super::switch::Choice {
+                        id: "mode-all",
+                        label: "All changes",
+                        icon: None,
+                        enabled: true,
+                        tip: "Every change in the MR".into(),
+                        on_click: Box::new(cx.listener(|app, _, window, cx| {
+                            app.set_mode(DiffMode::All, window, cx)
+                        })),
+                    },
+                    super::switch::Choice {
+                        id: "mode-since",
+                        label: "Since my last review",
+                        icon: None,
+                        enabled: has_baseline,
+                        tip: since_tip,
+                        on_click: Box::new(cx.listener(|app, _, window, cx| {
+                            app.set_mode(DiffMode::Since, window, cx)
+                        })),
+                    },
+                ],
+                cx,
+            )),
+        )
+        .child(
+            in_title_bar(h_flex())
+                .gap_2()
+                .flex_none()
+                .when(approved, |d| {
+                    d.child(
+                        action_button("unapprove", "Revoke approval")
+                            .outline()
+                            .on_click(cx.listener(|app, _, _, cx| app.unapprove(cx))),
+                    )
+                })
+                .child(
+                    action_button(
+                        "finish",
+                        if pending > 0 {
+                            format!("Finish review ({pending} pending)")
+                        } else {
+                            "Finish review".to_string()
                         },
-                        super::switch::Choice {
-                            id: "mode-since",
-                            label: "Since my last review",
-                            icon: None,
-                            enabled: has_baseline,
-                            tip: since_tip,
-                            on_click: Box::new(cx.listener(|app, _, window, cx| app.set_mode(DiffMode::Since, window, cx))),
-                        },
-                    ],
-                    cx,
-                )),
-            )
-            .child(
-                in_title_bar(h_flex())
-                    .gap_2()
-                    .flex_none()
-                    .when(approved, |d| {
-                        d.child(action_button("unapprove", "Revoke approval").outline().on_click(cx.listener(|app, _, _, cx| app.unapprove(cx))))
-                    })
-                    .child(
-                        action_button("finish", if pending > 0 { format!("Finish review ({pending} pending)") } else { "Finish review".to_string() })
-                            .debug_selector(|| "finish".into())
-                            .primary()
-                            .on_click(cx.listener(|app, _, window, cx| app.open_finish(window, cx))),
-                    ),
-            )
-            .children(right_controls)
-            .into_any_element()
+                    )
+                    .debug_selector(|| "finish".into())
+                    .primary()
+                    .on_click(cx.listener(|app, _, window, cx| app.open_finish(window, cx))),
+                ),
+        )
+        .children(right_controls)
+        .into_any_element()
     }
 
     fn render_trail(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2134,11 +2757,19 @@ impl ReviewApp {
                     .px_1()
                     .rounded_sm()
                     .whitespace_nowrap()
-                    .when(current, |d| d.text_color(p.fg).font_weight(FontWeight::SEMIBOLD))
-                    .when(!current, |d| d.text_color(p.accent).cursor_pointer().hover(|s| s.bg(p.hover)))
+                    .when(current, |d| {
+                        d.text_color(p.fg).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!current, |d| {
+                        d.text_color(p.accent)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.hover))
+                    })
                     .when(i > tab.cursor, |d| d.opacity(0.55))
                     .child(loc.label.clone())
-                    .on_click(cx.listener(move |app, _, window, cx| app.go_to_trail(i, window, cx))),
+                    .on_click(
+                        cx.listener(move |app, _, window, cx| app.go_to_trail(i, window, cx)),
+                    ),
             );
         }
         h_flex()
@@ -2153,8 +2784,20 @@ impl ReviewApp {
                 h_flex()
                     .gap_0p5()
                     .text_color(p.muted)
-                    .child(nav_button("back", "◀", can_back, p.muted, cx.listener(|app, _, window, cx| app.go_back(window, cx))))
-                    .child(nav_button("fwd", "▶", can_fwd, p.muted, cx.listener(|app, _, window, cx| app.go_forward(window, cx)))),
+                    .child(nav_button(
+                        "back",
+                        "◀",
+                        can_back,
+                        p.muted,
+                        cx.listener(|app, _, window, cx| app.go_back(window, cx)),
+                    ))
+                    .child(nav_button(
+                        "fwd",
+                        "▶",
+                        can_fwd,
+                        p.muted,
+                        cx.listener(|app, _, window, cx| app.go_forward(window, cx)),
+                    )),
             )
             .child(crumbs)
             .into_any_element()
@@ -2165,7 +2808,12 @@ impl ReviewApp {
             return None;
         }
         let p = palette(cx);
-        let mut bar = h_flex().h(px(30.)).flex_none().border_b_1().border_color(p.border).text_size(UI_SIZE);
+        let mut bar = h_flex()
+            .h(px(30.))
+            .flex_none()
+            .border_b_1()
+            .border_color(p.border)
+            .text_size(UI_SIZE);
         for (i, tab) in self.tabs.iter().enumerate() {
             let active = i == self.active_tab;
             bar = bar.child(
@@ -2177,7 +2825,11 @@ impl ReviewApp {
                     .border_r_1()
                     .border_color(p.border)
                     .cursor_pointer()
-                    .when(active, |d| d.bg(p.bg).text_color(p.fg).font_weight(FontWeight::SEMIBOLD))
+                    .when(active, |d| {
+                        d.bg(p.bg)
+                            .text_color(p.fg)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
                     .when(!active, |d| d.text_color(p.muted).bg(p.panel))
                     .child(tab.title())
                     .child(
@@ -2191,7 +2843,9 @@ impl ReviewApp {
                                 app.close_tab(i, window, cx)
                             })),
                     )
-                    .on_click(cx.listener(move |app, _, window, cx| app.activate_tab(i, window, cx))),
+                    .on_click(
+                        cx.listener(move |app, _, window, cx| app.activate_tab(i, window, cx)),
+                    ),
             );
         }
         Some(bar.into_any_element())
@@ -2212,7 +2866,13 @@ impl ReviewApp {
                     lsp::Status::Limited(e) => (format!("{name}: {e}"), p.warn),
                     lsp::Status::Failed(e) => (format!("{name}: {e}"), p.subtle),
                 };
-                let el = div().debug_selector(|| format!("server:{name}")).text_color(color).whitespace_nowrap().overflow_hidden().text_ellipsis().child(text);
+                let el = div()
+                    .debug_selector(|| format!("server:{name}"))
+                    .text_color(color)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(text);
                 Some(el.into_any_element())
             })
             .collect();
@@ -2231,10 +2891,19 @@ impl ReviewApp {
             .border_t_1()
             .border_color(p.border)
             .children(servers)
-            .children(self.busy.clone().map(|b| div().text_color(p.pending).child(b)))
+            .children(
+                self.busy
+                    .clone()
+                    .map(|b| div().text_color(p.pending).child(b)),
+            )
             .children(self.sync_error.clone().map(|e| {
-                let since = self.last_synced.map(|t| format!(" · last updated {}", crate::util::human_time_ago(t))).unwrap_or_default();
-                let retry = super::keys::label(&Refresh, cx).map(|key| format!(" · {key} to retry")).unwrap_or_default();
+                let since = self
+                    .last_synced
+                    .map(|t| format!(" · last updated {}", crate::util::human_time_ago(t)))
+                    .unwrap_or_default();
+                let retry = super::keys::label(&Refresh, cx)
+                    .map(|key| format!(" · {key} to retry"))
+                    .unwrap_or_default();
                 div()
                     .id("sync-error")
                     .debug_selector(|| "sync-error".into())
@@ -2258,7 +2927,11 @@ impl ReviewApp {
                     .id("panel-toggle")
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.fg))
-                    .child(if self.panel_open { super::keys::hint("Hide panel", &TogglePanel, cx) } else { super::keys::hint("Search", &SearchRepo, cx) })
+                    .child(if self.panel_open {
+                        super::keys::hint("Hide panel", &TogglePanel, cx)
+                    } else {
+                        super::keys::hint("Search", &SearchRepo, cx)
+                    })
                     .on_click(cx.listener(|app, _, window, cx| {
                         if app.panel_open {
                             app.panel_open = false;
@@ -2278,7 +2951,14 @@ impl ReviewApp {
                     .rounded_sm()
                     .p(px(2.))
                     .hover(|s| s.bg(p.hover))
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(super::keys::hint("Settings", &OpenSettings, cx)).build(window, cx))
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(super::keys::hint(
+                            "Settings",
+                            &OpenSettings,
+                            cx,
+                        ))
+                        .build(window, cx)
+                    })
                     .child(super::icons::icon(super::icons::SETTINGS, p.muted, px(14.)))
                     .on_click(cx.listener(|app, _, window, cx| app.open_settings(window, cx))),
             )
@@ -2287,20 +2967,41 @@ impl ReviewApp {
 
     fn render_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx);
-        let banner = || h_flex().flex_none().px_4().py_1().gap_3().bg(p.highlight).text_size(UI_SIZE);
+        let banner = || {
+            h_flex()
+                .flex_none()
+                .px_4()
+                .py_1()
+                .gap_3()
+                .bg(p.highlight)
+                .text_size(UI_SIZE)
+        };
         let Some(head) = self.new_head.clone() else {
             return self.servers_held.then(|| {
                 banner()
                     .debug_selector(|| "servers-held".into())
                     .child("This comes from a fork. Language servers may run code from it.")
-                    .child(action_button("allow-servers", "Start language servers").debug_selector(|| "allow-servers".into()).outline().on_click(cx.listener(|app, _, _, cx| app.allow_servers(cx))))
+                    .child(
+                        action_button("allow-servers", "Start language servers")
+                            .debug_selector(|| "allow-servers".into())
+                            .outline()
+                            .on_click(cx.listener(|app, _, _, cx| app.allow_servers(cx))),
+                    )
                     .into_any_element()
             });
         };
         Some(
             banner()
-                .child(format!("New commits were pushed ({}).", &head[..head.len().min(8)]))
-                .child(action_button("reload", "Reload").debug_selector(|| "reload".into()).primary().on_click(cx.listener(|app, _, window, cx| app.reload(window, cx))))
+                .child(format!(
+                    "New commits were pushed ({}).",
+                    &head[..head.len().min(8)]
+                ))
+                .child(
+                    action_button("reload", "Reload")
+                        .debug_selector(|| "reload".into())
+                        .primary()
+                        .on_click(cx.listener(|app, _, window, cx| app.reload(window, cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -2309,7 +3010,14 @@ impl ReviewApp {
         let p = palette(cx);
         match &self.state {
             LoadState::Loading(msg) => {
-                return v_flex().size_full().items_center().justify_center().gap_2().text_color(p.muted).child(msg.clone()).into_any_element();
+                return v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_color(p.muted)
+                    .child(msg.clone())
+                    .into_any_element();
             }
             LoadState::Failed(e) => {
                 return v_flex()
@@ -2318,9 +3026,24 @@ impl ReviewApp {
                     .justify_center()
                     .gap_3()
                     .p_8()
-                    .child(div().text_color(p.del_fg).font_weight(FontWeight::SEMIBOLD).child("Could not open this merge request"))
-                    .child(div().max_w(px(720.)).text_color(p.muted).text_size(UI_SIZE).child(e.clone()))
-                    .child(action_button("retry", "Retry").outline().on_click(cx.listener(|app, _, window, cx| app.load(window, cx))))
+                    .child(
+                        div()
+                            .text_color(p.del_fg)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Could not open this merge request"),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(720.))
+                            .text_color(p.muted)
+                            .text_size(UI_SIZE)
+                            .child(e.clone()),
+                    )
+                    .child(
+                        action_button("retry", "Retry")
+                            .outline()
+                            .on_click(cx.listener(|app, _, window, cx| app.load(window, cx))),
+                    )
                     .into_any_element();
             }
             LoadState::Ready => {}
@@ -2331,22 +3054,52 @@ impl ReviewApp {
         let body = match slide {
             None => div().flex_1().min_h_0().children(view),
             // Mid-swipe: the page slides with the fingers, the one it goes to alongside.
-            Some(Slide::Pages { shift, width, target }) => {
+            Some(Slide::Pages {
+                shift,
+                width,
+                target,
+            }) => {
                 let back = shift > px(0.);
-                let page = |left: Pixels| div().absolute().top_0().bottom_0().w(width).left(left).bg(p.bg);
+                let page = |left: Pixels| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(width)
+                        .left(left)
+                        .bg(p.bg)
+                };
                 // As in Safari: going back, the page slides off to the right over the earlier
                 // one, which moves at a third of the speed, so its start (where text is) shows
                 // first; going forward, the next page slides in over this one the same way.
-                let (under, over) = if back { (target.map(|t| (t, (shift - width) / 3.)), None) } else { (None, target.map(|t| (t, width + shift))) };
+                let (under, over) = if back {
+                    (target.map(|t| (t, (shift - width) / 3.)), None)
+                } else {
+                    (None, target.map(|t| (t, width + shift)))
+                };
                 let current_left = if back { shift } else { shift / 3. };
                 div()
                     .flex_1()
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .when_some(under, |d, (t, left)| d.child(page(left).debug_selector(|| "swipe-target".into()).child(t)))
-                    .child(page(current_left).debug_selector(|| "swipe-current".into()).when(back, |d| d.shadow_lg()).children(view))
-                    .when_some(over, |d, (t, left)| d.child(page(left).debug_selector(|| "swipe-target".into()).shadow_lg().child(t)))
+                    .when_some(under, |d, (t, left)| {
+                        d.child(page(left).debug_selector(|| "swipe-target".into()).child(t))
+                    })
+                    .child(
+                        page(current_left)
+                            .debug_selector(|| "swipe-current".into())
+                            .when(back, |d| d.shadow_lg())
+                            .children(view),
+                    )
+                    .when_some(over, |d, (t, left)| {
+                        d.child(
+                            page(left)
+                                .debug_selector(|| "swipe-target".into())
+                                .shadow_lg()
+                                .child(t),
+                        )
+                    })
             }
         };
         let main = v_flex()
@@ -2384,7 +3137,8 @@ impl ReviewApp {
                                             app.panel_height = PANEL_HEIGHT;
                                             app.finish_panel_resize(cx);
                                         } else {
-                                            app.panel_resizing = Some((ev.position.y, app.panel_height));
+                                            app.panel_resizing =
+                                                Some((ev.position.y, app.panel_height));
                                         }
                                     }),
                                 ),
@@ -2405,7 +3159,10 @@ impl ReviewApp {
             .bg(p.glass)
             .border_r_1()
             .border_color(p.border)
-            .child(self.window_drag(h_flex().h(px(44.)).flex_none().w_full().px_4(), cx).children(window_controls(Side::Left, window, cx)))
+            .child(
+                self.window_drag(h_flex().h(px(44.)).flex_none().w_full().px_4(), cx)
+                    .children(window_controls(Side::Left, window, cx)),
+            )
             .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
             .child(
                 // Drag the edge to resize; double-click it for the default width.
@@ -2445,13 +3202,17 @@ impl ReviewApp {
             return;
         }
         // Always leave room for the code.
-        let max = SIDEBAR_MAX.min(window.viewport_size().width - px(400.)).max(SIDEBAR_MIN);
+        let max = SIDEBAR_MAX
+            .min(window.viewport_size().width - px(400.))
+            .max(SIDEBAR_MIN);
         self.sidebar_width = ev.position.x.clamp(SIDEBAR_MIN, max);
         cx.notify();
     }
 
     fn resize_panel(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((start_y, start_height)) = self.panel_resizing else { return };
+        let Some((start_y, start_height)) = self.panel_resizing else {
+            return;
+        };
         if ev.pressed_button != Some(MouseButton::Left) {
             self.finish_panel_resize(cx);
             return;
@@ -2501,7 +3262,10 @@ impl ReviewApp {
                 }
             }),
         )
-        .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag_armed = false))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|app, _, _, _| app.drag_armed = false),
+        )
         .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, _| {
             if ev.pressed_button != Some(MouseButton::Left) {
                 app.drag_armed = false;
@@ -2559,12 +3323,19 @@ pub struct NavServer {
 
 impl NavServer {
     fn was_running(&self) -> bool {
-        self.client.as_ref().and_then(|c| c.peek()).is_some_and(|c| c.as_ref().is_ok_and(|c| c.was_running()))
+        self.client
+            .as_ref()
+            .and_then(|c| c.peek())
+            .is_some_and(|c| c.as_ref().is_ok_and(|c| c.was_running()))
     }
 
     /// The program that serves, or the one that should.
     pub fn name(&self) -> &'static str {
-        self.client.as_ref().and_then(|c| c.peek()).and_then(|c| c.as_ref().ok()).map_or(self.server.name(), |c| c.name())
+        self.client
+            .as_ref()
+            .and_then(|c| c.peek())
+            .and_then(|c| c.as_ref().ok())
+            .map_or(self.server.name(), |c| c.name())
     }
 }
 
@@ -2574,7 +3345,11 @@ type ClientTask = Shared<Task<Result<Arc<LspClient>, String>>>;
 /// What a swipe in progress shows.
 enum Slide {
     /// The page shifted by `shift`, and the one it goes to beside it.
-    Pages { shift: Pixels, width: Pixels, target: Option<Entity<CodeView>> },
+    Pages {
+        shift: Pixels,
+        width: Pixels,
+        target: Option<Entity<CodeView>>,
+    },
 }
 
 /// How long a released swipe takes to finish or spring back.
@@ -2608,11 +3383,22 @@ pub fn shorten_external(p: &Path) -> String {
         return rest.split_once('/').map_or(rest, |(_, r)| r).to_string();
     }
     // Crates, then Go modules and Go's standard library.
-    for marker in ["/registry/src/", "/rustlib/src/rust/", "/git/checkouts/", "/pkg/mod/", "/go/src/", "/libexec/src/"] {
+    for marker in [
+        "/registry/src/",
+        "/rustlib/src/rust/",
+        "/git/checkouts/",
+        "/pkg/mod/",
+        "/go/src/",
+        "/libexec/src/",
+    ] {
         if let Some(ix) = s.find(marker) {
             let rest = &s[ix + marker.len()..];
             // Drop the registry index directory component.
-            let rest = if marker == "/registry/src/" { rest.split_once('/').map(|(_, r)| r).unwrap_or(rest) } else { rest };
+            let rest = if marker == "/registry/src/" {
+                rest.split_once('/').map(|(_, r)| r).unwrap_or(rest)
+            } else {
+                rest
+            };
             return rest.to_string();
         }
     }
@@ -2631,14 +3417,24 @@ pub fn tag(text: &str, color: Hsla, _cx: &App) -> Div {
         .child(text.to_string())
 }
 
-fn nav_button(id: &'static str, label: &'static str, enabled: bool, color: Hsla, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
+fn nav_button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
         .id(id)
         .px_1()
         .rounded_sm()
         .text_color(color)
         .when(!enabled, |d| d.opacity(0.3))
-        .when(enabled, |d| d.cursor_pointer().hover(|s| s.opacity(0.7)).on_click(on_click))
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.opacity(0.7))
+                .on_click(on_click)
+        })
         .child(label)
 }
 
@@ -2669,20 +3465,33 @@ impl Render for ReviewApp {
             // Seen before any scrollable view handles the gesture, which they never stop anyway.
             .child({
                 let app = cx.entity().downgrade();
-                canvas(|_, _, _| {}, move |_, _, window, _| {
-                    let app = app.clone();
-                    window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
-                        if phase == DispatchPhase::Capture && app.update(cx, |app, cx| app.track_swipe(ev, window, cx)).unwrap_or(false) {
-                            cx.stop_propagation();
-                        }
-                    });
-                })
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let app = app.clone();
+                        window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture
+                                && app
+                                    .update(cx, |app, cx| app.track_swipe(ev, window, cx))
+                                    .unwrap_or(false)
+                            {
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
+                )
                 .absolute()
                 .size_0()
             })
             // The mouse's back and forward buttons.
-            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|app, _, window, cx| app.go_back(window, cx)))
-            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|app, _, window, cx| app.go_forward(window, cx)))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|app, _, window, cx| app.go_back(window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|app, _, window, cx| app.go_forward(window, cx)),
+            )
             .on_mouse_move(cx.listener(|app, ev, window, cx| {
                 app.resize_sidebar(ev, window, cx);
                 app.resize_panel(ev, window, cx);
@@ -2704,27 +3513,50 @@ impl Render for ReviewApp {
             .on_action(cx.listener(|app, _: &GoBack, window, cx| app.go_back(window, cx)))
             .on_action(cx.listener(|app, _: &GoForward, window, cx| app.go_forward(window, cx)))
             .on_action(cx.listener(|app, _: &Refresh, _, cx| app.refresh(true, cx)))
-            .on_action(cx.listener(|app, _: &FileFinder, window, cx| app.open_picker(PickerKind::Files, window, cx)))
-            .on_action(cx.listener(|app, _: &SymbolSearch, window, cx| app.open_picker(PickerKind::Symbols, window, cx)))
+            .on_action(cx.listener(|app, _: &FileFinder, window, cx| {
+                app.open_picker(PickerKind::Files, window, cx)
+            }))
+            .on_action(cx.listener(|app, _: &SymbolSearch, window, cx| {
+                app.open_picker(PickerKind::Symbols, window, cx)
+            }))
             .on_action(cx.listener(|app, _: &SearchRepo, window, cx| {
                 app.panel_open = true;
                 let sel = app.active_view().and_then(|v| v.read(cx).selected_word());
-                app.panel.update(cx, |p, cx| p.start_search(sel, false, window, cx));
+                app.panel
+                    .update(cx, |p, cx| p.start_search(sel, false, window, cx));
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &FindInView, window, cx| {
                 if let Some(v) = app.active_view() {
-                    window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.open_find(window, cx)));
+                    window.defer(cx, move |window, cx| {
+                        v.update(cx, |v, cx| v.open_find(window, cx))
+                    });
                 }
             }))
-            .on_action(cx.listener(|app, _: &ScrollDown, _, cx| app.scroll_view(Scroll::Lines(3.), cx)))
-            .on_action(cx.listener(|app, _: &ScrollUp, _, cx| app.scroll_view(Scroll::Lines(-3.), cx)))
-            .on_action(cx.listener(|app, _: &ScrollHalfPageDown, _, cx| app.scroll_view(Scroll::Pages(0.5), cx)))
-            .on_action(cx.listener(|app, _: &ScrollHalfPageUp, _, cx| app.scroll_view(Scroll::Pages(-0.5), cx)))
-            .on_action(cx.listener(|app, _: &ScrollPageDown, _, cx| app.scroll_view(Scroll::Pages(1.), cx)))
-            .on_action(cx.listener(|app, _: &ScrollPageUp, _, cx| app.scroll_view(Scroll::Pages(-1.), cx)))
+            .on_action(
+                cx.listener(|app, _: &ScrollDown, _, cx| app.scroll_view(Scroll::Lines(3.), cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &ScrollUp, _, cx| app.scroll_view(Scroll::Lines(-3.), cx)),
+            )
+            .on_action(cx.listener(|app, _: &ScrollHalfPageDown, _, cx| {
+                app.scroll_view(Scroll::Pages(0.5), cx)
+            }))
+            .on_action(cx.listener(|app, _: &ScrollHalfPageUp, _, cx| {
+                app.scroll_view(Scroll::Pages(-0.5), cx)
+            }))
+            .on_action(
+                cx.listener(|app, _: &ScrollPageDown, _, cx| {
+                    app.scroll_view(Scroll::Pages(1.), cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|app, _: &ScrollPageUp, _, cx| app.scroll_view(Scroll::Pages(-1.), cx)),
+            )
             .on_action(cx.listener(|app, _: &ScrollToTop, _, cx| app.scroll_view(Scroll::Top, cx)))
-            .on_action(cx.listener(|app, _: &ScrollToBottom, _, cx| app.scroll_view(Scroll::Bottom, cx)))
+            .on_action(
+                cx.listener(|app, _: &ScrollToBottom, _, cx| app.scroll_view(Scroll::Bottom, cx)),
+            )
             .on_action(cx.listener(|app, _: &FindNext, _, cx| {
                 if let Some(v) = app.active_view() {
                     app.defer_view(v, cx, |v, cx| v.find_step(1, cx));
@@ -2737,12 +3569,16 @@ impl Render for ReviewApp {
             }))
             .on_action(cx.listener(|app, _: &GoToDefinition, window, cx| {
                 if let Some(v) = app.active_view() {
-                    window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.definition_at_cursor(false, window, cx)));
+                    window.defer(cx, move |window, cx| {
+                        v.update(cx, |v, cx| v.definition_at_cursor(false, window, cx))
+                    });
                 }
             }))
             .on_action(cx.listener(|app, _: &FindUsages, window, cx| {
                 if let Some(v) = app.active_view() {
-                    window.defer(cx, move |window, cx| v.update(cx, |v, cx| v.usages_at_cursor(window, cx)));
+                    window.defer(cx, move |window, cx| {
+                        v.update(cx, |v, cx| v.usages_at_cursor(window, cx))
+                    });
                 }
             }))
             .on_action(cx.listener(|app, _: &CloseTab, window, cx| {
@@ -2758,7 +3594,9 @@ impl Render for ReviewApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &FinishReview, window, cx| app.open_finish(window, cx)))
-            .on_action(cx.listener(|app, _: &OpenSettings, window, cx| app.open_settings(window, cx)))
+            .on_action(
+                cx.listener(|app, _: &OpenSettings, window, cx| app.open_settings(window, cx)),
+            )
             .on_action(cx.listener(|_, _: &ToggleFrameStats, window, _| {
                 #[cfg(feature = "profiler")]
                 window.cycle_debug_frame_overlay_mode();
@@ -2766,7 +3604,11 @@ impl Render for ReviewApp {
             }))
             .on_action(cx.listener(|app, _: &ToggleNoise, _, cx| app.toggle_noise(cx)))
             .on_action(cx.listener(|app, _: &ToggleMode, window, cx| {
-                let m = if app.mode == DiffMode::All { DiffMode::Since } else { DiffMode::All };
+                let m = if app.mode == DiffMode::All {
+                    DiffMode::Since
+                } else {
+                    DiffMode::All
+                };
                 app.set_mode(m, window, cx);
             }))
             .on_action(cx.listener(|app, _: &NextFile, window, cx| {
@@ -2797,14 +3639,42 @@ impl Render for ReviewApp {
                 }
             }))
             .children(sidebar)
-            .child(v_flex().flex_1().min_w_0().h_full().bg(p.bg).child(header).children(banner).child(div().flex_1().min_h_0().flex().child(body)).child(status))
-            .children(self.picker.clone().map(|p| modal_layer(p.into_any_element(), cx.listener(|app, _, window, cx| app.close_picker(window, cx)))))
-            .children(self.finish.clone().map(|f| modal_layer(f.into_any_element(), cx.listener(|app, _, window, cx| app.close_finish(window, cx)))))
-            .children(self.settings.clone().map(|s| modal_layer(s.into_any_element(), cx.listener(|app, _, window, cx| app.close_settings(window, cx)))))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .bg(p.bg)
+                    .child(header)
+                    .children(banner)
+                    .child(div().flex_1().min_h_0().flex().child(body))
+                    .child(status),
+            )
+            .children(self.picker.clone().map(|p| {
+                modal_layer(
+                    p.into_any_element(),
+                    cx.listener(|app, _, window, cx| app.close_picker(window, cx)),
+                )
+            }))
+            .children(self.finish.clone().map(|f| {
+                modal_layer(
+                    f.into_any_element(),
+                    cx.listener(|app, _, window, cx| app.close_finish(window, cx)),
+                )
+            }))
+            .children(self.settings.clone().map(|s| {
+                modal_layer(
+                    s.into_any_element(),
+                    cx.listener(|app, _, window, cx| app.close_settings(window, cx)),
+                )
+            }))
     }
 }
 
-fn modal_layer(content: AnyElement, on_backdrop: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
+fn modal_layer(
+    content: AnyElement,
+    on_backdrop: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     deferred(
         div()
             .id("modal-layer")
@@ -2819,7 +3689,12 @@ fn modal_layer(content: AnyElement, on_backdrop: impl Fn(&MouseDownEvent, &mut W
             // Nothing behind the dialog scrolls or reacts to the mouse.
             .occlude()
             .on_mouse_down(MouseButton::Left, on_backdrop)
-            .child(div().id("modal-content").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content)),
+            .child(
+                div()
+                    .id("modal-content")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(content),
+            ),
     )
     .with_priority(1)
 }
@@ -2854,19 +3729,36 @@ mod viewed_tests {
     use std::collections::HashMap;
 
     fn map<V: Clone>(items: &[(&str, V)]) -> HashMap<String, V> {
-        items.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        items
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
     fn the_platform_marks_and_clears_files() {
-        let local = map(&[("a", "fa".to_string()), ("b", "old".to_string()), ("c", "fc".to_string())]);
+        let local = map(&[
+            ("a", "fa".to_string()),
+            ("b", "old".to_string()),
+            ("c", "fc".to_string()),
+        ]);
         let remote = map(&[("a", false), ("b", true), ("c", true), ("d", true)]);
-        let files = [("a", "fa"), ("b", "fb"), ("c", "fc"), ("d", "fd"), ("e", "fe")];
+        let files = [
+            ("a", "fa"),
+            ("b", "fb"),
+            ("c", "fc"),
+            ("d", "fd"),
+            ("e", "fe"),
+        ];
         let mut changes = remote_viewed_changes(&local, files.into_iter(), &remote, |_| false);
         changes.sort();
         assert_eq!(
             changes,
-            [("a".into(), None), ("b".into(), Some("fb".into())), ("d".into(), Some("fd".into()))],
+            [
+                ("a".into(), None),
+                ("b".into(), Some("fb".into())),
+                ("d".into(), Some("fd".into()))
+            ],
             "a unmarked, b re-marked at its current state, c unchanged, d marked, e unknown to the platform"
         );
     }
@@ -2881,7 +3773,11 @@ mod viewed_tests {
 }
 
 fn avatar_of(user: &User, image: Option<Arc<Image>>, size: f32) -> Avatar {
-    let display = if user.name.is_empty() { &user.username } else { &user.name };
+    let display = if user.name.is_empty() {
+        &user.username
+    } else {
+        &user.name
+    };
     let a = Avatar::new().name(display.clone()).with_size(px(size));
     match image {
         Some(img) => a.src(img),

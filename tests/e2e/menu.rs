@@ -5,17 +5,26 @@ use gpui::{Action, OwnedMenuItem};
 /// The actions in the menu bar, by menu and item.
 fn items(review: &Review) -> Vec<(String, Box<dyn Action>)> {
     let menus = review.cx.read(|cx| cx.get_menus()).unwrap();
-    let items = menus.into_iter().flat_map(|menu| menu.items.into_iter().map(move |item| (menu.name.clone(), item)));
+    let items = menus.into_iter().flat_map(|menu| {
+        menu.items
+            .into_iter()
+            .map(move |item| (menu.name.clone(), item))
+    });
     items
         .filter_map(|(menu, item)| match item {
-            OwnedMenuItem::Action { name, action, .. } => Some((format!("{menu} > {name}"), action)),
+            OwnedMenuItem::Action { name, action, .. } => {
+                Some((format!("{menu} > {name}"), action))
+            }
             _ => None,
         })
         .collect()
 }
 
 fn choose(review: &mut Review, item: &str) {
-    let (_, action) = items(review).into_iter().find(|(name, _)| name == item).unwrap_or_else(|| panic!("no “{item}” in the menu bar"));
+    let (_, action) = items(review)
+        .into_iter()
+        .find(|(name, _)| name == item)
+        .unwrap_or_else(|| panic!("no “{item}” in the menu bar"));
     // As from AppKit: to the active window, outside of any window's update.
     review.cx.update(|window, _| window.activate_window());
     gpui::TestAppContext::update(&review.cx, |cx| cx.dispatch_action(&*action));
@@ -42,10 +51,21 @@ fn every_menu_item_outside_text_fields_is_available() {
     for (name, action) in items(&review) {
         // These need a text field with the focus.
         let edits_text = action.name().starts_with("input::");
-        let available = review.cx.update(|window, cx| window.is_action_available(&*action, cx));
+        let available = review
+            .cx
+            .update(|window, cx| window.is_action_available(&*action, cx));
         assert!(available || edits_text, "{name}");
     }
     choose(&mut review, "Go > Go to File…");
-    let paste = items(&review).into_iter().find(|(name, _)| name == "Edit > Paste").unwrap().1;
-    assert!(review.cx.update(|window, cx| window.is_action_available(&*paste, cx)), "the picker's text field takes it");
+    let paste = items(&review)
+        .into_iter()
+        .find(|(name, _)| name == "Edit > Paste")
+        .unwrap()
+        .1;
+    assert!(
+        review
+            .cx
+            .update(|window, cx| window.is_action_available(&*paste, cx)),
+        "the picker's text field takes it"
+    );
 }

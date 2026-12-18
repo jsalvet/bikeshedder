@@ -15,13 +15,23 @@ fn is_dark(review: &Review) -> bool {
 }
 
 fn colours(review: &Review) -> String {
-    review.read(|app| format!("{:?}", app.highlights_for(&app.diff().unwrap().to, "src/lib.rs").unwrap()))
+    review.read(|app| {
+        format!(
+            "{:?}",
+            app.highlights_for(&app.diff().unwrap().to, "src/lib.rs")
+                .unwrap()
+        )
+    })
 }
 
 /// How far apart two lines of code are.
 fn line(review: &mut Review) -> gpui::Pixels {
-    let (a, b) = (review.line_row("src/lib.rs", 9), review.line_row("src/lib.rs", 10));
-    review.bounds(&format!("add-comment:{b}")).unwrap().top() - review.bounds(&format!("add-comment:{a}")).unwrap().top()
+    let (a, b) = (
+        review.line_row("src/lib.rs", 9),
+        review.line_row("src/lib.rs", 10),
+    );
+    review.bounds(&format!("add-comment:{b}")).unwrap().top()
+        - review.bounds(&format!("add-comment:{a}")).unwrap().top()
 }
 
 #[test]
@@ -65,8 +75,17 @@ fn a_font_is_chosen_from_those_installed() {
     let mut review = Review::open(&repo, "main", "feature");
     let font = |review: &Review| review.cx.read(|cx| cx.theme().mono_font_family.to_string());
     let before = font(&review);
-    let wanted = if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "DejaVu Sans Mono" };
-    if !review.cx.read(|cx| bikeshedder::ui::font_installed(wanted, cx)) {
+    let wanted = if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(windows) {
+        "Consolas"
+    } else {
+        "DejaVu Sans Mono"
+    };
+    if !review
+        .cx
+        .read(|cx| bikeshedder::ui::font_installed(wanted, cx))
+    {
         return;
     }
     open(&mut review, "section-general");
@@ -75,7 +94,10 @@ fn a_font_is_chosen_from_those_installed() {
     review.type_text(wanted);
     review.keys("enter");
     assert_eq!(font(&review), wanted);
-    assert_eq!(review.config("settings.toml"), format!("code-font = \"{wanted}\"\n"));
+    assert_eq!(
+        review.config("settings.toml"),
+        format!("code-font = \"{wanted}\"\n")
+    );
 
     // Esc closes the list, not the settings.
     review.click("code-font");
@@ -86,8 +108,15 @@ fn a_font_is_chosen_from_those_installed() {
     assert_eq!(font(&review), before);
 
     // Those that aren't monospaced are there, too.
-    let other = if cfg!(any(target_os = "macos", windows)) { "Georgia" } else { "DejaVu Serif" };
-    if review.cx.read(|cx| bikeshedder::ui::font_installed(other, cx)) {
+    let other = if cfg!(any(target_os = "macos", windows)) {
+        "Georgia"
+    } else {
+        "DejaVu Serif"
+    };
+    if review
+        .cx
+        .read(|cx| bikeshedder::ui::font_installed(other, cx))
+    {
         review.click("code-font");
         review.type_text(other);
         review.keys("enter");
@@ -100,7 +129,14 @@ fn a_font_is_chosen_from_those_installed() {
 #[test]
 fn a_font_that_is_not_installed_is_pointed_out() {
     let repo = feature_repo();
-    let mut review = Review::open_with_config(&repo, "main", "feature", "settings.toml", "code-font = 'No Such Font'", |f| std::sync::Arc::new(f));
+    let mut review = Review::open_with_config(
+        &repo,
+        "main",
+        "feature",
+        "settings.toml",
+        "code-font = 'No Such Font'",
+        |f| std::sync::Arc::new(f),
+    );
     open(&mut review, "section-general");
     assert!(review.bounds("font-missing").is_some());
     review.click("font-reset");
@@ -136,7 +172,10 @@ fn language_servers_stop_and_start_with_their_settings() {
     open(&mut review, "section-servers");
     review.click("server-on:go");
     assert_eq!(status(&review, "gopls"), None);
-    assert_eq!(review.config("settings.toml"), "[language-servers.go]\nenabled = false\n");
+    assert_eq!(
+        review.config("settings.toml"),
+        "[language-servers.go]\nenabled = false\n"
+    );
     review.click("server-on:go");
     review.wait_until("gopls to be ready again", ready);
     assert_eq!(review.config("settings.toml"), "");
@@ -159,30 +198,55 @@ fn a_language_server_runs_from_the_path_in_the_settings() {
     repo.write("tool.rs", "fn main() {}\n").commit("tool");
     let mut review = Review::open(&repo, "main", "feature");
     open(&mut review, "section-servers");
-    assert!(review.bounds("server-path:go").is_none(), "only when it is asked for");
-    review.wait_until("it to be looked for", |r| r.bounds("server-missing:go").or_else(|| r.bounds("server-found:go")).is_some());
+    assert!(
+        review.bounds("server-path:go").is_none(),
+        "only when it is asked for"
+    );
+    review.wait_until("it to be looked for", |r| {
+        r.bounds("server-missing:go")
+            .or_else(|| r.bounds("server-found:go"))
+            .is_some()
+    });
     review.click("server-set-path:go");
-    let about = review.bounds("server-missing:go").or_else(|| review.bounds("server-found:go")).unwrap();
-    assert!(review.bounds("server-path:go").unwrap().top() >= about.bottom(), "below the text, so it doesn't squeeze it");
+    let about = review
+        .bounds("server-missing:go")
+        .or_else(|| review.bounds("server-found:go"))
+        .unwrap();
+    assert!(
+        review.bounds("server-path:go").unwrap().top() >= about.bottom(),
+        "below the text, so it doesn't squeeze it"
+    );
     review.click("server-set-path:go");
-    assert!(review.bounds("server-path:go").is_none(), "the same button hides it");
+    assert!(
+        review.bounds("server-path:go").is_none(),
+        "the same button hides it"
+    );
     review.click("server-set-path:go");
     // Another one takes its place, though its row moves.
     review.click("server-set-path:rust");
-    assert!(review.bounds("server-path:go").is_none() && review.bounds("server-path:rust").is_some());
+    assert!(
+        review.bounds("server-path:go").is_none() && review.bounds("server-path:rust").is_some()
+    );
     review.click("server-set-path:go");
     review.type_text("/nonexistent/gopls");
     review.keys("enter");
     review.wait_until("it to fail", |r| matches!(status(r, "gopls"), Some(Status::Failed(e)) if e.contains("/nonexistent/gopls")));
-    review.wait_until("it to be missed", |r| r.bounds("server-missing:go").is_some());
+    review.wait_until("it to be missed", |r| {
+        r.bounds("server-missing:go").is_some()
+    });
 
     review.keys("secondary-a backspace");
     review.type_text(gopls().to_str().unwrap());
-    assert!(matches!(status(&review, "gopls"), Some(Status::Failed(_))), "not while it is typed");
+    assert!(
+        matches!(status(&review, "gopls"), Some(Status::Failed(_))),
+        "not while it is typed"
+    );
     // Closing the dialog saves it.
     review.keys("escape");
     assert!(review.bounds("settings").is_none());
-    review.wait_until("gopls to be ready", |r| status(r, "gopls") == Some(Status::Ready));
+    review.wait_until("gopls to be ready", |r| {
+        status(r, "gopls") == Some(Status::Ready)
+    });
 
     open(&mut review, "section-servers");
     review.wait_until("it to be found", |r| r.bounds("server-found:go").is_some());
@@ -211,7 +275,11 @@ fn clicking_an_install_command_copies_it() {
     if !done {
         return; // all of them are
     }
-    let missing = |r: &mut Review| servers.iter().find(|s| s.key != "rust" && r.bounds(&format!("server-missing:{}", s.key)).is_some());
+    let missing = |r: &mut Review| {
+        servers
+            .iter()
+            .find(|s| s.key != "rust" && r.bounds(&format!("server-missing:{}", s.key)).is_some())
+    };
     assert!(missing(&mut review).is_none());
     review.click("servers-missing");
     let server = missing(&mut review).unwrap();
@@ -225,15 +293,20 @@ fn servers_wait_for_the_users_word_on_a_fork() {
     let repo = go_repo();
     let ask = "[language-servers]\nstart = 'ask-for-forks'";
     let fork = Platform::fork_of("someone");
-    let mut review = Review::open_with_config(&repo, "main", "feature", "settings.toml", ask, fork.forge());
+    let mut review =
+        Review::open_with_config(&repo, "main", "feature", "settings.toml", ask, fork.forge());
     assert_eq!(status(&review, "gopls"), None);
     review.click("allow-servers");
     assert!(review.bounds("servers-held").is_none());
-    review.wait_until("gopls to be ready", |r| status(r, "gopls") == Some(Status::Ready));
+    review.wait_until("gopls to be ready", |r| {
+        status(r, "gopls") == Some(Status::Ready)
+    });
     drop(review);
 
     // Not for a branch of the repository, nor by default.
-    let review = Review::open_with_config(&repo, "main", "feature", "settings.toml", ask, |f| std::sync::Arc::new(f));
+    let review = Review::open_with_config(&repo, "main", "feature", "settings.toml", ask, |f| {
+        std::sync::Arc::new(f)
+    });
     assert!(status(&review, "gopls").is_some());
     drop(review);
     let mut review = Review::open_with(&repo, "main", "feature", fork.forge());
@@ -243,9 +316,20 @@ fn servers_wait_for_the_users_word_on_a_fork() {
 #[test]
 fn edits_to_the_settings_apply_when_the_window_gets_the_focus() {
     let repo = feature_repo();
-    let mut review = Review::open_with_config(&repo, "main", "feature", "settings.toml", "theme = 'light'", |f| std::sync::Arc::new(f));
+    let mut review = Review::open_with_config(
+        &repo,
+        "main",
+        "feature",
+        "settings.toml",
+        "theme = 'light'",
+        |f| std::sync::Arc::new(f),
+    );
     assert!(!is_dark(&review));
-    std::fs::write(review.data.path().join("config/settings.toml"), "theme = 'dark'").unwrap();
+    std::fs::write(
+        review.data.path().join("config/settings.toml"),
+        "theme = 'dark'",
+    )
+    .unwrap();
     review.cx.deactivate_window();
     review.cx.update(|window, _| window.activate_window());
     review.settle();

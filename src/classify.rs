@@ -59,7 +59,13 @@ pub enum Level {
 }
 
 impl Level {
-    pub const ALL: [Level; 5] = [Level::Off, Level::Generated, Level::Mechanical, Level::Tests, Level::Focus];
+    pub const ALL: [Level; 5] = [
+        Level::Off,
+        Level::Generated,
+        Level::Mechanical,
+        Level::Tests,
+        Level::Focus,
+    ];
 
     /// The step's name: how much is hidden, not what (that is [`Level::about`]).
     pub fn name(self) -> &'static str {
@@ -77,9 +83,13 @@ impl Level {
         match self {
             Level::Off => "Nothing is hidden; generated files start collapsed.",
             Level::Generated => "Hides generated files.",
-            Level::Mechanical => "Hides generated files and mechanical changes: formatting, imports, moved code and renames.",
+            Level::Mechanical => {
+                "Hides generated files and mechanical changes: formatting, imports, moved code and renames."
+            }
             Level::Tests => "Hides generated files, mechanical changes and tests.",
-            Level::Focus => "Hides generated files, mechanical changes, tests, comments, docs, changelogs, translations, CI config and version bumps.",
+            Level::Focus => {
+                "Hides generated files, mechanical changes, tests, comments, docs, changelogs, translations, CI config and version bumps."
+            }
         }
     }
 
@@ -104,10 +114,14 @@ pub enum Reason {
     SideEffectImport,
     /// Part of a block of at least three lines removed or added elsewhere in the change;
     /// `file` is the index of the file on the other side.
-    Moved { file: u32 },
+    Moved {
+        file: u32,
+    },
     /// A removed line between moved blocks that was edited (or dropped) on the way to `file`;
     /// the edit is shown there instead (see [`MovedEdit`]).
-    MovedEdited { file: u32 },
+    MovedEdited {
+        file: u32,
+    },
     /// Only identifiers changed, consistently, and the old name is gone from the tree.
     Rename,
     /// The hunk is identical once whitespace is ignored.
@@ -122,7 +136,12 @@ impl Reason {
     /// folds them.
     pub fn hidden_from(self) -> Option<Level> {
         match self {
-            Reason::Import | Reason::Reexport | Reason::Moved { .. } | Reason::MovedEdited { .. } | Reason::Rename | Reason::Format => Some(Level::Mechanical),
+            Reason::Import
+            | Reason::Reexport
+            | Reason::Moved { .. }
+            | Reason::MovedEdited { .. }
+            | Reason::Rename
+            | Reason::Format => Some(Level::Mechanical),
             Reason::Test => Some(Level::Tests),
             Reason::Comment | Reason::SideEffectImport => Some(Level::Focus),
             Reason::Blank => None,
@@ -201,9 +220,25 @@ pub const MIN_FOLD: usize = 3;
 
 /// Maximal runs of skippable changed lines in a hunk. Blank changed lines and unchanged
 /// lines between them join a run; comments and must-read lines end it.
-pub fn fold_runs(lines: &[DiffLine], reasons: &[Option<Reason>], min: usize, level: Level) -> Vec<FoldRun> {
-    let noise = |i: usize| lines[i].kind != LineKind::Context && reasons.get(i).copied().flatten().and_then(Reason::hidden_from).is_some_and(|l| l <= level);
-    let neutral = |i: usize| lines[i].kind == LineKind::Context || reasons.get(i).copied().flatten() == Some(Reason::Blank);
+pub fn fold_runs(
+    lines: &[DiffLine],
+    reasons: &[Option<Reason>],
+    min: usize,
+    level: Level,
+) -> Vec<FoldRun> {
+    let noise = |i: usize| {
+        lines[i].kind != LineKind::Context
+            && reasons
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(Reason::hidden_from)
+                .is_some_and(|l| l <= level)
+    };
+    let neutral = |i: usize| {
+        lines[i].kind == LineKind::Context
+            || reasons.get(i).copied().flatten() == Some(Reason::Blank)
+    };
     let mut runs = vec![];
     let mut i = 0;
     while i < lines.len() {
@@ -222,14 +257,21 @@ pub fn fold_runs(lines: &[DiffLine], reasons: &[Option<Reason>], min: usize, lev
         }
         if end - start >= min {
             let mut counts: Vec<(Reason, usize)> = vec![];
-            for r in (start..end).filter(|&k| noise(k)).filter_map(|k| reasons[k]) {
+            for r in (start..end)
+                .filter(|&k| noise(k))
+                .filter_map(|k| reasons[k])
+            {
                 match counts.iter_mut().find(|(c, _)| c.kind() == r.kind()) {
                     Some((_, n)) => *n += 1,
                     None => counts.push((r, 1)),
                 }
             }
             counts.sort_by_key(|c| std::cmp::Reverse(c.1));
-            runs.push(FoldRun { start, end, reasons: counts.into_iter().map(|(r, _)| r).collect() });
+            runs.push(FoldRun {
+                start,
+                end,
+                reasons: counts.into_iter().map(|(r, _)| r).collect(),
+            });
         }
         i = end.max(j);
     }
@@ -243,7 +285,11 @@ pub fn split_runs(runs: Vec<FoldRun>, cuts: &[usize]) -> Vec<FoldRun> {
     for run in runs {
         let mut start = run.start;
         for &c in cuts.iter().filter(|&&c| c > run.start && c < run.end) {
-            out.push(FoldRun { start, end: c, reasons: run.reasons.clone() });
+            out.push(FoldRun {
+                start,
+                end: c,
+                reasons: run.reasons.clone(),
+            });
             start = c;
         }
         out.push(FoldRun { start, ..run });
@@ -258,14 +304,28 @@ pub fn is_test_path(path: &str) -> bool {
     let mut segs: Vec<&str> = lower.split('/').collect();
     let name = segs.pop().unwrap_or("");
     // Docs under a test data folder are fixtures; under `write-tests/` (a skill) they are docs.
-    if segs.iter().any(|s| matches!(*s, "test" | "tests" | "__tests__" | "testdata" | "test_data" | "fixtures" | "__fixtures__" | "__snapshots__")) {
+    if segs.iter().any(|s| {
+        matches!(
+            *s,
+            "test"
+                | "tests"
+                | "__tests__"
+                | "testdata"
+                | "test_data"
+                | "fixtures"
+                | "__fixtures__"
+                | "__snapshots__"
+        )
+    }) {
         return true;
     }
     let dir_hit = segs.iter().any(|s| {
         // Not `spec/`: outside RSpec it holds specifications (protocols, schemas); `*.spec.ts`
         // and `*_spec.rb` are caught by name.
-        matches!(*s, "test-utils" | "test_utils" | "testutils" | "testing" | "e2e" | "benches")
-            || s.starts_with("e2e-")
+        matches!(
+            *s,
+            "test-utils" | "test_utils" | "testutils" | "testing" | "e2e" | "benches"
+        ) || s.starts_with("e2e-")
             || s.starts_with("e2e_")
             || s.ends_with("-tests")
             || s.ends_with("_tests")
@@ -288,20 +348,47 @@ pub fn is_test_path(path: &str) -> bool {
         || name.contains(".spec.")
         || (path.rsplit('/').next().is_some_and(|n| {
             let s = n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n);
-            (s.ends_with("Test") || s.ends_with("Tests")) && n.ends_with(".java") | n.ends_with(".kt") | n.ends_with(".cs") | n.ends_with(".swift")
+            (s.ends_with("Test") || s.ends_with("Tests"))
+                && n.ends_with(".java")
+                    | n.ends_with(".kt")
+                    | n.ends_with(".cs")
+                    | n.ends_with(".swift")
         }))
 }
 
 fn is_docs(lower: &str) -> bool {
-    lower.ends_with(".md") || lower.ends_with(".mdx") || lower.ends_with(".rst") || lower.ends_with(".adoc")
+    lower.ends_with(".md")
+        || lower.ends_with(".mdx")
+        || lower.ends_with(".rst")
+        || lower.ends_with(".adoc")
 }
 
 /// Config, data and migrations: values that move or change name still matter there.
 fn is_config(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    const EXT: &[&str] = &[".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".conf", ".env", ".properties", ".sql", ".tf", ".tfvars", ".hcl", ".xml", ".plist", ".lock"];
-    EXT.iter().any(|e| name.ends_with(e)) || name.starts_with(".env") || name == "dockerfile" || name.ends_with(".dockerfile")
+    const EXT: &[&str] = &[
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".json",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".env",
+        ".properties",
+        ".sql",
+        ".tf",
+        ".tfvars",
+        ".hcl",
+        ".xml",
+        ".plist",
+        ".lock",
+    ];
+    EXT.iter().any(|e| name.ends_with(e))
+        || name.starts_with(".env")
+        || name == "dockerfile"
+        || name.ends_with(".dockerfile")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -348,8 +435,20 @@ fn lang_of(path: &str) -> Lang {
 fn is_comment(lang: Lang, line: &str) -> bool {
     let s = line.trim_start();
     match lang {
-        Lang::Rust | Lang::Js | Lang::Go | Lang::Jvm | Lang::CSharp | Lang::C | Lang::Swift | Lang::Dart | Lang::Php => {
-            s.starts_with("//") || s.starts_with("/*") || s.starts_with("* ") || s == "*" || s.starts_with("*/")
+        Lang::Rust
+        | Lang::Js
+        | Lang::Go
+        | Lang::Jvm
+        | Lang::CSharp
+        | Lang::C
+        | Lang::Swift
+        | Lang::Dart
+        | Lang::Php => {
+            s.starts_with("//")
+                || s.starts_with("/*")
+                || s.starts_with("* ")
+                || s == "*"
+                || s.starts_with("*/")
         }
         Lang::Python | Lang::Ruby | Lang::Shell => s.starts_with('#'),
         Lang::Sql => s.starts_with("--"),
@@ -361,9 +460,19 @@ fn is_comment(lang: Lang, line: &str) -> bool {
 fn wiring_line(lang: Lang, line: &str) -> Option<Reason> {
     let s = line.trim();
     match lang {
-        Lang::Js if s.starts_with("import '") || s.starts_with("import \"") => Some(Reason::SideEffectImport),
-        Lang::Js if (s.starts_with("export {") || s.starts_with("export *")) && s.contains(" from ") => Some(Reason::Reexport),
-        Lang::Dart if (s.starts_with("export '") || s.starts_with("export \"")) && s.ends_with(';') => Some(Reason::Reexport),
+        Lang::Js if s.starts_with("import '") || s.starts_with("import \"") => {
+            Some(Reason::SideEffectImport)
+        }
+        Lang::Js
+            if (s.starts_with("export {") || s.starts_with("export *")) && s.contains(" from ") =>
+        {
+            Some(Reason::Reexport)
+        }
+        Lang::Dart
+            if (s.starts_with("export '") || s.starts_with("export \"")) && s.ends_with(';') =>
+        {
+            Some(Reason::Reexport)
+        }
         _ => None,
     }
 }
@@ -394,13 +503,26 @@ fn structure(lang: Lang, text: &str) -> (Vec<bool>, Vec<bool>) {
 /// If an import statement starts at line `i`, the line it ends on.
 fn import_end(lang: Lang, lines: &[&str], i: usize) -> Option<usize> {
     let s = lines[i].trim();
-    let until = |pred: &dyn Fn(&str) -> bool| -> usize { (i..lines.len()).find(|&j| pred(lines[j])).unwrap_or(lines.len() - 1) };
+    let until = |pred: &dyn Fn(&str) -> bool| -> usize {
+        (i..lines.len())
+            .find(|&j| pred(lines[j]))
+            .unwrap_or(lines.len() - 1)
+    };
     match lang {
         // Read with tree-sitter (see `read_syntax`).
         Lang::Rust => None,
         Lang::Python => {
-            let starts = s.starts_with("import ") || (s.starts_with("from ") && s.contains(" import"));
-            starts.then(|| if s.contains('(') && !s.contains(')') { until(&|l| l.contains(')')) } else if s.ends_with('\\') { until(&|l| !l.trim_end().ends_with('\\')) } else { i })
+            let starts =
+                s.starts_with("import ") || (s.starts_with("from ") && s.contains(" import"));
+            starts.then(|| {
+                if s.contains('(') && !s.contains(')') {
+                    until(&|l| l.contains(')'))
+                } else if s.ends_with('\\') {
+                    until(&|l| !l.trim_end().ends_with('\\'))
+                } else {
+                    i
+                }
+            })
         }
         Lang::Js => {
             // Side-effect imports run a module and re-exports change what this one exposes: see
@@ -410,7 +532,20 @@ fn import_end(lang: Lang, lines: &[&str], i: usize) -> Option<usize> {
             if side_effect {
                 None
             } else if import {
-                Some(if s.contains(" from ") || s.contains("require(") || s.ends_with(';') && !s.ends_with("{;") { i } else { until(&|l| l.contains(" from ") || l.trim_start().starts_with("} from") || l.trim_start().starts_with("from ")) })
+                Some(
+                    if s.contains(" from ")
+                        || s.contains("require(")
+                        || s.ends_with(';') && !s.ends_with("{;")
+                    {
+                        i
+                    } else {
+                        until(&|l| {
+                            l.contains(" from ")
+                                || l.trim_start().starts_with("} from")
+                                || l.trim_start().starts_with("from ")
+                        })
+                    },
+                )
             } else {
                 None
             }
@@ -423,16 +558,32 @@ fn import_end(lang: Lang, lines: &[&str], i: usize) -> Option<usize> {
             }
         }
         Lang::Jvm => (s.starts_with("import ") || s.starts_with("package ")).then_some(i),
-        Lang::CSharp => (s.starts_with("using ") && s.ends_with(';') && !s.contains('(') || s.starts_with("namespace ") && s.ends_with(';')).then_some(i),
+        Lang::CSharp => (s.starts_with("using ") && s.ends_with(';') && !s.contains('(')
+            || s.starts_with("namespace ") && s.ends_with(';'))
+        .then_some(i),
         Lang::C => (s.starts_with("#include") || s.starts_with("#import")).then_some(i),
         Lang::Swift => s.starts_with("import ").then_some(i),
         // `import 'a.dart'\n    show A, B;`. `part` joins a file to the library, like Rust's `mod a;`.
         Lang::Dart => {
-            let starts = ["import '", "import \"", "part '", "part \"", "part of ", "library "].iter().any(|p| s.starts_with(p));
+            let starts = [
+                "import '",
+                "import \"",
+                "part '",
+                "part \"",
+                "part of ",
+                "library ",
+            ]
+            .iter()
+            .any(|p| s.starts_with(p));
             starts.then(|| until(&|l| l.contains(';')))
         }
-        Lang::Ruby => (s.starts_with("require ") || s.starts_with("require_relative ") || s.starts_with("require(")).then_some(i),
-        Lang::Php => (s.starts_with("use ") && s.ends_with(';') || s.starts_with("namespace ") && s.ends_with(';')).then_some(i),
+        Lang::Ruby => (s.starts_with("require ")
+            || s.starts_with("require_relative ")
+            || s.starts_with("require("))
+        .then_some(i),
+        Lang::Php => (s.starts_with("use ") && s.ends_with(';')
+            || s.starts_with("namespace ") && s.ends_with(';'))
+        .then_some(i),
         Lang::Shell | Lang::Sql | Lang::Other => None,
     }
 }
@@ -482,7 +633,10 @@ impl Grammar {
 
     fn is_string(self, kind: &str) -> bool {
         match self {
-            Grammar::Rust => matches!(kind, "string_literal" | "raw_string_literal" | "char_literal"),
+            Grammar::Rust => matches!(
+                kind,
+                "string_literal" | "raw_string_literal" | "char_literal"
+            ),
             Grammar::Python => kind == "string",
             _ => matches!(kind, "string" | "template_string" | "regex" | "jsx_text"),
         }
@@ -490,11 +644,23 @@ impl Grammar {
 
     fn is_ident(self, kind: &str) -> bool {
         match self {
-            Grammar::Rust => matches!(kind, "identifier" | "type_identifier" | "field_identifier" | "shorthand_field_identifier"),
+            Grammar::Rust => matches!(
+                kind,
+                "identifier"
+                    | "type_identifier"
+                    | "field_identifier"
+                    | "shorthand_field_identifier"
+            ),
             Grammar::Python => kind == "identifier",
             _ => matches!(
                 kind,
-                "identifier" | "property_identifier" | "type_identifier" | "shorthand_property_identifier" | "shorthand_property_identifier_pattern" | "private_property_identifier" | "statement_identifier"
+                "identifier"
+                    | "property_identifier"
+                    | "type_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+                    | "private_property_identifier"
+                    | "statement_identifier"
             ),
         }
     }
@@ -502,11 +668,17 @@ impl Grammar {
     /// Whether `node` is a statement like an import that does more than bring in a name.
     fn wiring(self, node: tree_sitter::Node, text: &str) -> Option<Reason> {
         match (self, node.kind()) {
-            (Grammar::Rust, "use_declaration" | "extern_crate_declaration") => is_public(node, text).then_some(Reason::Reexport),
-            (Grammar::Rust, "mod_item") => (node.child_by_field_name("body").is_none() && is_public(node, text)).then_some(Reason::Reexport),
+            (Grammar::Rust, "use_declaration" | "extern_crate_declaration") => {
+                is_public(node, text).then_some(Reason::Reexport)
+            }
+            (Grammar::Rust, "mod_item") => (node.child_by_field_name("body").is_none()
+                && is_public(node, text))
+            .then_some(Reason::Reexport),
             (Grammar::Rust | Grammar::Python, _) => None,
             (_, "export_statement") => node.child_by_field_name("source").map(|_| Reason::Reexport),
-            (_, "import_statement") => (!self.is_import(node, text)).then_some(Reason::SideEffectImport),
+            (_, "import_statement") => {
+                (!self.is_import(node, text)).then_some(Reason::SideEffectImport)
+            }
             _ => None,
         }
     }
@@ -515,22 +687,37 @@ impl Grammar {
     fn is_import(self, node: tree_sitter::Node, text: &str) -> bool {
         match (self, node.kind()) {
             // `pub use` and `pub mod` change a crate's public API; `pub(crate) use` does not.
-            (Grammar::Rust, "use_declaration" | "extern_crate_declaration") => !is_public(node, text),
-            (Grammar::Rust, "mod_item") => node.child_by_field_name("body").is_none() && !is_public(node, text),
-            (Grammar::Python, "import_statement" | "import_from_statement" | "future_import_statement") => true,
+            (Grammar::Rust, "use_declaration" | "extern_crate_declaration") => {
+                !is_public(node, text)
+            }
+            (Grammar::Rust, "mod_item") => {
+                node.child_by_field_name("body").is_none() && !is_public(node, text)
+            }
+            (
+                Grammar::Python,
+                "import_statement" | "import_from_statement" | "future_import_statement",
+            ) => true,
             (Grammar::Python, _) | (Grammar::Rust, _) => false,
             // `import './styles.css'` binds nothing and runs the module: not an import to skip.
             (_, "import_statement") => {
                 let mut cursor = node.walk();
-                node.named_children(&mut cursor).any(|c| matches!(c.kind(), "import_clause" | "import_require_clause"))
+                node.named_children(&mut cursor)
+                    .any(|c| matches!(c.kind(), "import_clause" | "import_require_clause"))
             }
             // `const x = require('x')`
             (_, "lexical_declaration" | "variable_declaration") => {
                 let mut cursor = node.walk();
-                let mut declarators = node.named_children(&mut cursor).filter(|c| c.kind() == "variable_declarator").peekable();
+                let mut declarators = node
+                    .named_children(&mut cursor)
+                    .filter(|c| c.kind() == "variable_declarator")
+                    .peekable();
                 declarators.peek().is_some()
                     && declarators.all(|d| {
-                        d.child_by_field_name("value").is_some_and(|v| v.kind() == "call_expression" && v.child_by_field_name("function").is_some_and(|f| &text[f.byte_range()] == "require"))
+                        d.child_by_field_name("value").is_some_and(|v| {
+                            v.kind() == "call_expression"
+                                && v.child_by_field_name("function")
+                                    .is_some_and(|f| &text[f.byte_range()] == "require")
+                        })
                     })
             }
             _ => false,
@@ -578,7 +765,11 @@ impl Syntax {
             any = true;
         }
         any && (a..=b).all(|r| {
-            self.items.iter().any(|&(r0, r1)| r0 >= a && r1 <= b && r0 <= r && r <= r1) || self.tokens.get(r).is_none_or(|t| t.is_empty()) || self.comment.get(r).copied().unwrap_or(false)
+            self.items
+                .iter()
+                .any(|&(r0, r1)| r0 >= a && r1 <= b && r0 <= r && r <= r1)
+                || self.tokens.get(r).is_none_or(|t| t.is_empty())
+                || self.comment.get(r).copied().unwrap_or(false)
         })
     }
 }
@@ -589,7 +780,9 @@ impl Grammar {
         match (self, node.kind()) {
             (Grammar::Rust, "source_file" | "declaration_list") => true,
             (Grammar::Python, "module") => true,
-            (Grammar::Python, "block") => node.parent().is_some_and(|p| p.kind() == "class_definition"),
+            (Grammar::Python, "block") => node
+                .parent()
+                .is_some_and(|p| p.kind() == "class_definition"),
             (Grammar::Python, _) | (Grammar::Rust, _) => false,
             (_, "program" | "class_body" | "interface_body") => true,
             _ => false,
@@ -607,20 +800,35 @@ fn parser_for(g: Grammar) -> Option<tree_sitter::Parser> {
 fn is_test_attr(content: &str) -> bool {
     let c: String = content.chars().filter(|c| !c.is_whitespace()).collect();
     let path = c.split('(').next().unwrap_or("");
-    c.starts_with("cfg(test") || c.starts_with("cfg(all(test") || path == "test" || path.ends_with("::test") || path == "rstest" || path == "test_case"
+    c.starts_with("cfg(test")
+        || c.starts_with("cfg(all(test")
+        || path == "test"
+        || path.ends_with("::test")
+        || path == "rstest"
+        || path == "test_case"
 }
 
 /// A Rust item marked plain `pub` (not `pub(crate)`, `pub(super)`…).
 fn is_public(node: tree_sitter::Node, text: &str) -> bool {
     let mut cursor = node.walk();
-    let public = node.children(&mut cursor).any(|c| c.kind() == "visibility_modifier" && text[c.byte_range()].trim() == "pub");
+    let public = node
+        .children(&mut cursor)
+        .any(|c| c.kind() == "visibility_modifier" && text[c.byte_range()].trim() == "pub");
     public
 }
 
 /// A Python string that is the first statement of a module, class or function body.
 fn is_docstring(node: tree_sitter::Node) -> bool {
-    let Some(stmt) = node.parent().filter(|p| p.kind() == "expression_statement" && p.named_child_count() == 1) else { return false };
-    if !stmt.parent().is_some_and(|b| matches!(b.kind(), "module" | "block")) {
+    let Some(stmt) = node
+        .parent()
+        .filter(|p| p.kind() == "expression_statement" && p.named_child_count() == 1)
+    else {
+        return false;
+    };
+    if !stmt
+        .parent()
+        .is_some_and(|b| matches!(b.kind(), "module" | "block"))
+    {
         return false;
     }
     let mut prev = stmt.prev_named_sibling();
@@ -641,14 +849,28 @@ type ParseJob<'a> = (usize, bool, Grammar, &'a str, Vec<bool>);
 fn parse_files(inputs: &[Input], analyze: &[bool]) -> Vec<(Option<Syntax>, Option<Syntax>)> {
     let mut jobs: Vec<ParseJob> = vec![];
     for (fi, inp) in inputs.iter().enumerate().filter(|(i, _)| analyze[*i]) {
-        let Some(grammar) = grammar_of(inp.diff.path()) else { continue };
+        let Some(grammar) = grammar_of(inp.diff.path()) else {
+            continue;
+        };
         for (removed, text) in [(true, inp.old), (false, inp.new)] {
             let Some(text) = text else { continue };
-            let kind = if removed { LineKind::Removed } else { LineKind::Added };
+            let kind = if removed {
+                LineKind::Removed
+            } else {
+                LineKind::Added
+            };
             let mut wanted = vec![false; text.split('\n').count()];
             let mut any = false;
-            for l in inp.diff.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind == kind) {
-                if let Some(x) = (if removed { l.old_no } else { l.new_no }).and_then(|n| wanted.get_mut(n as usize - 1)) {
+            for l in inp
+                .diff
+                .hunks
+                .iter()
+                .flat_map(|h| &h.lines)
+                .filter(|l| l.kind == kind)
+            {
+                if let Some(x) = (if removed { l.old_no } else { l.new_no })
+                    .and_then(|n| wanted.get_mut(n as usize - 1))
+                {
                     *x = true;
                     any = true;
                 }
@@ -658,10 +880,13 @@ fn parse_files(inputs: &[Input], analyze: &[bool]) -> Vec<(Option<Syntax>, Optio
             }
         }
     }
-    let mut out: Vec<(Option<Syntax>, Option<Syntax>)> = (0..inputs.len()).map(|_| (None, None)).collect();
+    let mut out: Vec<(Option<Syntax>, Option<Syntax>)> =
+        (0..inputs.len()).map(|_| (None, None)).collect();
     // About 64 KiB of source per thread (a couple of ms of parsing); a thread costs ~20 µs.
     let bytes: usize = jobs.iter().map(|j| j.3.len()).sum();
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     let threads = (bytes / (64 * 1024)).clamp(1, cores.min(8));
     // Largest files first, each to the least loaded thread.
     jobs.sort_by_key(|j| std::cmp::Reverse(j.3.len()));
@@ -675,7 +900,11 @@ fn parse_files(inputs: &[Input], analyze: &[bool]) -> Vec<(Option<Syntax>, Optio
         let mut parsers: HashMap<Grammar, Option<tree_sitter::Parser>> = HashMap::new();
         jobs.into_iter()
             .map(|(fi, removed, g, text, wanted)| {
-                let syn = parsers.entry(g).or_insert_with(|| parser_for(g)).as_mut().and_then(|p| read_syntax(p, g, text, &wanted));
+                let syn = parsers
+                    .entry(g)
+                    .or_insert_with(|| parser_for(g))
+                    .as_mut()
+                    .and_then(|p| read_syntax(p, g, text, &wanted));
                 (fi, removed, syn)
             })
             .collect()
@@ -684,8 +913,14 @@ fn parse_files(inputs: &[Input], analyze: &[bool]) -> Vec<(Option<Syntax>, Optio
         buckets.pop().map(|b| parse_all(b.1)).unwrap_or_default()
     } else {
         std::thread::scope(|scope| {
-            let handles: Vec<_> = buckets.into_iter().map(|b| scope.spawn(|| parse_all(b.1))).collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            let handles: Vec<_> = buckets
+                .into_iter()
+                .map(|b| scope.spawn(|| parse_all(b.1)))
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
         })
     };
     for (fi, removed, syn) in results {
@@ -700,18 +935,39 @@ fn parse_files(inputs: &[Input], analyze: &[bool]) -> Vec<(Option<Syntax>, Optio
 
 /// Reads the parse tree of `text` along the paths that lead to the `wanted` lines (0-based)
 /// only: the rest of the file is parsed but never walked.
-fn read_syntax(parser: &mut tree_sitter::Parser, g: Grammar, text: &str, wanted: &[bool]) -> Option<Syntax> {
+fn read_syntax(
+    parser: &mut tree_sitter::Parser,
+    g: Grammar,
+    text: &str,
+    wanted: &[bool],
+) -> Option<Syntax> {
     let tree = parser.parse(text, None)?;
     let rows = text.split('\n').count();
-    let mut syn = Syntax { decl: vec![false; rows], wiring: vec![None; rows], test: vec![false; rows], comment: vec![false; rows], tokens: vec![vec![]; rows], items: vec![] };
+    let mut syn = Syntax {
+        decl: vec![false; rows],
+        wiring: vec![None; rows],
+        test: vec![false; rows],
+        comment: vec![false; rows],
+        tokens: vec![vec![]; rows],
+        items: vec![],
+    };
     let mut prefix = vec![0usize; rows + 1];
     for r in 0..rows {
         prefix[r + 1] = prefix[r] + usize::from(wanted.get(r).copied().unwrap_or(false));
     }
     let hits = |r0: usize, r1: usize| prefix[(r1 + 1).min(rows)] > prefix[r0.min(rows)];
-    let mark = |v: &mut Vec<bool>, a: usize, b: usize| v.iter_mut().take(b + 1).skip(a).for_each(|x| *x = true);
+    let mark = |v: &mut Vec<bool>, a: usize, b: usize| {
+        v.iter_mut().take(b + 1).skip(a).for_each(|x| *x = true)
+    };
     let src = |n: tree_sitter::Node| &text[n.byte_range()];
-    let attr_content = |n: tree_sitter::Node| src(n).trim_start_matches("#!").trim_start_matches('#').trim_start_matches('[').trim_end_matches(']').to_string();
+    let attr_content = |n: tree_sitter::Node| {
+        src(n)
+            .trim_start_matches("#!")
+            .trim_start_matches('#')
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string()
+    };
     let root = tree.root_node();
 
     // Rust: `#![cfg(test)]` at the top makes the whole file test code.
@@ -719,7 +975,9 @@ fn read_syntax(parser: &mut tree_sitter::Parser, g: Grammar, text: &str, wanted:
         let mut cursor = root.walk();
         for child in root.named_children(&mut cursor) {
             match child.kind() {
-                "inner_attribute_item" if is_test_attr(&attr_content(child)) => mark(&mut syn.test, 0, rows - 1),
+                "inner_attribute_item" if is_test_attr(&attr_content(child)) => {
+                    mark(&mut syn.test, 0, rows - 1)
+                }
                 "inner_attribute_item" | "line_comment" | "block_comment" => continue,
                 _ => {}
             }
@@ -733,28 +991,49 @@ fn read_syntax(parser: &mut tree_sitter::Parser, g: Grammar, text: &str, wanted:
         let (r0, r1) = (node.start_position().row, node.end_position().row);
         let mut descend = false;
         if hits(r0, r1) {
-            if node.is_named() && !g.is_comment(node.kind()) && node.parent().is_some_and(|p| g.holds_items(p)) {
+            if node.is_named()
+                && !g.is_comment(node.kind())
+                && node.parent().is_some_and(|p| g.holds_items(p))
+            {
                 syn.items.push((r0, r1));
             }
             if node.is_named() && g.is_import(node, text) {
                 mark(&mut syn.decl, r0, r1);
             }
             if let Some(reason) = node.is_named().then(|| g.wiring(node, text)).flatten() {
-                syn.wiring.iter_mut().take(r1 + 1).skip(r0).for_each(|w| *w = Some(reason));
+                syn.wiring
+                    .iter_mut()
+                    .take(r1 + 1)
+                    .skip(r0)
+                    .for_each(|w| *w = Some(reason));
             }
             // Rust test attributes cover the item after them, past other attributes and comments.
             if g == Grammar::Rust {
                 if node.kind() == "attribute_item" {
                     if is_test_attr(&attr_content(node)) {
                         let mut item = node.next_named_sibling();
-                        while let Some(n) = item.filter(|n| matches!(n.kind(), "attribute_item" | "line_comment" | "block_comment")) {
+                        while let Some(n) = item.filter(|n| {
+                            matches!(
+                                n.kind(),
+                                "attribute_item" | "line_comment" | "block_comment"
+                            )
+                        }) {
                             item = n.next_named_sibling();
                         }
-                        mark(&mut syn.test, r0, item.map(|n| n.end_position().row).unwrap_or(r1));
+                        mark(
+                            &mut syn.test,
+                            r0,
+                            item.map(|n| n.end_position().row).unwrap_or(r1),
+                        );
                     }
                 } else if node.is_named() {
                     let mut prev = node.prev_named_sibling();
-                    while let Some(a) = prev.filter(|n| matches!(n.kind(), "attribute_item" | "line_comment" | "block_comment")) {
+                    while let Some(a) = prev.filter(|n| {
+                        matches!(
+                            n.kind(),
+                            "attribute_item" | "line_comment" | "block_comment"
+                        )
+                    }) {
                         if a.kind() == "attribute_item" && is_test_attr(&attr_content(a)) {
                             mark(&mut syn.test, a.start_position().row, r1);
                             break;
@@ -764,7 +1043,8 @@ fn read_syntax(parser: &mut tree_sitter::Parser, g: Grammar, text: &str, wanted:
                 }
             }
             let kind = node.kind();
-            let comment = g.is_comment(kind) || (g == Grammar::Python && kind == "string" && is_docstring(node));
+            let comment = g.is_comment(kind)
+                || (g == Grammar::Python && kind == "string" && is_docstring(node));
             let atomic = comment || g.is_string(kind);
             if atomic || node.child_count() == 0 {
                 for (i, part) in src(node).split('\n').enumerate() {
@@ -812,8 +1092,12 @@ fn read_syntax(parser: &mut tree_sitter::Parser, g: Grammar, text: &str, wanted:
 fn indent_matters(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    const EXT: &[&str] = &[".py", ".pyi", ".pyx", ".yml", ".yaml", ".mk", ".sass", ".styl", ".pug", ".jade", ".haml", ".slim", ".coffee", ".nim", ".hs", ".elm", ".fs", ".fsx", ".gd", ".cabal"];
-    EXT.iter().any(|e| name.ends_with(e)) || matches!(name, "makefile" | "gnumakefile" | "snakefile")
+    const EXT: &[&str] = &[
+        ".py", ".pyi", ".pyx", ".yml", ".yaml", ".mk", ".sass", ".styl", ".pug", ".jade", ".haml",
+        ".slim", ".coffee", ".nim", ".hs", ".elm", ".fs", ".fsx", ".gd", ".cabal",
+    ];
+    EXT.iter().any(|e| name.ends_with(e))
+        || matches!(name, "makefile" | "gnumakefile" | "snakefile")
 }
 
 /// How much whitespace a file's syntax lets a formatter change.
@@ -960,8 +1244,16 @@ fn tokens(s: &str) -> (Vec<&str>, String) {
 }
 
 /// A changed line as (string literals, identifiers, shape with identifiers as `I`).
-fn line_parts(lang: Lang, syn: Option<&Syntax>, line_no: Option<u32>, text: &str) -> (Vec<String>, Vec<String>, String) {
-    if let Some(toks) = syn.zip(line_no).and_then(|(s, n)| s.tokens.get(n as usize - 1)) {
+fn line_parts(
+    lang: Lang,
+    syn: Option<&Syntax>,
+    line_no: Option<u32>,
+    text: &str,
+) -> (Vec<String>, Vec<String>, String) {
+    if let Some(toks) = syn
+        .zip(line_no)
+        .and_then(|(s, n)| s.tokens.get(n as usize - 1))
+    {
         let (mut strs, mut ids, mut skel) = (vec![], vec![], String::new());
         for t in toks {
             match t {
@@ -991,14 +1283,143 @@ fn line_parts(lang: Lang, syn: Option<&Syntax>, line_no: Option<u32>, text: &str
 
 /// Keywords and logging macros: changing one is a change in meaning, not a rename.
 const KEYWORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match",
-    "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "def", "class",
-    "function", "var", "val", "public", "private", "protected", "internal", "final", "abstract", "override", "virtual", "new", "delete", "null", "nil", "None", "True",
-    "False", "and", "or", "not", "is", "this", "import", "from", "export", "default", "throw", "throws", "try", "catch", "except", "finally", "yield", "lambda", "with",
-    "go", "defer", "chan", "func", "interface", "package", "select", "case", "switch", "do", "goto", "sizeof", "typeof", "instanceof", "void", "int", "long", "short",
-    "float", "double", "bool", "boolean", "char", "string", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
-    "Some", "Ok", "Err", "info", "debug", "warn", "error", "trace", "log", "print", "println", "eprintln", "assert", "assert_eq", "assert_ne", "todo", "unimplemented",
-    "unreachable", "panic", "min", "max", "pub_crate",
+    "as",
+    "async",
+    "await",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "fn",
+    "for",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "pub",
+    "ref",
+    "return",
+    "self",
+    "Self",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "type",
+    "unsafe",
+    "use",
+    "where",
+    "while",
+    "def",
+    "class",
+    "function",
+    "var",
+    "val",
+    "public",
+    "private",
+    "protected",
+    "internal",
+    "final",
+    "abstract",
+    "override",
+    "virtual",
+    "new",
+    "delete",
+    "null",
+    "nil",
+    "None",
+    "True",
+    "False",
+    "and",
+    "or",
+    "not",
+    "is",
+    "this",
+    "import",
+    "from",
+    "export",
+    "default",
+    "throw",
+    "throws",
+    "try",
+    "catch",
+    "except",
+    "finally",
+    "yield",
+    "lambda",
+    "with",
+    "go",
+    "defer",
+    "chan",
+    "func",
+    "interface",
+    "package",
+    "select",
+    "case",
+    "switch",
+    "do",
+    "goto",
+    "sizeof",
+    "typeof",
+    "instanceof",
+    "void",
+    "int",
+    "long",
+    "short",
+    "float",
+    "double",
+    "bool",
+    "boolean",
+    "char",
+    "string",
+    "str",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "Some",
+    "Ok",
+    "Err",
+    "info",
+    "debug",
+    "warn",
+    "error",
+    "trace",
+    "log",
+    "print",
+    "println",
+    "eprintln",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "panic",
+    "min",
+    "max",
+    "pub_crate",
 ];
 
 fn contains_word(text: &str, word: &str) -> bool {
@@ -1021,7 +1442,15 @@ fn contains_word(text: &str, word: &str) -> bool {
 pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
     let mut out: Vec<FileClass> = inputs
         .iter()
-        .map(|inp| FileClass { reasons: inp.diff.hunks.iter().map(|h| vec![None; h.lines.len()]).collect(), ..Default::default() })
+        .map(|inp| FileClass {
+            reasons: inp
+                .diff
+                .hunks
+                .iter()
+                .map(|h| vec![None; h.lines.len()])
+                .collect(),
+            ..Default::default()
+        })
         .collect();
     let mut analyze = vec![false; inputs.len()];
     for (fi, inp) in inputs.iter().enumerate() {
@@ -1058,7 +1487,10 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
                     LineKind::Removed => (&old_s, l.old_no),
                     LineKind::Added => (&new_s, l.new_no),
                 };
-                let at = |v: &Vec<bool>| n.and_then(|n| v.get(n as usize - 1).copied()).unwrap_or(false);
+                let at = |v: &Vec<bool>| {
+                    n.and_then(|n| v.get(n as usize - 1).copied())
+                        .unwrap_or(false)
+                };
                 let r = &mut out[fi].reasons[hi][li];
                 if let Some((decl, test)) = s {
                     if at(test) {
@@ -1075,8 +1507,22 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
             //    lines included, so lines that swapped places are not taken for formatting.
             let spacing = spacing_of(inp.diff.path());
             let rust = lang == Lang::Rust;
-            let old = layout(h.lines.iter().filter(|l| l.kind != LineKind::Added).map(|l| &*l.text), spacing, rust);
-            let new = layout(h.lines.iter().filter(|l| l.kind != LineKind::Removed).map(|l| &*l.text), spacing, rust);
+            let old = layout(
+                h.lines
+                    .iter()
+                    .filter(|l| l.kind != LineKind::Added)
+                    .map(|l| &*l.text),
+                spacing,
+                rust,
+            );
+            let new = layout(
+                h.lines
+                    .iter()
+                    .filter(|l| l.kind != LineKind::Removed)
+                    .map(|l| &*l.text),
+                spacing,
+                rust,
+            );
             if old == new && h.lines.iter().any(|l| l.kind != LineKind::Context) {
                 for (li, l) in h.lines.iter().enumerate() {
                     let r = &mut out[fi].reasons[hi][li];
@@ -1100,8 +1546,16 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
         for (hi, h) in inp.diff.hunks.iter().enumerate() {
             for (li, l) in h.lines.iter().enumerate() {
                 let r = &mut out[fi].reasons[hi][li];
-                let syn = if l.kind == LineKind::Removed { &syntax[fi].0 } else { &syntax[fi].1 };
-                let n = if l.kind == LineKind::Removed { l.old_no } else { l.new_no };
+                let syn = if l.kind == LineKind::Removed {
+                    &syntax[fi].0
+                } else {
+                    &syntax[fi].1
+                };
+                let n = if l.kind == LineKind::Removed {
+                    l.old_no
+                } else {
+                    l.new_no
+                };
                 let comment = match (syn, n) {
                     (Some(s), Some(n)) => s.comment.get(n as usize - 1).copied().unwrap_or(false),
                     _ => is_comment(lang, &l.text),
@@ -1111,7 +1565,11 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
                     _ => wiring_line(lang, &l.text),
                 };
                 if l.kind != LineKind::Context && r.is_none() {
-                    *r = if comment { Some(Reason::Comment) } else { wiring };
+                    *r = if comment {
+                        Some(Reason::Comment)
+                    } else {
+                        wiring
+                    };
                 }
             }
         }
@@ -1120,11 +1578,26 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
     // 6. File categories.
     for (fi, inp) in inputs.iter().enumerate().filter(|(i, _)| analyze[*i]) {
         let class = &mut out[fi];
-        let changed: Vec<Option<Reason>> =
-            inp.diff.hunks.iter().zip(&class.reasons).flat_map(|(h, rs)| h.lines.iter().zip(rs).filter(|(l, _)| l.kind != LineKind::Context).map(|(_, r)| *r)).collect();
+        let changed: Vec<Option<Reason>> = inp
+            .diff
+            .hunks
+            .iter()
+            .zip(&class.reasons)
+            .flat_map(|(h, rs)| {
+                h.lines
+                    .iter()
+                    .zip(rs)
+                    .filter(|(l, _)| l.kind != LineKind::Context)
+                    .map(|(_, r)| *r)
+            })
+            .collect();
         if changed.is_empty() {
             class.category = Category::Mechanical;
-            class.summary = if inp.diff.status == crate::diff_model::FileStatus::Renamed { "renamed without changes".into() } else { "no textual changes".into() };
+            class.summary = if inp.diff.status == crate::diff_model::FileStatus::Renamed {
+                "renamed without changes".into()
+            } else {
+                "no textual changes".into()
+            };
             continue;
         }
         if changed.iter().any(Option::is_none) {
@@ -1148,7 +1621,11 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
         }
         // Test code with imports or moves: hidden only where tests are, but say what else changed.
         let tests = kinds.contains(&Reason::Test);
-        if is_config(inp.diff.path()) && kinds.iter().any(|k| *k != Reason::Format && *k != Reason::Comment) {
+        if is_config(inp.diff.path())
+            && kinds
+                .iter()
+                .any(|k| *k != Reason::Format && *k != Reason::Comment)
+        {
             continue;
         }
         class.category = if focus {
@@ -1200,32 +1677,100 @@ fn peripheral(diff: &FileDiff) -> Option<&'static str> {
     let name = name[0];
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     let prose = matches!(ext, "" | "md" | "mdx" | "rst" | "adoc" | "txt");
-    if (prose && matches!(stem, "changelog" | "changes" | "history" | "news" | "release-notes" | "release_notes" | "releasenotes" | "whatsnew")) || dirs.contains(&".changeset") {
+    if (prose
+        && matches!(
+            stem,
+            "changelog"
+                | "changes"
+                | "history"
+                | "news"
+                | "release-notes"
+                | "release_notes"
+                | "releasenotes"
+                | "whatsnew"
+        ))
+        || dirs.contains(&".changeset")
+    {
         return Some("changelog");
     }
-    let data = matches!(ext, "json" | "yaml" | "yml" | "toml" | "properties" | "csv" | "ini");
-    if matches!(ext, "po" | "pot" | "xlf" | "xliff" | "arb" | "strings" | "stringsdict" | "ftl")
-        || (data && dirs.iter().any(|d| matches!(*d, "locales" | "locale" | "i18n" | "l10n" | "translations" | "lang" | "langs")))
+    let data = matches!(
+        ext,
+        "json" | "yaml" | "yml" | "toml" | "properties" | "csv" | "ini"
+    );
+    if matches!(
+        ext,
+        "po" | "pot" | "xlf" | "xliff" | "arb" | "strings" | "stringsdict" | "ftl"
+    ) || (data
+        && dirs.iter().any(|d| {
+            matches!(
+                *d,
+                "locales" | "locale" | "i18n" | "l10n" | "translations" | "lang" | "langs"
+            )
+        }))
     {
         return Some("translations");
     }
-    const CI_DIRS: &[&str] = &[".github/workflows/", ".github/actions/", ".gitlab/", ".circleci/", ".buildkite/", ".woodpecker/", ".azure-pipelines/"];
+    const CI_DIRS: &[&str] = &[
+        ".github/workflows/",
+        ".github/actions/",
+        ".gitlab/",
+        ".circleci/",
+        ".buildkite/",
+        ".woodpecker/",
+        ".azure-pipelines/",
+    ];
     const CI_FILES: &[&str] = &[
-        ".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "jenkinsfile", ".drone.yml", "appveyor.yml", ".woodpecker.yml",
-        "cloudbuild.yaml", "cloudbuild.yml", "dependabot.yml", "renovate.json", ".pre-commit-config.yaml",
+        ".gitlab-ci.yml",
+        ".travis.yml",
+        "azure-pipelines.yml",
+        "bitbucket-pipelines.yml",
+        "jenkinsfile",
+        ".drone.yml",
+        "appveyor.yml",
+        ".woodpecker.yml",
+        "cloudbuild.yaml",
+        "cloudbuild.yml",
+        "dependabot.yml",
+        "renovate.json",
+        ".pre-commit-config.yaml",
     ];
     if CI_DIRS.iter().any(|d| lower.starts_with(d)) || CI_FILES.contains(&name) {
         return Some("CI config");
     }
     const MANIFESTS: &[&str] = &[
-        "cargo.toml", "package.json", "pyproject.toml", "go.mod", "gemfile", "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml",
-        "pipfile", "deno.json", "pubspec.yaml", "mix.exs", "package.swift", "rust-toolchain", "rust-toolchain.toml", ".tool-versions", ".nvmrc", ".python-version",
+        "cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "go.mod",
+        "gemfile",
+        "composer.json",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "libs.versions.toml",
+        "pipfile",
+        "deno.json",
+        "pubspec.yaml",
+        "mix.exs",
+        "package.swift",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        ".tool-versions",
+        ".nvmrc",
+        ".python-version",
     ];
-    let manifest = MANIFESTS.contains(&name) || ext == "csproj" || ((stem.starts_with("requirements") || stem.starts_with("constraints")) && ext == "txt");
+    let manifest = MANIFESTS.contains(&name)
+        || ext == "csproj"
+        || ((stem.starts_with("requirements") || stem.starts_with("constraints")) && ext == "txt");
     if manifest && only_versions(diff) {
         return Some("version bump");
     }
-    if is_docs(&lower) || stem == "readme" || dirs.iter().any(|d| matches!(*d, "docs" | "doc" | "documentation")) {
+    if is_docs(&lower)
+        || stem == "readme"
+        || dirs
+            .iter()
+            .any(|d| matches!(*d, "docs" | "doc" | "documentation"))
+    {
         return Some("docs");
     }
     None
@@ -1235,9 +1780,24 @@ fn peripheral(diff: &FileDiff) -> Option<&'static str> {
 fn only_versions(diff: &FileDiff) -> bool {
     let mut any = false;
     for h in &diff.hunks {
-        let rem: Vec<&str> = h.lines.iter().filter(|l| l.kind == LineKind::Removed).map(|l| &*l.text).collect();
-        let add: Vec<&str> = h.lines.iter().filter(|l| l.kind == LineKind::Added).map(|l| &*l.text).collect();
-        if rem.len() != add.len() || !rem.iter().zip(&add).all(|(a, b)| unversioned(a) == unversioned(b)) {
+        let rem: Vec<&str> = h
+            .lines
+            .iter()
+            .filter(|l| l.kind == LineKind::Removed)
+            .map(|l| &*l.text)
+            .collect();
+        let add: Vec<&str> = h
+            .lines
+            .iter()
+            .filter(|l| l.kind == LineKind::Added)
+            .map(|l| &*l.text)
+            .collect();
+        if rem.len() != add.len()
+            || !rem
+                .iter()
+                .zip(&add)
+                .all(|(a, b)| unversioned(a) == unversioned(b))
+        {
             return false;
         }
         any |= !rem.is_empty();
@@ -1255,12 +1815,16 @@ fn unversioned(s: &str) -> String {
     while i < chars.len() {
         let c = chars[i];
         let before = |k: usize| if i >= k { Some(chars[i - k]) } else { None };
-        let starts = c.is_ascii_digit() && (!before(1).is_some_and(word) || (before(1) == Some('v') && !before(2).is_some_and(word)));
+        let starts = c.is_ascii_digit()
+            && (!before(1).is_some_and(word)
+                || (before(1) == Some('v') && !before(2).is_some_and(word)));
         if starts {
             if before(1) == Some('v') {
                 out.pop();
             }
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '.' | '-' | '+')) {
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '.' | '-' | '+'))
+            {
                 i += 1;
             }
             out.push('V');
@@ -1285,14 +1849,23 @@ fn runs_of(inputs: &[Input], kind: LineKind) -> Vec<Run> {
     let mut runs = vec![];
     for (fi, inp) in inputs.iter().enumerate() {
         // Generated and test files can be the other side of a move, but never config.
-        if inp.diff.binary || inp.generated || is_config(inp.diff.path()) || inp.diff.line_count() > 50_000 {
+        if inp.diff.binary
+            || inp.generated
+            || is_config(inp.diff.path())
+            || inp.diff.line_count() > 50_000
+        {
             continue;
         }
         for (hi, h) in inp.diff.hunks.iter().enumerate() {
             let mut cur: Option<Run> = None;
             for (li, l) in h.lines.iter().enumerate() {
                 if l.kind == kind {
-                    let r = cur.get_or_insert_with(|| Run { file: fi, hunk: hi, lines: vec![], norms: vec![] });
+                    let r = cur.get_or_insert_with(|| Run {
+                        file: fi,
+                        hunk: hi,
+                        lines: vec![],
+                        norms: vec![],
+                    });
                     r.lines.push(li);
                     r.norms.push(norm(&l.text));
                 } else if let Some(r) = cur.take() {
@@ -1319,7 +1892,12 @@ struct Match {
 
 /// Blocks of `mine` (at least 3 lines, 40 characters) found in `other`, longest first at each
 /// step, among those `accept(mine run, at, other run, at, len)` allows.
-fn find_blocks(mine: &[Run], other: &[Run], take: impl Fn(&Run) -> bool, accept: impl Fn(&Run, usize, &Run, usize, usize) -> bool) -> Vec<Match> {
+fn find_blocks(
+    mine: &[Run],
+    other: &[Run],
+    take: impl Fn(&Run) -> bool,
+    accept: impl Fn(&Run, usize, &Run, usize, usize) -> bool,
+) -> Vec<Match> {
     let mut index: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
     for (ri, r) in other.iter().enumerate() {
         for (j, n) in r.norms.iter().enumerate() {
@@ -1339,7 +1917,10 @@ fn find_blocks(mine: &[Run], other: &[Run], take: impl Fn(&Run) -> bool, accept:
             for &(ri, j) in index.get(run.norms[i].as_str()).into_iter().flatten() {
                 let o = &other[ri];
                 let mut len = 0;
-                while i + len < run.norms.len() && j + len < o.norms.len() && run.norms[i + len] == o.norms[j + len] {
+                while i + len < run.norms.len()
+                    && j + len < o.norms.len()
+                    && run.norms[i + len] == o.norms[j + len]
+                {
                     len += 1;
                 }
                 if best.is_none_or(|b| len > b.0) && (len < 3 || accept(run, i, o, j, len)) {
@@ -1347,8 +1928,17 @@ fn find_blocks(mine: &[Run], other: &[Run], take: impl Fn(&Run) -> bool, accept:
                 }
             }
             match best {
-                Some((len, ri, j)) if len >= 3 && run.norms[i..i + len].iter().map(String::len).sum::<usize>() >= 40 => {
-                    found.push(Match { a: ai, a_at: i, b: ri, b_at: j, len });
+                Some((len, ri, j))
+                    if len >= 3
+                        && run.norms[i..i + len].iter().map(String::len).sum::<usize>() >= 40 =>
+                {
+                    found.push(Match {
+                        a: ai,
+                        a_at: i,
+                        b: ri,
+                        b_at: j,
+                        len,
+                    });
                     i += len;
                 }
                 _ => i += 1,
@@ -1358,13 +1948,24 @@ fn find_blocks(mine: &[Run], other: &[Run], take: impl Fn(&Run) -> bool, accept:
     found
 }
 
-fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Option<Syntax>)], out: &mut [FileClass]) {
+fn mark_moved(
+    inputs: &[Input],
+    analyze: &[bool],
+    syntax: &[(Option<Syntax>, Option<Syntax>)],
+    out: &mut [FileClass],
+) {
     let removed = runs_of(inputs, LineKind::Removed);
     let added = runs_of(inputs, LineKind::Added);
     // Within one file, only whole declarations count as moved: a reordered statement, or a
     // piece of a rewritten function that happens to match, changes what the code does.
     let whole = |run: &Run, at: usize, len: usize, old: bool| {
-        let Some(syn) = (if old { syntax[run.file].0.as_ref() } else { syntax[run.file].1.as_ref() }) else { return false };
+        let Some(syn) = (if old {
+            syntax[run.file].0.as_ref()
+        } else {
+            syntax[run.file].1.as_ref()
+        }) else {
+            return false;
+        };
         let h = &inputs[run.file].diff.hunks[run.hunk];
         let no = |k: usize| {
             let l = &h.lines[run.lines[k]];
@@ -1375,7 +1976,11 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
             _ => false,
         }
     };
-    let accept = |a_old: bool| move |a: &Run, a_at: usize, b: &Run, b_at: usize, len: usize| a.file != b.file || (whole(a, a_at, len, a_old) && whole(b, b_at, len, !a_old));
+    let accept = |a_old: bool| {
+        move |a: &Run, a_at: usize, b: &Run, b_at: usize, len: usize| {
+            a.file != b.file || (whole(a, a_at, len, a_old) && whole(b, b_at, len, !a_old))
+        }
+    };
     let free = |out: &[FileClass], r: &Run, at: usize| {
         let reason = out[r.file].reasons[r.hunk][r.lines[at]];
         reason.is_none() || reason == Some(Reason::Blank)
@@ -1391,15 +1996,36 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
     for m in &pairs {
         let (src, dst) = (&removed[m.a], &added[m.b]);
         for k in 0..m.len {
-            set(out, src, m.a_at + k, Reason::Moved { file: dst.file as u32 });
-            set(out, dst, m.b_at + k, Reason::Moved { file: src.file as u32 });
+            set(
+                out,
+                src,
+                m.a_at + k,
+                Reason::Moved {
+                    file: dst.file as u32,
+                },
+            );
+            set(
+                out,
+                dst,
+                m.b_at + k,
+                Reason::Moved {
+                    file: src.file as u32,
+                },
+            );
         }
     }
     // Added blocks whose source was already claimed (code copied to several places).
     for m in find_blocks(&added, &removed, |r| analyze[r.file], accept(false)) {
         let (dst, src) = (&added[m.a], &removed[m.b]);
         for k in 0..m.len {
-            set(out, dst, m.a_at + k, Reason::Moved { file: src.file as u32 });
+            set(
+                out,
+                dst,
+                m.a_at + k,
+                Reason::Moved {
+                    file: src.file as u32,
+                },
+            );
         }
     }
 
@@ -1420,7 +2046,12 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
             let (p, q) = (w[0], w[1]);
             let (mut s0, mut s1) = (p.a_at + p.len, q.a_at);
             let (mut d0, mut d1) = (p.b_at + p.len, q.b_at);
-            if s1 < s0 || d1 < d0 || s1 - s0 > MAX_MOVE_GAP || d1 - d0 > MAX_MOVE_GAP || (s1 == s0 && d1 == d0) {
+            if s1 < s0
+                || d1 < d0
+                || s1 - s0 > MAX_MOVE_GAP
+                || d1 - d0 > MAX_MOVE_GAP
+                || (s1 == s0 && d1 == d0)
+            {
                 continue;
             }
             if !(s0..s1).all(|k| free(out, src, k)) || !(d0..d1).all(|k| free(out, dst, k)) {
@@ -1428,26 +2059,47 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
             }
             // Lines too short to start a block (`}`, blank) that are the same on both sides moved too.
             while s0 < s1 && d0 < d1 && src.norms[s0] == dst.norms[d0] {
-                out[src.file].reasons[src.hunk][src.lines[s0]] = Some(Reason::Moved { file: dst.file as u32 });
-                out[dst.file].reasons[dst.hunk][dst.lines[d0]] = Some(Reason::Moved { file: src.file as u32 });
+                out[src.file].reasons[src.hunk][src.lines[s0]] = Some(Reason::Moved {
+                    file: dst.file as u32,
+                });
+                out[dst.file].reasons[dst.hunk][dst.lines[d0]] = Some(Reason::Moved {
+                    file: src.file as u32,
+                });
                 (s0, d0) = (s0 + 1, d0 + 1);
             }
             while s0 < s1 && d0 < d1 && src.norms[s1 - 1] == dst.norms[d1 - 1] {
-                out[src.file].reasons[src.hunk][src.lines[s1 - 1]] = Some(Reason::Moved { file: dst.file as u32 });
-                out[dst.file].reasons[dst.hunk][dst.lines[d1 - 1]] = Some(Reason::Moved { file: src.file as u32 });
+                out[src.file].reasons[src.hunk][src.lines[s1 - 1]] = Some(Reason::Moved {
+                    file: dst.file as u32,
+                });
+                out[dst.file].reasons[dst.hunk][dst.lines[d1 - 1]] = Some(Reason::Moved {
+                    file: src.file as u32,
+                });
                 (s1, d1) = (s1 - 1, d1 - 1);
             }
             for k in s0..s1 {
-                out[src.file].reasons[src.hunk][src.lines[k]] = Some(Reason::MovedEdited { file: dst.file as u32 });
+                out[src.file].reasons[src.hunk][src.lines[k]] = Some(Reason::MovedEdited {
+                    file: dst.file as u32,
+                });
             }
-            if s1 > s0 && src.lines[s0..s1].iter().any(|&li| !inputs[src.file].diff.hunks[src.hunk].lines[li].text.trim().is_empty()) {
+            if s1 > s0
+                && src.lines[s0..s1].iter().any(|&li| {
+                    !inputs[src.file].diff.hunks[src.hunk].lines[li]
+                        .text
+                        .trim()
+                        .is_empty()
+                })
+            {
                 out[dst.file].moved_edits.push(MovedEdit {
                     hunk: dst.hunk,
                     before: dst.lines[d0.min(dst.lines.len() - 1)],
                     from_file: src.file,
                     from_hunk: src.hunk,
                     lines: src.lines[s0]..src.lines[s1 - 1] + 1,
-                    became: if d1 > d0 { dst.lines[d0]..dst.lines[d1 - 1] + 1 } else { 0..0 },
+                    became: if d1 > d0 {
+                        dst.lines[d0]..dst.lines[d1 - 1] + 1
+                    } else {
+                        0..0
+                    },
                 });
             }
         }
@@ -1460,7 +2112,13 @@ fn mark_moved(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Opt
 /// The most distinct name swaps one change may make and still count as renames.
 const MAX_RENAMES: usize = 16;
 
-fn mark_renames(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, Option<Syntax>)], out: &mut [FileClass], lookup: NameLookup) {
+fn mark_renames(
+    inputs: &[Input],
+    analyze: &[bool],
+    syntax: &[(Option<Syntax>, Option<Syntax>)],
+    out: &mut [FileClass],
+    lookup: NameLookup,
+) {
     // Pair removed and added lines hunk by hunk; keep hunks whose lines differ only in identifiers.
     let mut hunk_subs: HashMap<(usize, usize), Vec<(String, String)>> = HashMap::new();
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
@@ -1471,8 +2129,16 @@ fn mark_renames(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, O
             continue;
         }
         for (hi, h) in inp.diff.hunks.iter().enumerate() {
-            let rem: Vec<&DiffLine> = h.lines.iter().filter(|l| l.kind == LineKind::Removed).collect();
-            let add: Vec<&DiffLine> = h.lines.iter().filter(|l| l.kind == LineKind::Added).collect();
+            let rem: Vec<&DiffLine> = h
+                .lines
+                .iter()
+                .filter(|l| l.kind == LineKind::Removed)
+                .collect();
+            let add: Vec<&DiffLine> = h
+                .lines
+                .iter()
+                .filter(|l| l.kind == LineKind::Added)
+                .collect();
             if rem.is_empty() || rem.len() != add.len() {
                 continue;
             }
@@ -1506,12 +2172,19 @@ fn mark_renames(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, O
     // A substitution must recur, and look like a real rename: the old name is gone from the
     // head tree, and the new one appears only in files this change touches, and in none of
     // them before it.
-    let candidates: Vec<(String, String)> = seen.into_iter().filter(|(_, n)| *n >= 2).map(|(p, _)| p).collect();
+    let candidates: Vec<(String, String)> = seen
+        .into_iter()
+        .filter(|(_, n)| *n >= 2)
+        .map(|(p, _)| p)
+        .collect();
     // Dozens of different swaps are a rewrite, not a rename someone can skip.
     if candidates.is_empty() || candidates.len() > MAX_RENAMES {
         return;
     }
-    let mut names: Vec<String> = candidates.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+    let mut names: Vec<String> = candidates
+        .iter()
+        .flat_map(|(a, b)| [a.clone(), b.clone()])
+        .collect();
     names.sort();
     names.dedup();
     let found = lookup(&names);
@@ -1526,7 +2199,13 @@ fn mark_renames(inputs: &[Input], analyze: &[bool], syntax: &[(Option<Syntax>, O
     }
     let real: HashSet<(String, String)> = candidates
         .into_iter()
-        .filter(|(a, b)| !in_head.contains(a.as_str()) && !outside.contains(b.as_str()) && !inputs.iter().any(|i| i.old.is_some_and(|t| contains_word(t, b))))
+        .filter(|(a, b)| {
+            !in_head.contains(a.as_str())
+                && !outside.contains(b.as_str())
+                && !inputs
+                    .iter()
+                    .any(|i| i.old.is_some_and(|t| contains_word(t, b)))
+        })
         .collect();
     for ((fi, hi), subs) in hunk_subs {
         if subs.iter().all(|p| real.contains(p)) {
@@ -1555,9 +2234,20 @@ mod tests {
         let inputs: Vec<Input> = diffs
             .iter()
             .map(|d| {
-                let old = files.iter().find(|(p, _)| *p == format!("a/{}", d.old_path)).map(|(_, t)| *t);
-                let new = files.iter().find(|(p, _)| *p == format!("b/{}", d.new_path)).map(|(_, t)| *t);
-                Input { diff: d, old, new, generated: false }
+                let old = files
+                    .iter()
+                    .find(|(p, _)| *p == format!("a/{}", d.old_path))
+                    .map(|(_, t)| *t);
+                let new = files
+                    .iter()
+                    .find(|(p, _)| *p == format!("b/{}", d.new_path))
+                    .map(|(_, t)| *t);
+                Input {
+                    diff: d,
+                    old,
+                    new,
+                    generated: false,
+                }
             })
             .collect();
         classify(&inputs, lookup)
@@ -1576,7 +2266,14 @@ mod tests {
             std::fs::write(f, text).unwrap();
         }
         let out = std::process::Command::new("git")
-            .args(["diff", "--no-index", "--no-prefix", "--", &format!("a/{path}"), &format!("b/{path}")])
+            .args([
+                "diff",
+                "--no-index",
+                "--no-prefix",
+                "--",
+                &format!("a/{path}"),
+                &format!("b/{path}"),
+            ])
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -1591,33 +2288,101 @@ mod tests {
 
     #[test]
     fn unicode_spaces_are_not_formatting() {
-        let c = change("src/a.py", "total = add(first,\u{a0}second)\n", "total = add(first, second)\n");
-        assert_eq!(c.category, Category::Core, "a no-break space swapped out is a real change");
-        let c = change("src/a.py", "total = add(first,  second)\n", "total = add(first, second)\n");
+        let c = change(
+            "src/a.py",
+            "total = add(first,\u{a0}second)\n",
+            "total = add(first, second)\n",
+        );
+        assert_eq!(
+            c.category,
+            Category::Core,
+            "a no-break space swapped out is a real change"
+        );
+        let c = change(
+            "src/a.py",
+            "total = add(first,  second)\n",
+            "total = add(first, second)\n",
+        );
         assert_eq!(c.category, Category::Mechanical);
     }
 
     #[test]
     fn formatting_keeps_meaningful_spaces() {
-        let core = |path: &str, old: &str, new: &str| assert_eq!(change(path, old, new).category, Category::Core, "{path}: {old:?} → {new:?}");
-        let mech = |path: &str, old: &str, new: &str| assert_eq!(change(path, old, new).category, Category::Mechanical, "{path}: {old:?} → {new:?}");
-        core("src/a.ts", "greet(\"Hello world\")\n", "greet(\"Helloworld\")\n");
-        core("src/a.py", "if not ready:\n    go()\n", "if notready:\n    go()\n");
+        let core = |path: &str, old: &str, new: &str| {
+            assert_eq!(
+                change(path, old, new).category,
+                Category::Core,
+                "{path}: {old:?} → {new:?}"
+            )
+        };
+        let mech = |path: &str, old: &str, new: &str| {
+            assert_eq!(
+                change(path, old, new).category,
+                Category::Mechanical,
+                "{path}: {old:?} → {new:?}"
+            )
+        };
+        core(
+            "src/a.ts",
+            "greet(\"Hello world\")\n",
+            "greet(\"Helloworld\")\n",
+        );
+        core(
+            "src/a.py",
+            "if not ready:\n    go()\n",
+            "if notready:\n    go()\n",
+        );
         core("src/a.ts", "x = a - -b\n", "x = a--b\n");
-        core("web/a.css", ".menu .item { color: red; }\n", ".menu.item { color: red; }\n");
-        core("web/a.css", "a { width: calc(1px + 2px); }\n", "a { width: calc(1px+2px); }\n");
+        core(
+            "web/a.css",
+            ".menu .item { color: red; }\n",
+            ".menu.item { color: red; }\n",
+        );
+        core(
+            "web/a.css",
+            "a { width: calc(1px + 2px); }\n",
+            "a { width: calc(1px+2px); }\n",
+        );
         mech("src/a.ts", "const x = f(a,b)\n", "const x = f(a, b)\n");
-        mech("src/a.rs", "fn f<'a>(x: &'a str) -> &'a str { x }\n", "fn f<'a>(x: &'a str) -> &'a str {\n    x\n}\n");
-        mech("docs/a.md", "One long sentence that a formatter\nwraps differently.\n", "One long sentence that a\nformatter wraps differently.\n");
+        mech(
+            "src/a.rs",
+            "fn f<'a>(x: &'a str) -> &'a str { x }\n",
+            "fn f<'a>(x: &'a str) -> &'a str {\n    x\n}\n",
+        );
+        mech(
+            "docs/a.md",
+            "One long sentence that a formatter\nwraps differently.\n",
+            "One long sentence that a\nformatter wraps differently.\n",
+        );
     }
 
     #[test]
     fn python_indentation_is_not_formatting() {
-        let c = change("src/a.py", "if ready:\n    start()\n    notify()\n", "if ready:\n    start()\nnotify()\n");
-        assert_eq!(c.category, Category::Core, "a dedent moves notify() out of the if");
-        let c = change("src/a.py", "total = add(first, second)\n", "total = add(\n    first,\n    second\n)\n");
-        assert_eq!(c.category, Category::Mechanical, "re-wrapping inside brackets is formatting");
-        let c = change("ci.yml", "jobs:\n  test:\n    runs-on: linux\n", "jobs:\n  test:\n  runs-on: linux\n");
+        let c = change(
+            "src/a.py",
+            "if ready:\n    start()\n    notify()\n",
+            "if ready:\n    start()\nnotify()\n",
+        );
+        assert_eq!(
+            c.category,
+            Category::Core,
+            "a dedent moves notify() out of the if"
+        );
+        let c = change(
+            "src/a.py",
+            "total = add(first, second)\n",
+            "total = add(\n    first,\n    second\n)\n",
+        );
+        assert_eq!(
+            c.category,
+            Category::Mechanical,
+            "re-wrapping inside brackets is formatting"
+        );
+        let c = change(
+            "ci.yml",
+            "jobs:\n  test:\n    runs-on: linux\n",
+            "jobs:\n  test:\n  runs-on: linux\n",
+        );
         assert_ne!(c.category, Category::Mechanical, "YAML nesting changed");
     }
 
@@ -1625,20 +2390,90 @@ mod tests {
     fn peripheral_files_say_what_they_are() {
         let kind = |path: &str, old: &str, new: &str| {
             let c = change(path, old, new);
-            if c.category == Category::Peripheral { Some(c.summary) } else { None }
+            if c.category == Category::Peripheral {
+                Some(c.summary)
+            } else {
+                None
+            }
         };
-        assert_eq!(kind("docs/setup.md", "Run it.\n", "Run it twice.\n").as_deref(), Some("docs"));
-        assert_eq!(kind("CHANGELOG.md", "# Changes\n", "# Changes\n\n- Faster.\n").as_deref(), Some("changelog"));
-        assert_eq!(kind("locales/de.json", "{\"hi\": \"Hallo\"}\n", "{\"hi\": \"Servus\"}\n").as_deref(), Some("translations"));
-        assert_eq!(kind(".github/workflows/ci.yml", "runs-on: ubuntu-22.04\n", "runs-on: ubuntu-24.04\n").as_deref(), Some("CI config"));
-        assert_eq!(kind("Cargo.toml", "serde = \"1.0.100\"\ntokio = { version = \"1.40\", features = [\"rt\"] }\n", "serde = \"1.0.200\"\ntokio = { version = \"1.41\", features = [\"rt\"] }\n").as_deref(), Some("version bump"));
-        assert_eq!(kind("go.mod", "require golang.org/x/net v0.30.0\n", "require golang.org/x/net v0.31.0\n").as_deref(), Some("version bump"));
+        assert_eq!(
+            kind("docs/setup.md", "Run it.\n", "Run it twice.\n").as_deref(),
+            Some("docs")
+        );
+        assert_eq!(
+            kind("CHANGELOG.md", "# Changes\n", "# Changes\n\n- Faster.\n").as_deref(),
+            Some("changelog")
+        );
+        assert_eq!(
+            kind(
+                "locales/de.json",
+                "{\"hi\": \"Hallo\"}\n",
+                "{\"hi\": \"Servus\"}\n"
+            )
+            .as_deref(),
+            Some("translations")
+        );
+        assert_eq!(
+            kind(
+                ".github/workflows/ci.yml",
+                "runs-on: ubuntu-22.04\n",
+                "runs-on: ubuntu-24.04\n"
+            )
+            .as_deref(),
+            Some("CI config")
+        );
+        assert_eq!(
+            kind(
+                "Cargo.toml",
+                "serde = \"1.0.100\"\ntokio = { version = \"1.40\", features = [\"rt\"] }\n",
+                "serde = \"1.0.200\"\ntokio = { version = \"1.41\", features = [\"rt\"] }\n"
+            )
+            .as_deref(),
+            Some("version bump")
+        );
+        assert_eq!(
+            kind(
+                "go.mod",
+                "require golang.org/x/net v0.30.0\n",
+                "require golang.org/x/net v0.31.0\n"
+            )
+            .as_deref(),
+            Some("version bump")
+        );
         // A new dependency, a changed feature list, or code under a translations folder is core.
-        assert_eq!(kind("Cargo.toml", "serde = \"1.0\"\n", "serde = \"1.0\"\nrand = \"0.8\"\n"), None);
-        assert_eq!(kind("Cargo.toml", "tokio = { version = \"1.40\", features = [\"rt\"] }\n", "tokio = { version = \"1.41\", features = [\"full\"] }\n"), None);
-        assert_eq!(kind("src/i18n/load.ts", "export const x = 1\n", "export const x = 2\n"), None);
-        assert_eq!(unversioned("base64 = \"0.21.7\""), unversioned("base64 = \"0.22.1\""));
-        assert_ne!(unversioned("base64 = \"0.21\""), unversioned("base32 = \"0.21\""), "digits in names stay");
+        assert_eq!(
+            kind(
+                "Cargo.toml",
+                "serde = \"1.0\"\n",
+                "serde = \"1.0\"\nrand = \"0.8\"\n"
+            ),
+            None
+        );
+        assert_eq!(
+            kind(
+                "Cargo.toml",
+                "tokio = { version = \"1.40\", features = [\"rt\"] }\n",
+                "tokio = { version = \"1.41\", features = [\"full\"] }\n"
+            ),
+            None
+        );
+        assert_eq!(
+            kind(
+                "src/i18n/load.ts",
+                "export const x = 1\n",
+                "export const x = 2\n"
+            ),
+            None
+        );
+        assert_eq!(
+            unversioned("base64 = \"0.21.7\""),
+            unversioned("base64 = \"0.22.1\"")
+        );
+        assert_ne!(
+            unversioned("base64 = \"0.21\""),
+            unversioned("base32 = \"0.21\""),
+            "digits in names stay"
+        );
     }
 
     #[test]
@@ -1650,39 +2485,120 @@ mod tests {
 
     #[test]
     fn reexports_are_like_imports_and_side_effect_imports_wait_for_max() {
-        let old = "mod shapes;\nuse shapes::Circle;\n\npub fn area() -> f64 { Circle::UNIT.area() }\n";
-        let c = change("src/lib.rs", old, &old.replace("use shapes::Circle;", "use shapes::Circle;\npub use shapes::Square;"));
-        assert_eq!((c.category, c.summary.as_str()), (Category::Mechanical, "re-exports"));
-        let c = change("src/lib.rs", old, &old.replace("mod shapes;", "pub mod shapes;"));
-        assert_eq!((c.category, c.summary.as_str()), (Category::Mechanical, "imports, re-exports"));
-        let c = change("src/lib.rs", old, &old.replace("mod shapes;", "mod shapes;\npub mod lines {\n    pub fn len() -> u32 { 1 }\n}"));
-        assert_eq!(c.category, Category::Core, "a module written in place is code");
-        let c = change("src/lib.rs", old, &old.replace("use shapes::Circle;", "use shapes::Circle;\npub(crate) use shapes::Square;"));
+        let old =
+            "mod shapes;\nuse shapes::Circle;\n\npub fn area() -> f64 { Circle::UNIT.area() }\n";
+        let c = change(
+            "src/lib.rs",
+            old,
+            &old.replace(
+                "use shapes::Circle;",
+                "use shapes::Circle;\npub use shapes::Square;",
+            ),
+        );
+        assert_eq!(
+            (c.category, c.summary.as_str()),
+            (Category::Mechanical, "re-exports")
+        );
+        let c = change(
+            "src/lib.rs",
+            old,
+            &old.replace("mod shapes;", "pub mod shapes;"),
+        );
+        assert_eq!(
+            (c.category, c.summary.as_str()),
+            (Category::Mechanical, "imports, re-exports")
+        );
+        let c = change(
+            "src/lib.rs",
+            old,
+            &old.replace(
+                "mod shapes;",
+                "mod shapes;\npub mod lines {\n    pub fn len() -> u32 { 1 }\n}",
+            ),
+        );
+        assert_eq!(
+            c.category,
+            Category::Core,
+            "a module written in place is code"
+        );
+        let c = change(
+            "src/lib.rs",
+            old,
+            &old.replace(
+                "use shapes::Circle;",
+                "use shapes::Circle;\npub(crate) use shapes::Square;",
+            ),
+        );
         assert_eq!(c.category, Category::Mechanical);
         let ts = "import { a } from './a'\n\nexport const x = a\n";
-        let c = change("src/index.ts", ts, &format!("{ts}export {{ b }} from './b'\n"));
-        assert_eq!((c.category, c.summary.as_str()), (Category::Mechanical, "re-exports"));
-        let c = change("src/index.ts", ts, &format!("{ts}export * from './b'\nexport type {{\n  C,\n  D,\n}} from './c'\n"));
-        assert_eq!(c.category, Category::Mechanical, "every form, over several lines too: {:?}", c.reasons);
-        let c = change("src/index.ts", ts, &format!("{ts}const y = 1\nexport {{ y }}\n"));
-        assert_eq!(c.category, Category::Core, "exporting its own names is code");
+        let c = change(
+            "src/index.ts",
+            ts,
+            &format!("{ts}export {{ b }} from './b'\n"),
+        );
+        assert_eq!(
+            (c.category, c.summary.as_str()),
+            (Category::Mechanical, "re-exports")
+        );
+        let c = change(
+            "src/index.ts",
+            ts,
+            &format!("{ts}export * from './b'\nexport type {{\n  C,\n  D,\n}} from './c'\n"),
+        );
+        assert_eq!(
+            c.category,
+            Category::Mechanical,
+            "every form, over several lines too: {:?}",
+            c.reasons
+        );
+        let c = change(
+            "src/index.ts",
+            ts,
+            &format!("{ts}const y = 1\nexport {{ y }}\n"),
+        );
+        assert_eq!(
+            c.category,
+            Category::Core,
+            "exporting its own names is code"
+        );
 
         for path in ["src/x.ts", "src/X.vue"] {
             let c = change(path, ts, &format!("import './styles.css'\n{ts}"));
-            assert_eq!((c.category, c.summary.as_str()), (Category::Peripheral, "side-effect imports"), "{path}: it runs a module");
+            assert_eq!(
+                (c.category, c.summary.as_str()),
+                (Category::Peripheral, "side-effect imports"),
+                "{path}: it runs a module"
+            );
             let c = change(path, ts, &format!("import {{ b }} from './b'\n{ts}"));
             assert_eq!(c.category, Category::Mechanical, "{path}");
         }
-        assert_eq!(change("src/X.vue", ts, &format!("{ts}export {{ b }} from './b'\n")).category, Category::Mechanical);
+        assert_eq!(
+            change("src/X.vue", ts, &format!("{ts}export {{ b }} from './b'\n")).category,
+            Category::Mechanical
+        );
     }
 
     #[test]
     fn reexports_fold_with_imports() {
         let old = "pub fn one() -> u32 {\n    1\n}\n";
-        let c = change("src/lib.rs", old, "use std::fmt;\npub use crate::a::A;\npub use crate::b::B;\npub mod c;\n\npub fn one() -> u32 {\n    2\n}\n");
+        let c = change(
+            "src/lib.rs",
+            old,
+            "use std::fmt;\npub use crate::a::A;\npub use crate::b::B;\npub mod c;\n\npub fn one() -> u32 {\n    2\n}\n",
+        );
         assert_eq!(c.category, Category::Core);
-        let folds = |level: Level| c.reasons[0].iter().filter(|r| r.and_then(Reason::hidden_from).is_some_and(|l| l <= level)).count();
-        assert_eq!((folds(Level::Generated), folds(Level::Mechanical)), (0, 4), "{:?}", c.reasons);
+        let folds = |level: Level| {
+            c.reasons[0]
+                .iter()
+                .filter(|r| r.and_then(Reason::hidden_from).is_some_and(|l| l <= level))
+                .count()
+        };
+        assert_eq!(
+            (folds(Level::Generated), folds(Level::Mechanical)),
+            (0, 4),
+            "{:?}",
+            c.reasons
+        );
     }
 
     #[test]
@@ -1690,24 +2606,62 @@ mod tests {
         // Statements moved below a lock: same lines, different behaviour.
         let setup = "    open_connection_to_the_database()\n    load_every_configuration_file()\n    start_background_workers_now()\n";
         let rest = "    acquire_the_global_lock()\n    check_the_global_state()\n    write_the_audit_record()\n    release_the_global_lock()\n";
-        let c = change("src/run.py", &format!("def run():\n{setup}{rest}"), &format!("def run():\n{rest}{setup}"));
+        let c = change(
+            "src/run.py",
+            &format!("def run():\n{setup}{rest}"),
+            &format!("def run():\n{rest}{setup}"),
+        );
         assert_eq!(c.category, Category::Core);
-        assert!(!has(&c, |r| matches!(r, Reason::Moved { .. })), "{:?}", c.reasons);
+        assert!(
+            !has(&c, |r| matches!(r, Reason::Moved { .. })),
+            "{:?}",
+            c.reasons
+        );
 
         // Functions reordered: nothing changed but the order.
         let alpha = "fn alpha_function() -> u32 {\n    let value = compute_alpha_value();\n    value + 1\n}\n";
         let beta = "fn beta_function() -> u32 {\n    let value = compute_beta_value();\n    let other = compute_other_value();\n    value + other\n}\n";
-        let c = change("src/f.rs", &format!("{alpha}\n{beta}"), &format!("{beta}\n{alpha}"));
-        assert!(has(&c, |r| matches!(r, Reason::Moved { .. })), "{:?}", c.reasons);
+        let c = change(
+            "src/f.rs",
+            &format!("{alpha}\n{beta}"),
+            &format!("{beta}\n{alpha}"),
+        );
+        assert!(
+            has(&c, |r| matches!(r, Reason::Moved { .. })),
+            "{:?}",
+            c.reasons
+        );
         assert_eq!(c.category, Category::Mechanical);
     }
 
     #[test]
     fn test_paths() {
-        for p in ["tests/a.rs", "crates/x/tests/y.rs", "src/foo/tests.rs", "test/e2e-utils/src/h.rs", "test/fixtures/css/expected.md", "pkg/a_test.go", "app/test_views.py", "web/a.test.ts", "src/__tests__/a.js", "src/test/java/FooTest.java", "conftest.py"] {
+        for p in [
+            "tests/a.rs",
+            "crates/x/tests/y.rs",
+            "src/foo/tests.rs",
+            "test/e2e-utils/src/h.rs",
+            "test/fixtures/css/expected.md",
+            "pkg/a_test.go",
+            "app/test_views.py",
+            "web/a.test.ts",
+            "src/__tests__/a.js",
+            "src/test/java/FooTest.java",
+            "conftest.py",
+        ] {
             assert!(is_test_path(p), "{p}");
         }
-        for p in ["packages/protocol/spec/mixins.yml", "internal/spec/spec.go", "src/main.rs", "src/testament.rs", "src/contest/a.rs", ".claude/skills/write-tests/SKILL.md", "src/latest.rs", ".github/workflows/schedule_tests.yml", "ci/coverage_tests.yaml"] {
+        for p in [
+            "packages/protocol/spec/mixins.yml",
+            "internal/spec/spec.go",
+            "src/main.rs",
+            "src/testament.rs",
+            "src/contest/a.rs",
+            ".claude/skills/write-tests/SKILL.md",
+            "src/latest.rs",
+            ".github/workflows/schedule_tests.yml",
+            "ci/coverage_tests.yaml",
+        ] {
             assert!(!is_test_path(p), "{p}");
         }
     }
@@ -1760,18 +2714,49 @@ mod tests {
 fn after() {}
 "##;
         let all = vec![true; src.lines().count() + 1];
-        let syn = read_syntax(&mut parser_for(Grammar::Rust).unwrap(), Grammar::Rust, src, &all).unwrap();
-        let rows = |v: &Vec<bool>| v.iter().enumerate().filter(|(_, b)| **b).map(|(i, _)| i).collect::<Vec<_>>();
+        let syn = read_syntax(
+            &mut parser_for(Grammar::Rust).unwrap(),
+            Grammar::Rust,
+            src,
+            &all,
+        )
+        .unwrap();
+        let rows = |v: &Vec<bool>| {
+            v.iter()
+                .enumerate()
+                .filter(|(_, b)| **b)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(rows(&syn.decl), [0, 1, 2, 3, 4]);
         assert_eq!(rows(&syn.test), [12, 13, 15, 16, 17, 18, 19, 20]);
         assert_eq!(rows(&syn.comment), [16]);
-        assert_eq!(syn.tokens[8], [Tok::Other("let".into()), Tok::Ident("s".into()), Tok::Other("=".into()), Tok::Str("r#\"}\"#".into()), Tok::Other(";".into())]);
-        let whole = read_syntax(&mut parser_for(Grammar::Rust).unwrap(), Grammar::Rust, "#![cfg(test)]\nfn a() {}\n", &[false, true, false]).unwrap();
+        assert_eq!(
+            syn.tokens[8],
+            [
+                Tok::Other("let".into()),
+                Tok::Ident("s".into()),
+                Tok::Other("=".into()),
+                Tok::Str("r#\"}\"#".into()),
+                Tok::Other(";".into())
+            ]
+        );
+        let whole = read_syntax(
+            &mut parser_for(Grammar::Rust).unwrap(),
+            Grammar::Rust,
+            "#![cfg(test)]\nfn a() {}\n",
+            &[false, true, false],
+        )
+        .unwrap();
         assert!(whole.test.iter().all(|b| *b));
     }
 
     fn rows(v: &[bool]) -> Vec<usize> {
-        v.iter().enumerate().filter(|(_, b)| **b).map(|(i, _)| i).collect()
+        v.iter()
+            .enumerate()
+            .filter(|(_, b)| **b)
+            .map(|(i, _)| i)
+            .collect()
     }
 
     fn read_all(g: Grammar, src: &str) -> Syntax {
@@ -1797,7 +2782,14 @@ def f(x):
         let syn = read_all(Grammar::Python, src);
         assert_eq!(rows(&syn.decl), [1, 2, 3, 4, 5]);
         assert_eq!(rows(&syn.comment), [0, 8, 11]);
-        assert_eq!(syn.tokens[9], [Tok::Ident("s".into()), Tok::Other("=".into()), Tok::Str("\"# not a comment\"".into())]);
+        assert_eq!(
+            syn.tokens[9],
+            [
+                Tok::Ident("s".into()),
+                Tok::Other("=".into()),
+                Tok::Str("\"# not a comment\"".into())
+            ]
+        );
     }
 
     #[test]
@@ -1806,11 +2798,30 @@ def f(x):
         let syn = read_all(Grammar::TypeScript, src);
         assert_eq!(rows(&syn.decl), [0, 1, 2, 3, 6]);
         assert_eq!(rows(&syn.comment), [7]);
-        assert_eq!(syn.tokens[8], [Tok::Other("const".into()), Tok::Ident("s".into()), Tok::Other("=".into()), Tok::Str("`x ${y} // not comment`".into()), Tok::Other(";".into())]);
-        let jsx = read_all(Grammar::Tsx, "import React from 'react';\nexport const A = () => <div className=\"a\">Hello {name}</div>;\n");
+        assert_eq!(
+            syn.tokens[8],
+            [
+                Tok::Other("const".into()),
+                Tok::Ident("s".into()),
+                Tok::Other("=".into()),
+                Tok::Str("`x ${y} // not comment`".into()),
+                Tok::Other(";".into())
+            ]
+        );
+        let jsx = read_all(
+            Grammar::Tsx,
+            "import React from 'react';\nexport const A = () => <div className=\"a\">Hello {name}</div>;\n",
+        );
         assert_eq!(rows(&jsx.decl), [0]);
-        assert!(jsx.tokens[1].contains(&Tok::Str("Hello ".into())), "{:?}", jsx.tokens[1]);
-        let js = read_all(Grammar::JavaScript, "const { x } = require('y');\nconst z = load('w');\n");
+        assert!(
+            jsx.tokens[1].contains(&Tok::Str("Hello ".into())),
+            "{:?}",
+            jsx.tokens[1]
+        );
+        let js = read_all(
+            Grammar::JavaScript,
+            "const { x } = require('y');\nconst z = load('w');\n",
+        );
         assert_eq!(rows(&js.decl), [0]);
     }
 
@@ -1820,7 +2831,11 @@ def f(x):
         let new = "import { a, b } from './ab';\n\nexport const f = () => newName(`x`);\nexport const g = () => newName(`y`);\n";
         let patch = "diff --git a/src/f.ts b/src/f.ts\n--- a/src/f.ts\n+++ b/src/f.ts\n@@ -1,5 +1,4 @@\n-import { a } from './a';\n-import { b } from './b';\n+import { a, b } from './ab';\n \n-export const f = () => oldName(`x`);\n-export const g = () => oldName(`y`);\n+export const f = () => newName(`x`);\n+export const g = () => newName(`y`);\n";
         let only_here = |_: &[String]| vec![("src/f.ts".to_string(), "newName".to_string())];
-        let c = run(patch, &[("a/src/f.ts", old), ("b/src/f.ts", new)], &only_here);
+        let c = run(
+            patch,
+            &[("a/src/f.ts", old), ("b/src/f.ts", new)],
+            &only_here,
+        );
         assert_eq!(c[0].reasons[0][0], Some(Reason::Import));
         assert_eq!(c[0].reasons[0][2], Some(Reason::Import));
         // One hunk holds both the imports and the calls, so its lines don't pair up as a rename.
@@ -1844,7 +2859,11 @@ def f(x):
         let new = "fn f<'a>(x: &'a str) -> &'a str { new_name(r#\"a\"#) }\nfn g() { new_name(r#\"b\"#); }\n";
         let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-fn f<'a>(x: &'a str) -> &'a str { old_name(r#\"a\"#) }\n+fn f<'a>(x: &'a str) -> &'a str { new_name(r#\"a\"#) }\n@@ -2,1 +2,1 @@\n-fn g() { old_name(r#\"b\"#); }\n+fn g() { new_name(r#\"b\"#); }\n";
         let only_here = |_: &[String]| vec![("src/a.rs".to_string(), "new_name".to_string())];
-        let c = run(patch, &[("a/src/a.rs", old), ("b/src/a.rs", new)], &only_here);
+        let c = run(
+            patch,
+            &[("a/src/a.rs", old), ("b/src/a.rs", new)],
+            &only_here,
+        );
         assert_eq!(c[0].category, Category::Mechanical, "{:?}", c[0].reasons);
         assert_eq!(c[0].summary, "rename old_name → new_name");
     }
@@ -1860,7 +2879,10 @@ def f(x):
         let c = run(&patch, &[], &none);
         assert_eq!(c[0].category, Category::Mechanical, "{:?}", c[0].reasons);
         assert_eq!(c[1].category, Category::Mechanical);
-        assert!(matches!(c[0].reasons[0][2], Some(Reason::Moved { file: 1 })));
+        assert!(matches!(
+            c[0].reasons[0][2],
+            Some(Reason::Moved { file: 1 })
+        ));
     }
 
     /// `src/a.rs` loses `old` lines, new file `src/b.rs` gains `new` lines.
@@ -1874,52 +2896,133 @@ def f(x):
         )
     }
 
-    const BLOCK_A: [&str; 3] = ["fn pause(&self) -> Option<Duration> {", "    let until = (*self.lock())?;", "    Some(until.saturating_duration_since(now()))"];
-    const BLOCK_B: [&str; 3] = ["fn lock(&self) -> MutexGuard<'_, Option<Instant>> {", "    self.until.lock().unwrap_or_else(|p| p.into_inner())", "}"];
+    const BLOCK_A: [&str; 3] = [
+        "fn pause(&self) -> Option<Duration> {",
+        "    let until = (*self.lock())?;",
+        "    Some(until.saturating_duration_since(now()))",
+    ];
+    const BLOCK_B: [&str; 3] = [
+        "fn lock(&self) -> MutexGuard<'_, Option<Instant>> {",
+        "    self.until.lock().unwrap_or_else(|p| p.into_inner())",
+        "}",
+    ];
 
     #[test]
     fn a_block_moved_with_an_edit_folds_whole_and_shows_the_edit_where_it_went() {
-        let old = [&BLOCK_A[..], &["}", "", "// rate limit for the one endpoint"], &BLOCK_B[..]].concat();
-        let new = [&BLOCK_A[..], &["        .filter(|left| !left.is_zero())", "}", ""], &BLOCK_B[..]].concat();
+        let old = [
+            &BLOCK_A[..],
+            &["}", "", "// rate limit for the one endpoint"],
+            &BLOCK_B[..],
+        ]
+        .concat();
+        let new = [
+            &BLOCK_A[..],
+            &["        .filter(|left| !left.is_zero())", "}", ""],
+            &BLOCK_B[..],
+        ]
+        .concat();
         let c = run(&move_patch(&old, &new), &[], &none);
         let moved = |file| Some(Reason::Moved { file });
         let edited = Some(Reason::MovedEdited { file: 1 });
-        assert_eq!(c[0].reasons[0], [moved(1), moved(1), moved(1), edited, edited, edited, moved(1), moved(1), moved(1)]);
+        assert_eq!(
+            c[0].reasons[0],
+            [
+                moved(1),
+                moved(1),
+                moved(1),
+                edited,
+                edited,
+                edited,
+                moved(1),
+                moved(1),
+                moved(1)
+            ]
+        );
         assert_eq!(c[0].category, Category::Mechanical);
         assert_eq!(c[0].summary, "moved code");
-        assert_eq!(c[1].reasons[0][3], None, "the edited line is read where it went");
+        assert_eq!(
+            c[1].reasons[0][3], None,
+            "the edited line is read where it went"
+        );
         assert_eq!(c[1].category, Category::Core);
-        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..6, became: 3..6 }]);
+        assert_eq!(
+            c[1].moved_edits,
+            [MovedEdit {
+                hunk: 0,
+                before: 3,
+                from_file: 0,
+                from_hunk: 0,
+                lines: 3..6,
+                became: 3..6
+            }]
+        );
     }
 
     #[test]
     fn lines_dropped_in_a_move_are_shown_where_the_block_went() {
-        let old = [&BLOCK_A[..], &["    if verbose { log(\"pause\") }"], &BLOCK_B[..]].concat();
+        let old = [
+            &BLOCK_A[..],
+            &["    if verbose { log(\"pause\") }"],
+            &BLOCK_B[..],
+        ]
+        .concat();
         let new = [&BLOCK_A[..], &BLOCK_B[..]].concat();
         let c = run(&move_patch(&old, &new), &[], &none);
         assert_eq!(c[0].reasons[0][3], Some(Reason::MovedEdited { file: 1 }));
-        assert_eq!(c[1].moved_edits, [MovedEdit { hunk: 0, before: 3, from_file: 0, from_hunk: 0, lines: 3..4, became: 0..0 }]);
+        assert_eq!(
+            c[1].moved_edits,
+            [MovedEdit {
+                hunk: 0,
+                before: 3,
+                from_file: 0,
+                from_hunk: 0,
+                lines: 3..4,
+                became: 0..0
+            }]
+        );
         // Folds split where the dropped line goes in.
         let diffs = parse(&move_patch(&old, &new));
-        let runs = split_runs(fold_runs(&diffs[1].hunks[0].lines, &c[1].reasons[0], MIN_FOLD, Level::Focus), &[3]);
-        assert_eq!(runs.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>(), [(0, 3), (3, 6)]);
+        let runs = split_runs(
+            fold_runs(
+                &diffs[1].hunks[0].lines,
+                &c[1].reasons[0],
+                MIN_FOLD,
+                Level::Focus,
+            ),
+            &[3],
+        );
+        assert_eq!(
+            runs.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>(),
+            [(0, 3), (3, 6)]
+        );
     }
 
     #[test]
     fn blocks_far_apart_are_separate_moves() {
-        let filler: Vec<String> = (0..20).map(|i| format!("    let unrelated_{i} = compute_something_else({i});")).collect();
+        let filler: Vec<String> = (0..20)
+            .map(|i| format!("    let unrelated_{i} = compute_something_else({i});"))
+            .collect();
         let filler: Vec<&str> = filler.iter().map(String::as_str).collect();
         let old = [&BLOCK_A[..], &filler[..], &BLOCK_B[..]].concat();
         let new = [&BLOCK_A[..], &BLOCK_B[..]].concat();
         let c = run(&move_patch(&old, &new), &[], &none);
-        assert!(c[0].reasons[0][3..23].iter().all(Option::is_none), "{:?}", c[0].reasons[0]);
+        assert!(
+            c[0].reasons[0][3..23].iter().all(Option::is_none),
+            "{:?}",
+            c[0].reasons[0]
+        );
         assert!(c[1].moved_edits.is_empty());
     }
 
     #[test]
     fn rename_needs_old_name_gone_and_new_name_new() {
         let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-    old_name(x);\n+    new_name(x);\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1,1 +1,1 @@\n-    let y = old_name(z);\n+    let y = new_name(z);\n";
-        let gone = |_: &[String]| vec![("src/a.rs".to_string(), "new_name".to_string()), ("src/b.rs".to_string(), "new_name".to_string())];
+        let gone = |_: &[String]| {
+            vec![
+                ("src/a.rs".to_string(), "new_name".to_string()),
+                ("src/b.rs".to_string(), "new_name".to_string()),
+            ]
+        };
         let c = run(patch, &[], &gone);
         assert_eq!(c[0].category, Category::Mechanical);
         assert_eq!(c[0].summary, "rename old_name → new_name");
@@ -1962,11 +3065,18 @@ def f(x):
 
     #[test]
     fn comment_lines_fold_only_at_focus() {
-        let old = "/// Price.\n/// In cents.\n/// Never negative.\npub fn price() -> u32 {\n    1\n}\n";
+        let old =
+            "/// Price.\n/// In cents.\n/// Never negative.\npub fn price() -> u32 {\n    1\n}\n";
         let new = "/// The price.\n/// In whole cents.\n/// Never below zero.\npub fn price() -> u32 {\n    2\n}\n";
         let c = change("src/a.rs", old, new);
         assert_eq!(c.category, Category::Core);
-        let runs = |level: Level| c.reasons.iter().flatten().filter(|r| r.and_then(Reason::hidden_from).is_some_and(|l| l <= level)).count();
+        let runs = |level: Level| {
+            c.reasons
+                .iter()
+                .flatten()
+                .filter(|r| r.and_then(Reason::hidden_from).is_some_and(|l| l <= level))
+                .count()
+        };
         assert_eq!(runs(Level::Tests), 0, "comments stay below Focus");
         assert_eq!(runs(Level::Focus), 6, "and fold at Focus");
     }
@@ -1974,7 +3084,17 @@ def f(x):
     #[test]
     fn comment_edits_wait_for_focus() {
         let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n-/// Returns the price.\n-use a::B;\n+/// Returns the price, with tax.\n+use a::C;\n";
-        let c = run(patch, &[("a/src/a.rs", "/// Returns the price.\nuse a::B;\n"), ("b/src/a.rs", "/// Returns the price, with tax.\nuse a::C;\n")], &none);
+        let c = run(
+            patch,
+            &[
+                ("a/src/a.rs", "/// Returns the price.\nuse a::B;\n"),
+                (
+                    "b/src/a.rs",
+                    "/// Returns the price, with tax.\nuse a::C;\n",
+                ),
+            ],
+            &none,
+        );
         // Imports alone would go at Mechanical; with a comment edit the file waits for Focus.
         assert_eq!(c[0].category, Category::Peripheral);
         assert_eq!(c[0].summary, "imports, comments");
@@ -1987,9 +3107,29 @@ def f(x):
         let old = "use a::B;\n\nfn f() {\n    1\n";
         let new = "use a::C;\nuse d::E;\n\nuse f::G;\nfn f() {\n    2\n";
         let diffs = parse(patch);
-        let c = classify(&[Input { diff: &diffs[0], old: Some(old), new: Some(new), generated: false }], &none);
-        let runs = fold_runs(&diffs[0].hunks[0].lines, &c[0].reasons[0], MIN_FOLD, Level::Focus);
-        assert_eq!(runs, vec![FoldRun { start: 0, end: 5, reasons: vec![Reason::Import] }]);
+        let c = classify(
+            &[Input {
+                diff: &diffs[0],
+                old: Some(old),
+                new: Some(new),
+                generated: false,
+            }],
+            &none,
+        );
+        let runs = fold_runs(
+            &diffs[0].hunks[0].lines,
+            &c[0].reasons[0],
+            MIN_FOLD,
+            Level::Focus,
+        );
+        assert_eq!(
+            runs,
+            vec![FoldRun {
+                start: 0,
+                end: 5,
+                reasons: vec![Reason::Import]
+            }]
+        );
         assert!(fold_runs(&diffs[0].hunks[0].lines, &c[0].reasons[0], 6, Level::Focus).is_empty());
     }
 
@@ -2007,6 +3147,9 @@ def f(x):
         let dart = "library x;\nimport 'a.dart'\n    show A,\n        B;\npart 'x.g.dart';\nexport 'b.dart';\nfinal part = 1;\n";
         let (d, _) = structure(Lang::Dart, dart);
         assert_eq!(&d[..7], &[true, true, true, true, true, false, false]);
-        assert_eq!(wiring_line(Lang::Dart, "export 'b.dart';"), Some(Reason::Reexport));
+        assert_eq!(
+            wiring_line(Lang::Dart, "export 'b.dart';"),
+            Some(Reason::Reexport)
+        );
     }
 }

@@ -2,7 +2,9 @@
 
 use crate::session::TextFile;
 use gpui::HighlightStyle;
-use gpui_component::highlighter::{GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter};
+use gpui_component::highlighter::{
+    GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter,
+};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, Once};
@@ -12,7 +14,10 @@ pub type LineHighlights = Arc<Vec<Vec<(Range<usize>, HighlightStyle)>>>;
 
 pub fn language_for_path(path: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     Some(match ext.as_str() {
         "rs" => "rust",
         "toml" => "toml",
@@ -57,9 +62,22 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
 
 /// Like [`language_for_path`], telling Objective-C headers from C and C++ ones.
 fn language_of(path: &str, text: &str) -> Option<&'static str> {
-    const OBJC: &[&str] = &["@interface", "@protocol", "@class", "@import", "#import", "NS_ASSUME_NONNULL_BEGIN"];
-    let header = path.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("h"));
-    if header && text.lines().any(|l| OBJC.iter().any(|p| l.trim_start().starts_with(p))) {
+    const OBJC: &[&str] = &[
+        "@interface",
+        "@protocol",
+        "@class",
+        "@import",
+        "#import",
+        "NS_ASSUME_NONNULL_BEGIN",
+    ];
+    let header = path
+        .rsplit_once('.')
+        .is_some_and(|(_, e)| e.eq_ignore_ascii_case("h"));
+    if header
+        && text
+            .lines()
+            .any(|l| OBJC.iter().any(|p| l.trim_start().starts_with(p)))
+    {
         return Some("objc");
     }
     language_for_path(path)
@@ -110,7 +128,8 @@ fn patch_query(lang: &str, patch: impl Fn(&str) -> String) {
 
 /// Idle highlighters by language. Compiling a language's queries takes up to 100 ms (Swift),
 /// so they are reused from file to file.
-static IDLE: LazyLock<Mutex<HashMap<&'static str, Vec<SyntaxHighlighter>>>> = LazyLock::new(Default::default);
+static IDLE: LazyLock<Mutex<HashMap<&'static str, Vec<SyntaxHighlighter>>>> =
+    LazyLock::new(Default::default);
 
 /// Files larger than this are shown without highlighting.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -128,7 +147,11 @@ pub fn highlight(path: &str, file: &TextFile, theme: &HighlightTheme) -> Option<
     Some(Arc::new(lines))
 }
 
-fn line_styles(h: &mut SyntaxHighlighter, file: &TextFile, theme: &HighlightTheme) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
+fn line_styles(
+    h: &mut SyntaxHighlighter,
+    file: &TextFile,
+    theme: &HighlightTheme,
+) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
     h.update(None, &ropey::Rope::from_str(&file.text), None);
     let styles = h.styles(&(0..file.text.len()), theme);
     // Let go of the text and its tree: the highlighter may be kept.
@@ -142,7 +165,9 @@ fn line_styles(h: &mut SyntaxHighlighter, file: &TextFile, theme: &HighlightThem
         let mut line = file.line_of_offset(range.start);
         // A span (e.g. block comment) may cross lines: split it.
         loop {
-            let Some(lr) = file.line_range(line) else { break };
+            let Some(lr) = file.line_range(line) else {
+                break;
+            };
             let start = range.start.max(lr.start);
             let end = range.end.min(lr.end);
             if start < end {
@@ -165,33 +190,148 @@ mod tests {
 
     /// A path, a snippet, and words in it that must be coloured.
     const SAMPLES: &[(&str, &str, &[&str])] = &[
-        ("a.rs", "fn main() { let s = \"hi\"; } // note\n", &["fn", "\"hi\"", "// note"]),
-        ("a.py", "def f():\n    return \"hi\"  # note\n", &["def", "\"hi\"", "# note"]),
-        ("a.ts", "const s: string = \"hi\"; // note\n", &["const", "\"hi\"", "// note"]),
-        ("a.tsx", "const s = <p>{\"hi\"}</p>; // note\n", &["const", "\"hi\"", "// note"]),
-        ("a.js", "const s = \"hi\"; // note\n", &["const", "\"hi\"", "// note"]),
-        ("a.go", "package a\n\n// note\nfunc f() string { return \"hi\" }\n", &["func", "\"hi\"", "// note"]),
-        ("a.c", "// note\nint f(void) { return g(\"hi\"); }\n", &["return", "\"hi\"", "// note"]),
-        ("a.h", "// note\n#define N 1\nstruct s { int x; };\n", &["struct", "#define", "// note"]),
-        ("a.cpp", "// note\nclass A { const char *s = \"hi\"; };\n", &["class", "\"hi\"", "// note"]),
-        ("a.cs", "// note\nclass A { string s = \"hi\"; }\n", &["class", "\"hi\"", "// note"]),
-        ("a.java", "// note\nclass A { String s = \"hi\"; }\n", &["class", "\"hi\"", "// note"]),
-        ("a.kt", "// note\nfun f(): String { return \"hi\" }\n", &["fun", "\"hi\"", "// note"]),
-        ("a.scala", "// note\nclass A { val s = \"hi\" }\n", &["class", "\"hi\"", "// note"]),
-        ("a.swift", "// note\nfunc f() -> String { return \"hi\" }\n", &["func", "hi", "// note"]),
-        ("a.m", "// note\n#import <A.h>\n@implementation A\n- (void)f { if (x) { NSLog(@\"hi\"); } }\n@end\n", &["#import", "@implementation", "void", "if", "\"hi\"", "// note"]),
-        ("b.h", "// note\n@interface A : NSObject\n@property (nonatomic) int x;\n@end\n", &["@interface", "@property", "int", "// note"]),
-        ("a.dart", "/// doc\nimport 'a.dart';\n// note\nclass A { final String s = 'hi'; }\n", &["import", "class", "final", "'hi'", "// note", "/// doc"]),
-        ("a.rb", "# note\ndef f\n  \"hi\"\nend\n", &["def", "\"hi\"", "# note"]),
-        ("a.php", "<?php\n// note\nfunction f() { return \"hi\"; }\n", &["function", "hi", "// note"]),
-        ("a.sh", "# note\nif true; then echo \"hi\"; fi\n", &["if", "\"hi\"", "# note"]),
-        ("a.html", "<!-- note -->\n<p class=\"hi\">x</p>\n", &["p", "class", "<!-- note -->"]),
-        ("a.css", "/* note */\np { color: red; content: \"hi\"; }\n", &["color", "\"hi\"", "/* note */"]),
-        ("a.scss", "// note\n/* note */\np { color: red; a { content: \"hi\"; } }\n", &["color", "\"hi\"", "// note", "/* note */"]),
-        ("a.svelte", "<!-- note -->\n<script>\nconst s = \"hi\";\n</script>\n<p class=\"x\">a</p>\n", &["const", "\"hi\"", "class", "<!-- note -->"]),
-        ("a.proto", "// note\nsyntax = \"proto3\";\nmessage A { optional string s = 1; }\n", &["message", "optional", "\"proto3\"", "// note"]),
-        ("a.graphql", "# note\ntype A { s(x: String = \"hi\"): Int }\n", &["type", "\"hi\"", "# note"]),
-        ("Makefile", "# note\nifdef A\nall: a.o\n\techo hi\nendif\n", &["ifdef", "all", "# note"]),
+        (
+            "a.rs",
+            "fn main() { let s = \"hi\"; } // note\n",
+            &["fn", "\"hi\"", "// note"],
+        ),
+        (
+            "a.py",
+            "def f():\n    return \"hi\"  # note\n",
+            &["def", "\"hi\"", "# note"],
+        ),
+        (
+            "a.ts",
+            "const s: string = \"hi\"; // note\n",
+            &["const", "\"hi\"", "// note"],
+        ),
+        (
+            "a.tsx",
+            "const s = <p>{\"hi\"}</p>; // note\n",
+            &["const", "\"hi\"", "// note"],
+        ),
+        (
+            "a.js",
+            "const s = \"hi\"; // note\n",
+            &["const", "\"hi\"", "// note"],
+        ),
+        (
+            "a.go",
+            "package a\n\n// note\nfunc f() string { return \"hi\" }\n",
+            &["func", "\"hi\"", "// note"],
+        ),
+        (
+            "a.c",
+            "// note\nint f(void) { return g(\"hi\"); }\n",
+            &["return", "\"hi\"", "// note"],
+        ),
+        (
+            "a.h",
+            "// note\n#define N 1\nstruct s { int x; };\n",
+            &["struct", "#define", "// note"],
+        ),
+        (
+            "a.cpp",
+            "// note\nclass A { const char *s = \"hi\"; };\n",
+            &["class", "\"hi\"", "// note"],
+        ),
+        (
+            "a.cs",
+            "// note\nclass A { string s = \"hi\"; }\n",
+            &["class", "\"hi\"", "// note"],
+        ),
+        (
+            "a.java",
+            "// note\nclass A { String s = \"hi\"; }\n",
+            &["class", "\"hi\"", "// note"],
+        ),
+        (
+            "a.kt",
+            "// note\nfun f(): String { return \"hi\" }\n",
+            &["fun", "\"hi\"", "// note"],
+        ),
+        (
+            "a.scala",
+            "// note\nclass A { val s = \"hi\" }\n",
+            &["class", "\"hi\"", "// note"],
+        ),
+        (
+            "a.swift",
+            "// note\nfunc f() -> String { return \"hi\" }\n",
+            &["func", "hi", "// note"],
+        ),
+        (
+            "a.m",
+            "// note\n#import <A.h>\n@implementation A\n- (void)f { if (x) { NSLog(@\"hi\"); } }\n@end\n",
+            &[
+                "#import",
+                "@implementation",
+                "void",
+                "if",
+                "\"hi\"",
+                "// note",
+            ],
+        ),
+        (
+            "b.h",
+            "// note\n@interface A : NSObject\n@property (nonatomic) int x;\n@end\n",
+            &["@interface", "@property", "int", "// note"],
+        ),
+        (
+            "a.dart",
+            "/// doc\nimport 'a.dart';\n// note\nclass A { final String s = 'hi'; }\n",
+            &["import", "class", "final", "'hi'", "// note", "/// doc"],
+        ),
+        (
+            "a.rb",
+            "# note\ndef f\n  \"hi\"\nend\n",
+            &["def", "\"hi\"", "# note"],
+        ),
+        (
+            "a.php",
+            "<?php\n// note\nfunction f() { return \"hi\"; }\n",
+            &["function", "hi", "// note"],
+        ),
+        (
+            "a.sh",
+            "# note\nif true; then echo \"hi\"; fi\n",
+            &["if", "\"hi\"", "# note"],
+        ),
+        (
+            "a.html",
+            "<!-- note -->\n<p class=\"hi\">x</p>\n",
+            &["p", "class", "<!-- note -->"],
+        ),
+        (
+            "a.css",
+            "/* note */\np { color: red; content: \"hi\"; }\n",
+            &["color", "\"hi\"", "/* note */"],
+        ),
+        (
+            "a.scss",
+            "// note\n/* note */\np { color: red; a { content: \"hi\"; } }\n",
+            &["color", "\"hi\"", "// note", "/* note */"],
+        ),
+        (
+            "a.svelte",
+            "<!-- note -->\n<script>\nconst s = \"hi\";\n</script>\n<p class=\"x\">a</p>\n",
+            &["const", "\"hi\"", "class", "<!-- note -->"],
+        ),
+        (
+            "a.proto",
+            "// note\nsyntax = \"proto3\";\nmessage A { optional string s = 1; }\n",
+            &["message", "optional", "\"proto3\"", "// note"],
+        ),
+        (
+            "a.graphql",
+            "# note\ntype A { s(x: String = \"hi\"): Int }\n",
+            &["type", "\"hi\"", "# note"],
+        ),
+        (
+            "Makefile",
+            "# note\nifdef A\nall: a.o\n\techo hi\nendif\n",
+            &["ifdef", "all", "# note"],
+        ),
     ];
 
     /// Every language is compiled in and its highlight query colours real code.
@@ -201,11 +341,20 @@ mod tests {
         let mut missing = vec![];
         for (path, code, words) in SAMPLES {
             let file = TextFile::new(code.as_bytes());
-            let lines = highlight(path, &file, &theme).unwrap_or_else(|| panic!("{path}: no language"));
+            let lines =
+                highlight(path, &file, &theme).unwrap_or_else(|| panic!("{path}: no language"));
             for word in *words {
-                let (row, line) = code.lines().enumerate().find(|(_, l)| l.contains(word)).unwrap();
+                let (row, line) = code
+                    .lines()
+                    .enumerate()
+                    .find(|(_, l)| l.contains(word))
+                    .unwrap();
                 let at = line.find(word).unwrap();
-                let coloured = |i: usize| lines[row].iter().any(|(r, s)| r.contains(&i) && s.color.is_some());
+                let coloured = |i: usize| {
+                    lines[row]
+                        .iter()
+                        .any(|(r, s)| r.contains(&i) && s.color.is_some())
+                };
                 if !(at..at + word.len()).all(|i| line.as_bytes()[i] == b' ' || coloured(i)) {
                     missing.push(format!("{path}: {word}"));
                 }
@@ -224,7 +373,11 @@ mod tests {
             let file = TextFile::new(code.as_bytes());
             let expected = line_styles(&mut SyntaxHighlighter::new(lang), &file, &theme);
             let mut used = SyntaxHighlighter::new(lang);
-            line_styles(&mut used, &TextFile::new(format!("{code}{code}/* \"").as_bytes()), &theme);
+            line_styles(
+                &mut used,
+                &TextFile::new(format!("{code}{code}/* \"").as_bytes()),
+                &theme,
+            );
             assert_eq!(line_styles(&mut used, &file, &theme), expected, "{path}");
         }
     }
@@ -242,9 +395,15 @@ mod tests {
 
     #[test]
     fn objective_c_headers() {
-        assert_eq!(language_of("A.h", "#import <Foundation/Foundation.h>\n"), Some("objc"));
+        assert_eq!(
+            language_of("A.h", "#import <Foundation/Foundation.h>\n"),
+            Some("objc")
+        );
         assert_eq!(language_of("A.h", "@class B;\n"), Some("objc"));
-        assert_eq!(language_of("a.h", "// see @interface\n#include <a.h>\nclass A {};\n"), Some("cpp"));
+        assert_eq!(
+            language_of("a.h", "// see @interface\n#include <a.h>\nclass A {};\n"),
+            Some("cpp")
+        );
         assert_eq!(language_of("A.hpp", "#import <a.h>\n"), Some("cpp"));
     }
 }

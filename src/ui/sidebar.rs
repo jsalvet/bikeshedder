@@ -3,11 +3,11 @@
 use super::app::ReviewApp;
 use super::motion::{self, Ease, Tween, mix};
 use super::*;
+use crate::classify::Level;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use crate::classify::Level;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
@@ -26,10 +26,18 @@ struct Fade {
 
 impl Fade {
     fn new(hidden: bool, from: f32, start: Instant) -> Self {
-        Self { hidden, from, tween: Tween::new(start, FADE, Ease::InOut) }
+        Self {
+            hidden,
+            from,
+            tween: Tween::new(start, FADE, Ease::InOut),
+        }
     }
     fn at(&self, now: Instant) -> f32 {
-        mix(self.from, if self.hidden { 1. } else { 0. }, self.tween.at(now))
+        mix(
+            self.from,
+            if self.hidden { 1. } else { 0. },
+            self.tween.at(now),
+        )
     }
 }
 
@@ -43,8 +51,17 @@ struct Node {
 enum Item {
     Header(SharedString),
     Changed(usize),
-    Dir { path: String, name: String, depth: usize, open: bool },
-    File { path: String, name: String, depth: usize },
+    Dir {
+        path: String,
+        name: String,
+        depth: usize,
+        open: bool,
+    },
+    File {
+        path: String,
+        name: String,
+        depth: usize,
+    },
 }
 
 pub struct Sidebar {
@@ -79,7 +96,13 @@ impl Sidebar {
         let level = crate::store::Store::load().noise().0;
         let hidden = |k: usize| Level::from_index(k + 1) <= level;
         // Start settled in the saved level, so opening a window plays no fade.
-        let fade = |k: usize| Fade::new(hidden(k), if hidden(k) { 1. } else { 0. }, motion::now(cx) - FADE);
+        let fade = |k: usize| {
+            Fade::new(
+                hidden(k),
+                if hidden(k) { 1. } else { 0. },
+                motion::now(cx) - FADE,
+            )
+        };
         Self {
             app,
             items: vec![],
@@ -99,7 +122,9 @@ impl Sidebar {
     }
 
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let Some(app) = self.app.upgrade() else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let app = app.read(cx);
         self.built_gen = app.generation;
         let files = app.repo_files.clone();
@@ -119,8 +144,16 @@ impl Sidebar {
         let mut items = vec![];
         if let Some(d) = app.diff() {
             let total = d.files.len();
-            let listed = d.files.iter().filter(|f| !super::code_view::hides(f, app)).count();
-            let label = if listed < total { format!("Changed · {listed} of {total}") } else { format!("Changed · {total}") };
+            let listed = d
+                .files
+                .iter()
+                .filter(|f| !super::code_view::hides(f, app))
+                .count();
+            let label = if listed < total {
+                format!("Changed · {listed} of {total}")
+            } else {
+                format!("Changed · {total}")
+            };
             self.header = Some(label.into());
             self.changed = items.len()..items.len() + total;
             items.extend((0..total).map(Item::Changed));
@@ -137,16 +170,24 @@ impl Sidebar {
     /// nothing if it is hidden.
     fn reset_list(&mut self, cx: &App) {
         let top = self.list.logical_scroll_top();
-        self.list.reset_with_uniform_height(self.items.len(), px(ROW));
+        self.list
+            .reset_with_uniform_height(self.items.len(), px(ROW));
         if let Some(app) = self.app.upgrade() {
             let app = app.read(cx);
-            for (ix, f) in self.changed.clone().zip(app.diff().iter().flat_map(|d| &d.files)) {
+            for (ix, f) in self
+                .changed
+                .clone()
+                .zip(app.diff().iter().flat_map(|d| &d.files))
+            {
                 if self.shown(f, app) <= 0. {
                     self.list.splice(ix..ix + 1, 1);
                 }
             }
         }
-        self.list.scroll_to(ListOffset { item_ix: top.item_ix.min(self.items.len().saturating_sub(1)), offset_in_item: top.offset_in_item });
+        self.list.scroll_to(ListOffset {
+            item_ix: top.item_ix.min(self.items.len().saturating_sub(1)),
+            offset_in_item: top.offset_in_item,
+        });
     }
 
     /// How much of a changed file's row shows: hidden noise is gone from the list, shrinking and
@@ -168,7 +209,11 @@ impl Sidebar {
     /// "Changed · N" and the noise level button: stays put while the list scrolls.
     fn render_header(&mut self, t: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let level = self.app.upgrade().map(|a| a.read(cx).noise).unwrap_or_default();
+        let level = self
+            .app
+            .upgrade()
+            .map(|a| a.read(cx).noise)
+            .unwrap_or_default();
         let open = self.noise_popover.is_some();
         let anchor = self.noise_anchor.clone();
         h_flex()
@@ -177,7 +222,13 @@ impl Sidebar {
             .pl_3()
             .pr_2()
             .justify_between()
-            .child(div().text_size(LABEL_SIZE).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(t.to_uppercase()))
+            .child(
+                div()
+                    .text_size(LABEL_SIZE)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .child(t.to_uppercase()),
+            )
             .child(
                 h_flex()
                     .id("noise-level")
@@ -191,14 +242,36 @@ impl Sidebar {
                     .text_color(p.muted)
                     .when(open, |d| d.bg(p.hover))
                     .hover(|s| s.bg(p.hover))
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(super::keys::hint(&format!("Hide noise: {}", level.name()), &super::ToggleNoise, cx)).build(window, cx))
-                    .child(super::icons::icon(if level == Level::Off { super::icons::NOISE } else { super::icons::SIGNAL }, if level == Level::Off { p.muted } else { cx.theme().blue }, px(14.)))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(super::keys::hint(
+                            &format!("Hide noise: {}", level.name()),
+                            &super::ToggleNoise,
+                            cx,
+                        ))
+                        .build(window, cx)
+                    })
+                    .child(super::icons::icon(
+                        if level == Level::Off {
+                            super::icons::NOISE
+                        } else {
+                            super::icons::SIGNAL
+                        },
+                        if level == Level::Off {
+                            p.muted
+                        } else {
+                            cx.theme().blue
+                        },
+                        px(14.),
+                    ))
                     .child(level.name())
                     .on_click(cx.listener(|s, _, window, cx| s.toggle_noise_popover(window, cx))),
             )
             .on_children_prepainted(move |b, _, _| {
                 if let (Some(label), Some(button)) = (b.first(), b.get(1)) {
-                    anchor.set(Some(point(label.origin.x - px(4.), button.origin.y + button.size.height + px(6.))));
+                    anchor.set(Some(point(
+                        label.origin.x - px(4.),
+                        button.origin.y + button.size.height + px(6.),
+                    )));
                 }
             })
             .into_any_element()
@@ -221,7 +294,9 @@ impl Sidebar {
 
     fn render_item(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let Some(item) = self.items.get(ix).cloned() else { return div().into_any_element() };
+        let Some(item) = self.items.get(ix).cloned() else {
+            return div().into_any_element();
+        };
         let base = h_row(ix, p.hover);
         match item {
             Item::Header(t) => div()
@@ -234,9 +309,13 @@ impl Sidebar {
                 .child(t.to_uppercase())
                 .into_any_element(),
             Item::Changed(i) => {
-                let Some(app) = self.app.upgrade() else { return div().into_any_element() };
+                let Some(app) = self.app.upgrade() else {
+                    return div().into_any_element();
+                };
                 let app = app.read(cx);
-                let Some(f) = app.diff().and_then(|d| d.files.get(i)) else { return div().into_any_element() };
+                let Some(f) = app.diff().and_then(|d| d.files.get(i)) else {
+                    return div().into_any_element();
+                };
                 let shown = self.shown(f, app);
                 if shown <= 0. {
                     return div().into_any_element();
@@ -253,7 +332,16 @@ impl Sidebar {
                     crate::diff_model::FileStatus::Modified => ("M", p.pending),
                 };
                 let viewed = app.is_viewed(&path, &f.fingerprint);
-                let threads = app.discussions().iter().filter(|d| !d.resolved && d.anchor.as_ref().is_some_and(|a| a.new_path == f.diff.new_path)).count();
+                let threads = app
+                    .discussions()
+                    .iter()
+                    .filter(|d| {
+                        !d.resolved
+                            && d.anchor
+                                .as_ref()
+                                .is_some_and(|a| a.new_path == f.diff.new_path)
+                    })
+                    .count();
                 // Generated, test and mechanical files: listed, but quieter.
                 let generated = f.class.is_noise();
                 base.px_3()
@@ -263,8 +351,24 @@ impl Sidebar {
                     })
                     .gap_2()
                     .when(shown < 1., |d| d.h(px(ROW * shown)))
-                    .opacity(shown * if viewed { 0.55 } else if generated { 0.5 } else { 1. })
-                    .child(div().w(px(10.)).flex_none().text_color(color).font_weight(FontWeight::SEMIBOLD).child(st))
+                    .opacity(
+                        shown
+                            * if viewed {
+                                0.55
+                            } else if generated {
+                                0.5
+                            } else {
+                                1.
+                            },
+                    )
+                    .child(
+                        div()
+                            .w(px(10.))
+                            .flex_none()
+                            .text_color(color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(st),
+                    )
                     .child(
                         // Name first, like Zed and VS Code, so every name starts at the same
                         // place. Its folder follows in grey and gives way first, keeping its
@@ -290,17 +394,42 @@ impl Sidebar {
                                     .when(generated, |d| d.text_color(p.muted))
                                     .child(name),
                             )
-                            .child(div().min_w_0().overflow_hidden().text_ellipsis_start().text_size(LABEL_SIZE).text_color(p.subtle).child(dir)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis_start()
+                                    .text_size(LABEL_SIZE)
+                                    .text_color(p.subtle)
+                                    .child(dir),
+                            ),
                     )
-                    .when(threads > 0, |d| d.child(div().flex_none().text_size(LABEL_SIZE).text_color(p.muted).child(format!("💬{threads}"))))
-                    .when(viewed, |d| d.child(div().flex_none().text_color(p.add_fg).child("✓")))
+                    .when(threads > 0, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_size(LABEL_SIZE)
+                                .text_color(p.muted)
+                                .child(format!("💬{threads}")),
+                        )
+                    })
+                    .when(viewed, |d| {
+                        d.child(div().flex_none().text_color(p.add_fg).child("✓"))
+                    })
                     .on_click(cx.listener(move |s, _, window, cx| {
                         let path = path.clone();
-                        let _ = s.app.update(cx, |app, cx| app.reveal_in_changes(&path, window, cx));
+                        let _ = s
+                            .app
+                            .update(cx, |app, cx| app.reveal_in_changes(&path, window, cx));
                     }))
                     .into_any_element()
             }
-            Item::Dir { path, name, depth, open } => base
+            Item::Dir {
+                path,
+                name,
+                depth,
+                open,
+            } => base
                 .pl(px(12. + depth as f32 * 12.))
                 .pr_3()
                 .gap_1()
@@ -310,7 +439,10 @@ impl Sidebar {
                 .on_click(cx.listener(move |s, _, _, cx| s.toggle_dir(path.clone(), cx)))
                 .into_any_element(),
             Item::File { path, name, depth } => {
-                let changed = self.app.upgrade().is_some_and(|a| a.read(cx).is_changed_file(&path));
+                let changed = self
+                    .app
+                    .upgrade()
+                    .is_some_and(|a| a.read(cx).is_changed_file(&path));
                 base.pl(px(22. + depth as f32 * 12.))
                     .pr_3()
                     .debug_selector({
@@ -353,10 +485,20 @@ fn h_row(ix: usize, hover: Hsla) -> Stateful<Div> {
 
 /// A name that shrinks with its row and is cut in the middle, keeping its extension.
 fn truncated(name: String) -> Div {
-    div().min_w_0().overflow_hidden().text_ellipsis_middle().child(name)
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis_middle()
+        .child(name)
 }
 
-fn flatten(node: &Node, prefix: &str, depth: usize, expanded: &HashSet<String>, out: &mut Vec<Item>) {
+fn flatten(
+    node: &Node,
+    prefix: &str,
+    depth: usize,
+    expanded: &HashSet<String>,
+    out: &mut Vec<Item>,
+) {
     for (name, child) in &node.dirs {
         // Collapse single-child directory chains like `src/foo/bar`.
         let mut name = name.clone();
@@ -369,7 +511,12 @@ fn flatten(node: &Node, prefix: &str, depth: usize, expanded: &HashSet<String>, 
             child = c;
         }
         let open = expanded.contains(&path);
-        out.push(Item::Dir { path: path.clone(), name, depth, open });
+        out.push(Item::Dir {
+            path: path.clone(),
+            name,
+            depth,
+            open,
+        });
         if open {
             flatten(child, &format!("{path}/"), depth + 1, expanded, out);
         }
@@ -377,18 +524,30 @@ fn flatten(node: &Node, prefix: &str, depth: usize, expanded: &HashSet<String>, 
     let mut files = node.files.clone();
     files.sort();
     for f in files {
-        out.push(Item::File { path: format!("{prefix}{f}"), name: f, depth });
+        out.push(Item::File {
+            path: format!("{prefix}{f}"),
+            name: f,
+            depth,
+        });
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.app.upgrade().is_some_and(|a| a.read(cx).generation != self.built_gen) {
+        if self
+            .app
+            .upgrade()
+            .is_some_and(|a| a.read(cx).generation != self.built_gen)
+        {
             self.rebuild(cx);
         }
         // Start a fade for each category the level now hides or shows, from wherever it got to.
         let now = motion::now(cx);
-        let level = self.app.upgrade().map(|a| a.read(cx).noise).unwrap_or_default();
+        let level = self
+            .app
+            .upgrade()
+            .map(|a| a.read(cx).noise)
+            .unwrap_or_default();
         for (k, fade) in self.fades.iter_mut().enumerate() {
             let hide = Level::from_index(k + 1) <= level;
             if hide != fade.hidden {
@@ -414,7 +573,15 @@ impl Render for Sidebar {
             .noise_popover
             .clone()
             .zip(self.noise_anchor.get())
-            .map(|(pop, at)| deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(pop)).with_priority(2));
+            .map(|(pop, at)| {
+                deferred(
+                    anchored()
+                        .position(at)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(pop),
+                )
+                .with_priority(2)
+            });
         v_flex()
             .size_full()
             .children(header)
@@ -424,7 +591,14 @@ impl Render for Sidebar {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(list(self.list.clone(), move |ix, _window, cx| view.update(cx, |s, cx| s.render_item(ix, cx)).unwrap_or_else(|_| div().into_any_element())).size_full().pb_1())
+                    .child(
+                        list(self.list.clone(), move |ix, _window, cx| {
+                            view.update(cx, |s, cx| s.render_item(ix, cx))
+                                .unwrap_or_else(|_| div().into_any_element())
+                        })
+                        .size_full()
+                        .pb_1(),
+                    )
                     .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
                     .vertical_scrollbar(&ListBar(self.list.clone())),
             )

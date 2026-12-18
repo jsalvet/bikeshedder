@@ -41,34 +41,75 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 20] = [PR_OPEN, PR_DRAFT, PR_MERGED, PR_CLOSED, CHEVRON_RIGHT, CHEVRON_DOWN, CHECK, SIGNAL, NOISE, RESET, PLUS, CROSS, PENCIL, COPY, SEARCH, SETTINGS, WINDOW_MINIMIZE, WINDOW_MAXIMIZE, WINDOW_RESTORE, WINDOW_CLOSE];
+const ALL: [&str; 20] = [
+    PR_OPEN,
+    PR_DRAFT,
+    PR_MERGED,
+    PR_CLOSED,
+    CHEVRON_RIGHT,
+    CHEVRON_DOWN,
+    CHECK,
+    SIGNAL,
+    NOISE,
+    RESET,
+    PLUS,
+    CROSS,
+    PENCIL,
+    COPY,
+    SEARCH,
+    SETTINGS,
+    WINDOW_MINIMIZE,
+    WINDOW_MAXIMIZE,
+    WINDOW_RESTORE,
+    WINDOW_CLOSE,
+];
 
 fn source(path: &str) -> Option<String> {
     let body = match path {
-        PR_OPEN => r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 10.75V6.5a2 2 0 0 0-2-2H7.5"/><path d="M9.25 2.75 7.5 4.5l1.75 1.75"/>"#,
-        PR_DRAFT => r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 8.5v.01M12 5.5v.01M12 2.5v.01"/>"#,
-        PR_MERGED => r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="10" r="1.75"/><path d="M4 5.25c0 2.75 2.5 4.75 6.25 4.75"/>"#,
-        PR_CLOSED => r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 10.75V8.5"/><path d="m10.25 2.25 3.5 3.5m0-3.5-3.5 3.5"/>"#,
+        PR_OPEN => {
+            r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 10.75V6.5a2 2 0 0 0-2-2H7.5"/><path d="M9.25 2.75 7.5 4.5l1.75 1.75"/>"#
+        }
+        PR_DRAFT => {
+            r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 8.5v.01M12 5.5v.01M12 2.5v.01"/>"#
+        }
+        PR_MERGED => {
+            r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="10" r="1.75"/><path d="M4 5.25c0 2.75 2.5 4.75 6.25 4.75"/>"#
+        }
+        PR_CLOSED => {
+            r#"<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><path d="M4 5.25v5.5"/><circle cx="12" cy="12.5" r="1.75"/><path d="M12 10.75V8.5"/><path d="m10.25 2.25 3.5 3.5m0-3.5-3.5 3.5"/>"#
+        }
         // Drawn heavier than the PR icons: they show at 12px, where a thin stroke fades.
         CHEVRON_RIGHT => r#"<path stroke-width="2" d="m6 3.5 4.5 4.5L6 12.5"/>"#,
         CHEVRON_DOWN => r#"<path stroke-width="2" d="m3.5 6 4.5 4.5L12.5 6"/>"#,
         CHECK => r#"<path stroke-width="2.5" d="m3.5 8.5 3 3 6-7"/>"#,
         SIGNAL => r#"<path d="M1.5 8c1.6-4.5 3.2-4.5 4.8 0s3.2 4.5 4.8 0c.9-2.5 2-3.5 3.4-3"/>"#,
-        NOISE => r#"<path d="M1.5 8.5l1.3-3 1.3 5 1.3-6.5 1.3 7.5 1.3-5.5 1.3 4 1.3-6 1.3 5 1.3-3 1.2 1.5"/>"#,
+        NOISE => {
+            r#"<path d="M1.5 8.5l1.3-3 1.3 5 1.3-6.5 1.3 7.5 1.3-5.5 1.3 4 1.3-6 1.3 5 1.3-3 1.2 1.5"/>"#
+        }
         RESET => r#"<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/>"#,
         PLUS => r#"<path stroke-width="2" d="M8 3.5v9M3.5 8h9"/>"#,
         CROSS => r#"<path stroke-width="2" d="m4 4 8 8m0-8-8 8"/>"#,
-        PENCIL => r#"<path d="M10.75 2.75a1.6 1.6 0 0 1 2.5 2.5L5.5 13l-3 .5.5-3z"/><path d="m9.5 4 2.5 2.5"/>"#,
-        COPY => r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>"#,
+        PENCIL => {
+            r#"<path d="M10.75 2.75a1.6 1.6 0 0 1 2.5 2.5L5.5 13l-3 .5.5-3z"/><path d="m9.5 4 2.5 2.5"/>"#
+        }
+        COPY => {
+            r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>"#
+        }
         SEARCH => r#"<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/>"#,
-        SETTINGS => r#"<path d="M2 5h6.25M11.75 5H14M2 11h2.25M7.75 11H14"/><circle cx="10" cy="5" r="1.75"/><circle cx="6" cy="11" r="1.75"/>"#,
+        SETTINGS => {
+            r#"<path d="M2 5h6.25M11.75 5H14M2 11h2.25M7.75 11H14"/><circle cx="10" cy="5" r="1.75"/><circle cx="6" cy="11" r="1.75"/>"#
+        }
         WINDOW_MINIMIZE => r#"<path d="M3.5 11.5h9"/>"#,
         WINDOW_MAXIMIZE => r#"<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>"#,
-        WINDOW_RESTORE => r#"<rect x="3" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M5.5 3H12a1 1 0 0 1 1 1v6.5"/>"#,
+        WINDOW_RESTORE => {
+            r#"<rect x="3" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M5.5 3H12a1 1 0 0 1 1 1v6.5"/>"#
+        }
         WINDOW_CLOSE => r#"<path d="m4 4 8 8m0-8-8 8"/>"#,
         _ => return None,
     };
-    Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" {STROKE}>{body}</svg>"#))
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" {STROKE}>{body}</svg>"#
+    ))
 }
 
 /// Serves the icons above; every other path is missing.
@@ -80,7 +121,11 @@ impl AssetSource for Assets {
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        Ok(ALL.into_iter().filter(|p| p.starts_with(path)).map(Into::into).collect())
+        Ok(ALL
+            .into_iter()
+            .filter(|p| p.starts_with(path))
+            .map(Into::into)
+            .collect())
     }
 }
 
@@ -90,7 +135,11 @@ pub fn icon(path: &'static str, color: Hsla, size: Pixels) -> Svg {
 
 /// The disclosure chevron for something `open` or collapsed, 12px in a fixed slot.
 pub fn chevron(open: bool, color: Hsla) -> Svg {
-    icon(if open { CHEVRON_DOWN } else { CHEVRON_RIGHT }, color, gpui::px(12.))
+    icon(
+        if open { CHEVRON_DOWN } else { CHEVRON_RIGHT },
+        color,
+        gpui::px(12.),
+    )
 }
 
 #[cfg(test)]

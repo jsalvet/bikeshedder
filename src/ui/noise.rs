@@ -36,15 +36,35 @@ pub struct NoisePopover {
 }
 
 impl NoisePopover {
-    pub fn new(app: WeakEntity<ReviewApp>, sidebar: WeakEntity<Sidebar>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: WeakEntity<ReviewApp>,
+        sidebar: WeakEntity<Sidebar>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let drawn = app.upgrade().map(|a| a.read(cx).noise.index() as f32).unwrap_or(0.);
-        Self { app, sidebar, focus, track: Rc::new(Cell::new(None)), held: None, drawn, glide: None, focused: false }
+        let drawn = app
+            .upgrade()
+            .map(|a| a.read(cx).noise.index() as f32)
+            .unwrap_or(0.);
+        Self {
+            app,
+            sidebar,
+            focus,
+            track: Rc::new(Cell::new(None)),
+            held: None,
+            drawn,
+            glide: None,
+            focused: false,
+        }
     }
 
     fn level(&self, cx: &App) -> Level {
-        self.app.upgrade().map(|a| a.read(cx).noise).unwrap_or_default()
+        self.app
+            .upgrade()
+            .map(|a| a.read(cx).noise)
+            .unwrap_or_default()
     }
 
     fn set(&mut self, level: Level, cx: &mut Context<Self>) {
@@ -99,7 +119,9 @@ impl NoisePopover {
         if self.glide.is_none() && self.drawn != target {
             self.glide = Some((self.drawn, Tween::new(now, GLIDE, Ease::Out)));
         }
-        let Some((from, glide)) = self.glide else { return (target, false) };
+        let Some((from, glide)) = self.glide else {
+            return (target, false);
+        };
         if glide.done(now) {
             self.glide = None;
             self.drawn = target;
@@ -112,13 +134,22 @@ impl NoisePopover {
 
 /// How much `level` hides in this change: files listed, files in all, changed lines hidden.
 pub fn stats(app: &ReviewApp, level: Level) -> (usize, usize, usize) {
-    let Some(d) = app.diff() else { return (0, 0, 0) };
+    let Some(d) = app.diff() else {
+        return (0, 0, 0);
+    };
     let (mut listed, mut lines) = (0, 0);
     for f in &d.files {
         let may = super::code_view::may_hide_as_noise(f, app);
-        let changed = |l: &&crate::diff_model::DiffLine| l.kind != crate::diff_model::LineKind::Context;
+        let changed =
+            |l: &&crate::diff_model::DiffLine| l.kind != crate::diff_model::LineKind::Context;
         if may && f.class.category.hidden_from().is_some_and(|l| l <= level) {
-            lines += f.diff.hunks.iter().flat_map(|h| &h.lines).filter(changed).count();
+            lines += f
+                .diff
+                .hunks
+                .iter()
+                .flat_map(|h| &h.lines)
+                .filter(changed)
+                .count();
             continue;
         }
         listed += 1;
@@ -156,11 +187,22 @@ impl Render for NoisePopover {
             self.focus.focus(window, cx);
         }
         let level = self.level(cx);
-        let (listed, total, lines) = self.app.upgrade().map(|a| stats(a.read(cx), level)).unwrap_or_default();
+        let (listed, total, lines) = self
+            .app
+            .upgrade()
+            .map(|a| stats(a.read(cx), level))
+            .unwrap_or_default();
         let subtitle = if level == Level::Off || (listed == total && lines == 0) {
-            format!("All {total} file{} shown", if total == 1 { "" } else { "s" })
+            format!(
+                "All {total} file{} shown",
+                if total == 1 { "" } else { "s" }
+            )
         } else {
-            format!("{listed} of {total} files · {} line{} hidden", thousands(lines), if lines == 1 { "" } else { "s" })
+            format!(
+                "{listed} of {total} files · {} line{} hidden",
+                thousands(lines),
+                if lines == 1 { "" } else { "s" }
+            )
         };
         let (knob, moving) = self.knob_at(level.index() as f32, motion::now(cx));
         if moving {
@@ -181,8 +223,24 @@ impl Render for NoisePopover {
             .bg(p.track)
             .cursor_pointer()
             // The fill ends under the knob's middle, hidden by it.
-            .child(div().absolute().left_0().top_0().bottom_0().w(x_of(knob)).rounded_full().bg(blue))
-            .child(canvas(move |bounds, _, _| track_cell.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full());
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(x_of(knob))
+                    .rounded_full()
+                    .bg(blue),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| track_cell.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
         for i in 0..Level::ALL.len() {
             let on = (i as f32) <= knob;
             track = track.child(
@@ -193,7 +251,11 @@ impl Render for NoisePopover {
                     .left(x_of(i as f32) - px(3.))
                     .size(px(6.))
                     .rounded_full()
-                    .bg(if on { hsla(0., 0., 1., 0.55) } else { p.muted.opacity(0.6) }),
+                    .bg(if on {
+                        hsla(0., 0., 1., 0.55)
+                    } else {
+                        p.muted.opacity(0.6)
+                    }),
             );
         }
         track = track.child(
@@ -225,7 +287,10 @@ impl Render for NoisePopover {
             // Clicks on the popover stop here, not on the file header under it.
             .occlude()
             .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close(cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|s, _, window, cx| s.focus.focus(window, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, _, window, cx| s.focus.focus(window, cx)),
+            )
             .on_action(cx.listener(|s, _: &Dismiss, _, cx| s.close(cx)))
             .on_key_down(cx.listener(move |s, ev: &KeyDownEvent, _, cx| {
                 let i = s.level(cx).index();
@@ -244,13 +309,33 @@ impl Render for NoisePopover {
                     .w_full()
                     .justify_between()
                     .items_start()
-                    .child(div().pt(px(3.)).child(super::icons::icon(if level == Level::Off { super::icons::NOISE } else { super::icons::SIGNAL }, p.muted, px(18.))))
+                    .child(div().pt(px(3.)).child(super::icons::icon(
+                        if level == Level::Off {
+                            super::icons::NOISE
+                        } else {
+                            super::icons::SIGNAL
+                        },
+                        p.muted,
+                        px(18.),
+                    )))
                     .child(
                         v_flex()
                             .items_center()
                             .gap_0p5()
-                            .child(div().text_size(TITLE_SIZE).font_weight(FontWeight::SEMIBOLD).text_color(blue).child(level.name()))
-                            .child(div().debug_selector(|| "noise-stats".into()).text_size(UI_SIZE).text_color(p.muted).child(subtitle)),
+                            .child(
+                                div()
+                                    .text_size(TITLE_SIZE)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(blue)
+                                    .child(level.name()),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "noise-stats".into())
+                                    .text_size(UI_SIZE)
+                                    .text_color(p.muted)
+                                    .child(subtitle),
+                            ),
                     )
                     .child(
                         div()
@@ -259,13 +344,36 @@ impl Render for NoisePopover {
                             .pt(px(3.))
                             .rounded_sm()
                             .when(!is_default, |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new("Reset to default").build(window, cx))
-                            .child(super::icons::icon(super::icons::RESET, if is_default { p.muted.opacity(0.35) } else { p.muted }, px(18.)))
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new("Reset to default")
+                                    .build(window, cx)
+                            })
+                            .child(super::icons::icon(
+                                super::icons::RESET,
+                                if is_default {
+                                    p.muted.opacity(0.35)
+                                } else {
+                                    p.muted
+                                },
+                                px(18.),
+                            ))
                             .on_click(cx.listener(|s, _, _, cx| s.set(Level::default(), cx))),
                     ),
             )
-            .child(track.on_mouse_down(MouseButton::Left, cx.listener(|s, ev: &MouseDownEvent, _, cx| s.press(ev.position.x, cx))))
+            .child(track.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, ev: &MouseDownEvent, _, cx| s.press(ev.position.x, cx)),
+            ))
             // As tall as the longest description, so the card keeps its size from step to step.
-            .child(div().w_full().h(px(3. * 18.)).text_center().text_size(UI_SIZE).line_height(px(18.)).text_color(p.muted).child(level.about()))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(3. * 18.))
+                    .text_center()
+                    .text_size(UI_SIZE)
+                    .line_height(px(18.))
+                    .text_color(p.muted)
+                    .child(level.about()),
+            )
     }
 }

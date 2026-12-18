@@ -31,12 +31,17 @@ pub struct Tween {
 
 impl Tween {
     pub fn new(start: Instant, duration: Duration, ease: Ease) -> Self {
-        Self { start, duration, ease }
+        Self {
+            start,
+            duration,
+            ease,
+        }
     }
 
     /// How much of its time has passed, 0 to 1.
     fn progress(&self, now: Instant) -> f32 {
-        (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32()).min(1.)
+        (now.saturating_duration_since(self.start).as_secs_f32() / self.duration.as_secs_f32())
+            .min(1.)
     }
 
     /// How far along it is, eased, 0 to 1.
@@ -54,12 +59,19 @@ impl Tween {
 
     /// The same motion turned back at `now`: it has as long to go as it has already run.
     pub fn reversed(&self, now: Instant) -> Self {
-        Self { start: now - self.duration.mul_f32(1. - self.progress(now)), ..*self }
+        Self {
+            start: now - self.duration.mul_f32(1. - self.progress(now)),
+            ..*self
+        }
     }
 }
 
 /// The value `e` (0 to 1) of the way between two.
-pub fn mix<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>>(from: T, to: T, e: f32) -> T {
+pub fn mix<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>>(
+    from: T,
+    to: T,
+    e: f32,
+) -> T {
     from + (to - from) * e
 }
 

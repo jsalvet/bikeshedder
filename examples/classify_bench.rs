@@ -28,7 +28,9 @@ fn main() {
             None => (format!("{spec}^"), spec.to_string()),
         };
         // A root commit (short history, or the edge of a shallow clone) has no parent: skip it.
-        let Ok(patch) = git::diff(repo, &base, &head) else { continue };
+        let Ok(patch) = git::diff(repo, &base, &head) else {
+            continue;
+        };
         let diffs = diff_model::parse(&patch);
         let mut specs = vec![];
         for d in &diffs {
@@ -56,7 +58,21 @@ fn main() {
             }
             texts.push((old, new));
         }
-        let attrs = git::git(repo, &[&["check-attr", &format!("--source={head}"), "linguist-generated", "gitlab-generated", "--"][..], &diffs.iter().map(|d| d.path()).collect::<Vec<_>>()[..]].concat()).unwrap_or_default();
+        let attrs = git::git(
+            repo,
+            &[
+                &[
+                    "check-attr",
+                    &format!("--source={head}"),
+                    "linguist-generated",
+                    "gitlab-generated",
+                    "--",
+                ][..],
+                &diffs.iter().map(|d| d.path()).collect::<Vec<_>>()[..],
+            ]
+            .concat(),
+        )
+        .unwrap_or_default();
         let inputs: Vec<Input> = diffs
             .iter()
             .zip(&texts)
@@ -67,16 +83,23 @@ fn main() {
                 // As in session::build_diff: an explicit attribute wins, gitlab-generated first.
                 generated: {
                     let attr = |name: &str| {
-                        attrs.lines().find_map(|l| l.strip_prefix(&format!("{}: {name}: ", d.path()))).and_then(|v| match v {
-                            "set" | "true" => Some(true),
-                            "unset" | "false" => Some(false),
-                            _ => None,
-                        })
+                        attrs
+                            .lines()
+                            .find_map(|l| l.strip_prefix(&format!("{}: {name}: ", d.path())))
+                            .and_then(|v| match v {
+                                "set" | "true" => Some(true),
+                                "unset" | "false" => Some(false),
+                                _ => None,
+                            })
                     };
-                    attr("gitlab-generated").or_else(|| attr("linguist-generated")).unwrap_or_else(|| {
-                        generated::is_generated_path(d.path())
-                            || new.as_ref().or(old.as_ref()).is_some_and(|t| generated::has_generated_marker(t.text.as_bytes()))
-                    })
+                    attr("gitlab-generated")
+                        .or_else(|| attr("linguist-generated"))
+                        .unwrap_or_else(|| {
+                            generated::is_generated_path(d.path())
+                                || new.as_ref().or(old.as_ref()).is_some_and(|t| {
+                                    generated::has_generated_marker(t.text.as_bytes())
+                                })
+                        })
                 },
             })
             .collect();
@@ -99,10 +122,19 @@ fn main() {
         times.push((elapsed, diffs.len(), lines, id.clone()));
         // BENCH_LINES=<file> appends every changed line that got a reason, for auditing.
         if let Ok(dump) = std::env::var("BENCH_LINES") {
-            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dump).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dump)
+                .unwrap();
             for (d, c) in diffs.iter().zip(&classes) {
                 for (h, rs) in d.hunks.iter().zip(&c.reasons) {
-                    for (l, r) in h.lines.iter().zip(rs).filter(|(l, _)| l.kind != diff_model::LineKind::Context) {
+                    for (l, r) in h
+                        .lines
+                        .iter()
+                        .zip(rs)
+                        .filter(|(l, _)| l.kind != diff_model::LineKind::Context)
+                    {
                         if let Some(r) = r {
                             let rec = serde_json::json!({"mr": id, "path": d.path(), "cat": format!("{:?}", c.category), "reason": format!("{r:?}"), "kind": format!("{:?}", l.kind), "text": l.text});
                             writeln!(f, "{rec}").unwrap();
@@ -113,10 +145,28 @@ fn main() {
         }
         // BENCH_SHOW=<id>:<path> prints that file's changed lines with their reasons.
         if let Ok(show) = std::env::var("BENCH_SHOW") {
-            for (d, c) in diffs.iter().zip(&classes).filter(|(d, _)| show == format!("{id}:{}", d.path())) {
+            for (d, c) in diffs
+                .iter()
+                .zip(&classes)
+                .filter(|(d, _)| show == format!("{id}:{}", d.path()))
+            {
                 for (h, rs) in d.hunks.iter().zip(&c.reasons) {
-                    for (l, r) in h.lines.iter().zip(rs).filter(|(l, _)| l.kind != diff_model::LineKind::Context) {
-                        eprintln!("{:>8} {:?} | {}", r.map(|r| format!("{r:?}")).unwrap_or_default().split(' ').next().unwrap_or(""), l.kind, l.text);
+                    for (l, r) in h
+                        .lines
+                        .iter()
+                        .zip(rs)
+                        .filter(|(l, _)| l.kind != diff_model::LineKind::Context)
+                    {
+                        eprintln!(
+                            "{:>8} {:?} | {}",
+                            r.map(|r| format!("{r:?}"))
+                                .unwrap_or_default()
+                                .split(' ')
+                                .next()
+                                .unwrap_or(""),
+                            l.kind,
+                            l.text
+                        );
                     }
                 }
             }
@@ -125,18 +175,42 @@ fn main() {
             let mut counts = std::collections::BTreeMap::<String, usize>::new();
             for r in c.reasons.iter().flatten().flatten() {
                 let k = format!("{r:?}");
-                *counts.entry(k.split_once(' ').map(|(a, _)| a.to_string()).unwrap_or(k)).or_default() += 1;
+                *counts
+                    .entry(k.split_once(' ').map(|(a, _)| a.to_string()).unwrap_or(k))
+                    .or_default() += 1;
             }
             // Changed lines, and how many of them a review would hide: all of a noise file,
             // or the changed lines inside fold rows of a core file.
-            let changed: usize = d.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind != diff_model::LineKind::Context).count();
+            let changed: usize = d
+                .hunks
+                .iter()
+                .flat_map(|h| &h.lines)
+                .filter(|l| l.kind != diff_model::LineKind::Context)
+                .count();
             let folded: usize = d
                 .hunks
                 .iter()
                 .zip(&c.reasons)
-                .flat_map(|(h, rs)| classify::fold_runs(&h.lines, rs, classify::MIN_FOLD, classify::Level::Tests).into_iter().map(move |r| h.lines[r.start..r.end].iter().filter(|l| l.kind != diff_model::LineKind::Context).count()))
+                .flat_map(|(h, rs)| {
+                    classify::fold_runs(&h.lines, rs, classify::MIN_FOLD, classify::Level::Tests)
+                        .into_iter()
+                        .map(move |r| {
+                            h.lines[r.start..r.end]
+                                .iter()
+                                .filter(|l| l.kind != diff_model::LineKind::Context)
+                                .count()
+                        })
+                })
                 .sum();
-            let hidden = if c.category.hidden_from().is_none_or(|l| l > classify::Level::Tests) { folded } else { changed };
+            let hidden = if c
+                .category
+                .hidden_from()
+                .is_none_or(|l| l > classify::Level::Tests)
+            {
+                folded
+            } else {
+                changed
+            };
             let rec = serde_json::json!({"mr": id, "path": d.path(), "cat": format!("{:?}", c.category), "summary": c.summary, "reasons": counts, "changed": changed, "hidden": hidden, "binary": d.binary});
             writeln!(out, "{rec}").unwrap();
         }
@@ -146,7 +220,12 @@ fn main() {
     let files: usize = times.iter().map(|t| t.1).sum();
     let lines: usize = times.iter().map(|t| t.2).sum();
     eprintln!("{} changes, {files} files, {lines} diff lines", times.len());
-    eprintln!("classify (excluding git grep): total {total_classify:.2?}, per change p50 {:.2?}, p95 {:.2?}, max {:.2?}", pct(0.5), pct(0.95), pct(1.0));
+    eprintln!(
+        "classify (excluding git grep): total {total_classify:.2?}, per change p50 {:.2?}, p95 {:.2?}, max {:.2?}",
+        pct(0.5),
+        pct(0.95),
+        pct(1.0)
+    );
     eprintln!("git grep for renames: total {total_lookup:.2?}");
     for (t, f, l, id) in times.iter().rev().take(5) {
         eprintln!("  slowest: {id}  {t:.2?}  ({f} files, {l} diff lines)");
