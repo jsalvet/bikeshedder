@@ -3574,6 +3574,18 @@ impl Render for ReviewApp {
                     });
                 }
             }))
+            .on_action(cx.listener(|app, _: &gpui_component::input::Copy, _, cx| {
+                if let Some(v) = app.active_view() {
+                    v.update(cx, |v, cx| v.copy_selection(cx));
+                }
+            }))
+            .on_action(
+                cx.listener(|app, _: &gpui_component::input::SelectAll, _, cx| {
+                    if let Some(v) = app.active_view() {
+                        v.update(cx, |v, cx| v.select_all(cx));
+                    }
+                }),
+            )
             .on_action(cx.listener(|app, _: &FindUsages, window, cx| {
                 if let Some(v) = app.active_view() {
                     window.defer(cx, move |window, cx| {

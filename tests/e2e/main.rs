@@ -18,6 +18,7 @@ mod navigation;
 mod noise;
 mod scrollbar;
 mod search;
+mod selection;
 mod settings;
 mod viewed;
 

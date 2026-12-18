@@ -389,6 +389,47 @@ struct FindState {
     query: String,
 }
 
+/// Text the reader selected with the mouse: from where the button went down (`anchor`) to where
+/// the pointer is (`head`), each a row and a byte in that row's line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: (usize, usize),
+    pub head: (usize, usize),
+}
+
+impl Selection {
+    fn at(row: usize, ix: usize) -> Self {
+        Self {
+            anchor: (row, ix),
+            head: (row, ix),
+        }
+    }
+
+    /// Its two ends, the first one first.
+    pub fn ordered(&self) -> ((usize, usize), (usize, usize)) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// The bytes of row `row`, `len` long, that it covers.
+    fn in_row(&self, row: usize, len: usize) -> Option<Range<usize>> {
+        let (start, end) = self.ordered();
+        if self.is_empty() || row < start.0 || row > end.0 {
+            return None;
+        }
+        let from = if row == start.0 { start.1.min(len) } else { 0 };
+        let to = if row == end.0 { end.1.min(len) } else { len };
+        Some(from..to)
+    }
+}
+
 struct ContextMenu {
     position: Point<Pixels>,
     row: usize,
@@ -421,6 +462,13 @@ pub struct CodeView {
     hovered: Option<(usize, usize)>,
     cmd_word: Option<(usize, Range<usize>)>,
     cursor: Option<(usize, usize)>,
+    selection: Option<Selection>,
+    /// The left button went down on a line and is still down: moving the pointer selects.
+    selecting: bool,
+    /// Where the pointer is during that drag, and the ticks scrolling the list while it is held
+    /// near or past the list's top or bottom.
+    drag_pointer: Option<Point<Pixels>>,
+    drag_scroll: Option<Task<()>>,
     find: Option<FindState>,
     menu: Option<ContextMenu>,
     file_rel: Option<String>,
@@ -502,6 +550,10 @@ impl CodeView {
             hovered: None,
             cmd_word: None,
             cursor: None,
+            selection: None,
+            selecting: false,
+            drag_pointer: None,
+            drag_scroll: None,
             find: None,
             menu: None,
             file_rel: None,
@@ -618,6 +670,12 @@ impl CodeView {
         self.built_gen = self.app(cx).map(|a| a.generation).unwrap_or(0);
         let top = self.list.logical_scroll_top();
         let anchor = (!self.rows.is_empty()).then(|| self.row_key(top.item_ix, cx));
+        let selected = self.selection.map(|s| {
+            (
+                (self.row_key(s.anchor.0, cx), s.anchor.1),
+                (self.row_key(s.head.0, cx), s.head.1),
+            )
+        });
         let mut rows = match &self.kind {
             ViewKind::Changes => self.build_changes(cx),
             ViewKind::File(p) => {
@@ -657,6 +715,21 @@ impl CodeView {
                     offset_in_item: px(0.),
                 });
             }
+        }
+        // The selection stays on its lines, and goes when one of its ends is no longer shown.
+        self.selection = selected.and_then(|(anchor, head)| {
+            let find = |(key, ix): (RowKey, usize)| {
+                (0..self.rows.len())
+                    .find(|&i| self.row_key(i, cx) == key)
+                    .map(|i| (i, ix))
+            };
+            Some(Selection {
+                anchor: find(anchor)?,
+                head: find(head)?,
+            })
+        });
+        if self.selection.is_none() {
+            self.end_drag();
         }
         self.recompute_find(cx);
         if let Some((line, col)) = self.pending_reveal.take() {
@@ -1615,6 +1688,11 @@ impl CodeView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
+        let len = match self.rows.get(row) {
+            Some(Row::Line(l)) => l.text.as_str().len(),
+            _ => 0,
+        };
+        let ix = ix.filter(|&i| i < len);
         self.hovered = ix.map(|i| (row, i));
         let word = if modifiers.secondary(cx) {
             ix.and_then(|i| match self.rows.get(row) {
@@ -1635,11 +1713,19 @@ impl CodeView {
     fn on_text_mouse_down(
         &mut self,
         row: usize,
+        at: usize,
         ev: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((r, ix)) = self.hovered.filter(|(r, _)| *r == row) else {
+        if ev.button == MouseButton::Left && !ev.modifiers.secondary(cx) {
+            self.start_selection(row, at, ev, window, cx);
+            return;
+        }
+        // The menu also opens beside the text, with the line's own items only.
+        let hovered = self.hovered.filter(|(r, _)| *r == row);
+        let Some((r, ix)) = hovered.or((ev.button == MouseButton::Right).then_some((row, at)))
+        else {
             return;
         };
         self.menu = None;
@@ -1657,7 +1743,7 @@ impl CodeView {
                 cx.stop_propagation();
                 self.cursor = Some((r, ix));
                 let word = match self.rows.get(r) {
-                    Some(Row::Line(l)) => word_at(l.text.as_str(), ix),
+                    Some(Row::Line(l)) if hovered.is_some() => word_at(l.text.as_str(), ix),
                     _ => None,
                 };
                 self.menu = Some(ContextMenu {
@@ -1667,12 +1753,207 @@ impl CodeView {
                 });
                 cx.notify();
             }
-            _ => {
-                self.cursor = Some((r, ix));
-                self.flash = None;
-                cx.notify();
-            }
+            _ => {}
         }
+    }
+
+    /// A plain left click on a line at byte `at`: put the text cursor there and start selecting.
+    /// Shift extends the selection, a double click takes the word and a triple click the line.
+    fn start_selection(
+        &mut self,
+        row: usize,
+        at: usize,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Row::Line(l)) = self.rows.get(row) else {
+            return;
+        };
+        let text = l.text.as_str();
+        let at = at.min(text.len());
+        self.menu = None;
+        self.flash = None;
+        self.cursor = Some((row, at));
+        self.selection = match (ev.click_count, self.selection) {
+            (1, Some(s)) if ev.modifiers.shift => Some(Selection {
+                head: (row, at),
+                ..s
+            }),
+            (2, _) => Some(match word_at(text, at) {
+                Some((r, _)) => Selection {
+                    anchor: (row, r.start),
+                    head: (row, r.end),
+                },
+                None => Selection::at(row, at),
+            }),
+            (n, _) if n >= 3 => Some(Selection {
+                anchor: (row, 0),
+                head: (row, text.len()),
+            }),
+            _ => Some(Selection::at(row, at)),
+        };
+        self.selecting = ev.click_count == 1;
+        // Out of the find bar or a comment box, so ⌘C copies the selection.
+        if let Some(app) = self.app.upgrade() {
+            let focus = app.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// The pointer moved over row `row`, nearest byte `at`.
+    fn on_line_mouse_move(
+        &mut self,
+        row: usize,
+        at: usize,
+        ev: &MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting {
+            return;
+        }
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_drag();
+            return;
+        }
+        let Some(Row::Line(l)) = self.rows.get(row) else {
+            return;
+        };
+        let head = (row, at.min(l.text.as_str().len()));
+        if let Some(s) = &mut self.selection
+            && s.head != head
+        {
+            s.head = head;
+            self.cursor = Some(head);
+            cx.notify();
+        }
+    }
+
+    /// The pointer moved anywhere in the window during a drag that selects.
+    fn on_drag_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.end_drag();
+            return;
+        }
+        self.drag_pointer = Some(ev.position);
+        let pulls = drag_scroll_speed(ev.position.y, self.list.viewport_bounds()).is_some();
+        if pulls && self.drag_scroll.is_none() {
+            self.drag_scroll = Some(cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                    let more = view
+                        .update(cx, |v, cx| v.drag_scroll_tick(cx))
+                        .unwrap_or(false);
+                    if !more {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn end_drag(&mut self) {
+        self.selecting = false;
+        self.drag_pointer = None;
+        self.drag_scroll = None;
+    }
+
+    /// Scroll a step toward the pointer held near or past an edge, and select up to the line
+    /// now at that edge. Whether to keep going.
+    fn drag_scroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let view = self.list.viewport_bounds();
+        let speed = self
+            .drag_pointer
+            .filter(|_| self.selecting)
+            .and_then(|p| drag_scroll_speed(p.y, view));
+        let Some(speed) = speed else {
+            self.drag_scroll = None;
+            return false;
+        };
+        self.list.scroll_by(speed);
+        // The lines in view, as far as they were measured.
+        let first = self.list.logical_scroll_top().item_ix;
+        let shown = (first..self.rows.len())
+            .map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?)))
+            .take_while(|(_, b)| b.top() < view.bottom())
+            .filter(|(_, b)| b.bottom() > view.top())
+            .filter_map(|(ix, _)| match &self.rows[ix] {
+                Row::Line(l) => Some((ix, l.text.as_str().len())),
+                _ => None,
+            });
+        let head = if speed > px(0.) {
+            shown.last()
+        } else {
+            shown.map(|(ix, _)| (ix, 0)).next()
+        };
+        if let (Some(head), Some(s)) = (head, &mut self.selection) {
+            s.head = head;
+            self.cursor = Some(head);
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection.filter(|s| !s.is_empty())
+    }
+
+    /// The selected text, one line of the view to a line of text.
+    pub fn selected_text(&self) -> Option<String> {
+        let s = self.selection()?;
+        let (start, end) = s.ordered();
+        let lines: Vec<&str> = (start.0..=end.0)
+            .filter_map(|ix| match self.rows.get(ix) {
+                Some(Row::Line(l)) => {
+                    let text = l.text.as_str();
+                    let r = s.in_row(ix, text.len())?;
+                    text.get(r)
+                }
+                _ => None,
+            })
+            .collect();
+        Some(lines.join("\n"))
+    }
+
+    /// Put the selection on the clipboard. Whether there was one.
+    pub fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+        match self.selected_text() {
+            Some(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Select every line in the view.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        let lines = || {
+            self.rows.iter().enumerate().filter_map(|(ix, r)| match r {
+                Row::Line(l) => Some((ix, l.text.as_str().len())),
+                _ => None,
+            })
+        };
+        if let (Some((first, _)), Some(last)) = (lines().next(), lines().next_back()) {
+            self.selection = Some(Selection {
+                anchor: (first, 0),
+                head: last,
+            });
+            self.end_drag();
+            cx.notify();
+        }
+    }
+
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        self.end_drag();
+        let had = self.selection.take().is_some_and(|s| !s.is_empty());
+        if had {
+            cx.notify();
+        }
+        had
     }
 
     pub fn open_composer_at(
@@ -1961,7 +2242,7 @@ impl CodeView {
             cx.notify();
             return true;
         }
-        false
+        self.clear_selection(cx)
     }
 
     pub fn remeasure(&mut self) {
@@ -2279,6 +2560,30 @@ impl CodeView {
             };
             highlights = layer(highlights, vec![(r.clone(), style)]);
         }
+        let selected = self.selection.and_then(|s| s.in_row(ix, text.len()));
+        if let Some(r) = selected.clone().filter(|r| !r.is_empty()) {
+            let style = HighlightStyle {
+                background_color: Some(p.selection),
+                ..Default::default()
+            };
+            highlights = layer(highlights, vec![(r, style)]);
+        }
+        // The line break is selected too: a space past the end shows it, even on an empty line.
+        let len = text.len();
+        let mut text = text;
+        if self
+            .selection
+            .is_some_and(|s| selected.is_some() && ix < s.ordered().1.0)
+        {
+            text.push(' ');
+            highlights.push((
+                len..len + 1,
+                HighlightStyle {
+                    background_color: Some(p.selection),
+                    ..Default::default()
+                },
+            ));
+        }
 
         let (bg, sign, sign_color) = match l.kind {
             LineKind::Added => (Some(p.add_bg), "+", p.add_fg),
@@ -2289,6 +2594,12 @@ impl CodeView {
         let is_file_view = l.file == usize::MAX;
         let view = cx.entity().downgrade();
         let styled = StyledText::new(text).with_highlights(highlights);
+        let layout = styled.layout().clone();
+        // The byte nearest the pointer, also beside the text or in the gutter.
+        let nearest = {
+            let layout = layout.clone();
+            move |pos: Point<Pixels>| layout.index_for_position(pos).unwrap_or_else(|ix| ix)
+        };
         let interactive =
             InteractiveText::new(("code", ix), styled).on_hover(move |i, ev, _, cx| {
                 let _ = view.update(cx, |v, cx| v.on_text_hover(ix, i, ev.modifiers, cx));
@@ -2311,6 +2622,12 @@ impl CodeView {
             .group("line")
             .w_full()
             .items_start()
+            .on_mouse_move({
+                let nearest = nearest.clone();
+                cx.listener(move |v, ev: &MouseMoveEvent, _, cx| {
+                    v.on_line_mouse_move(ix, nearest(ev.position), ev, cx)
+                })
+            })
             .font_family(mono)
             .text_size(code_size(cx))
             .line_height(line_height(cx))
@@ -2374,28 +2691,30 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .pr_4()
+                    .debug_selector(move || format!("code:{ix}"))
+                    .cursor_text()
                     .when(self.cmd_word.as_ref().is_some_and(|(r, _)| *r == ix), |d| {
                         d.cursor_pointer()
                     })
                     .child(interactive)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, ev, window, cx| {
-                            v.on_text_mouse_down(ix, ev, window, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |v, ev, window, cx| {
-                            v.on_text_mouse_down(ix, ev, window, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |v, ev, window, cx| {
-                            v.on_text_mouse_down(ix, ev, window, cx)
-                        }),
-                    ),
+                    .on_mouse_down(MouseButton::Left, {
+                        let nearest = nearest.clone();
+                        cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
+                            v.on_text_mouse_down(ix, nearest(ev.position), ev, window, cx)
+                        })
+                    })
+                    .on_mouse_down(MouseButton::Middle, {
+                        let nearest = nearest.clone();
+                        cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
+                            v.on_text_mouse_down(ix, nearest(ev.position), ev, window, cx)
+                        })
+                    })
+                    .on_mouse_down(MouseButton::Right, {
+                        let nearest = nearest.clone();
+                        cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
+                            v.on_text_mouse_down(ix, nearest(ev.position), ev, window, cx)
+                        })
+                    }),
             )
             .into_any_element()
     }
@@ -2827,6 +3146,7 @@ impl CodeView {
         let item = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .px_3()
                 .py_1()
                 .rounded_sm()
@@ -2910,6 +3230,9 @@ impl CodeView {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
+                            // Presses on the menu don't reach the code under it, which would
+                            // start a selection and shut the menu before the click lands.
+                            .occlude()
                             .on_mouse_down_out(cx.listener(|v, _, _, cx| {
                                 v.menu = None;
                                 cx.notify();
@@ -2920,6 +3243,50 @@ impl CodeView {
             .with_priority(2)
             .into_any_element(),
         )
+    }
+}
+
+/// While a drag selects, follow the pointer through the whole window, also off the lines and
+/// outside the list, and end the drag where the button comes up.
+fn follow_drag(view: WeakEntity<CodeView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moved = view.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble {
+                    let _ = moved.update(cx, |v, cx| v.on_drag_move(ev, cx));
+                }
+            });
+            let view = view.clone();
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
+                    let _ = view.update(cx, |v, cx| {
+                        v.end_drag();
+                        cx.notify();
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// How far a drag scrolls each tick with the pointer at height `y`: from the last 16px inside
+/// the list's edge on, faster the farther out. Negative scrolls up.
+fn drag_scroll_speed(y: Pixels, list: Bounds<Pixels>) -> Option<Pixels> {
+    const ZONE: f32 = 16.;
+    const RAMP: f32 = 96.;
+    const SLOW: f32 = 4.;
+    const FAST: f32 = 48.;
+    let speed = |past: Pixels| px(SLOW + (FAST - SLOW) * (f32::from(past) / RAMP).min(1.));
+    if y > list.bottom() - px(ZONE) {
+        Some(speed(y - (list.bottom() - px(ZONE))))
+    } else if y < list.top() + px(ZONE) {
+        Some(-speed(list.top() + px(ZONE) - y))
+    } else {
+        None
     }
 }
 
@@ -2997,6 +3364,9 @@ impl Render for CodeView {
                 .size_full(),
             )
             .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
+            .when(self.selecting, |d| {
+                d.child(follow_drag(cx.entity().downgrade()))
+            })
             .vertical_scrollbar(&ListBar(self.list.clone()))
             .children(find_bar)
             .children(menu)
