@@ -16,7 +16,6 @@ mod menu;
 mod motion;
 mod navigation;
 mod noise;
-mod reviews;
 mod scrollbar;
 mod search;
 mod settings;

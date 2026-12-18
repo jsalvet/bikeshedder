@@ -13,10 +13,6 @@ pub struct Store {
     /// MR key -> per-MR state
     #[serde(default)]
     pub mrs: HashMap<String, MrState>,
-    /// The services asked for reviews the last time, so the next time needn't wait for
-    /// `gh` and `glab` to say where the user is signed in.
-    #[serde(default)]
-    pub services: Vec<(crate::cli::ForgeKind, String)>,
     /// Sidebar width in pixels, as last dragged (all windows share it).
     #[serde(default)]
     pub sidebar_width: Option<f32>,
