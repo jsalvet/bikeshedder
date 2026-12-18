@@ -605,8 +605,8 @@ fn follow(sample: &Sample) -> Result<String, String> {
         }
         // The folder is named after the Python version.
         let lib = repo.path().join("svc/.venv/lib");
-        let python = has_env
-            .then(|| {
+        let python = if has_env {
+            {
                 std::fs::read_dir(lib)
                     .unwrap()
                     .next()
@@ -615,8 +615,10 @@ fn follow(sample: &Sample) -> Result<String, String> {
                     .file_name()
                     .into_string()
                     .unwrap()
-            })
-            .unwrap_or_default();
+            }
+        } else {
+            Default::default()
+        };
         repo.write(
             &path.replace("/python3/", &format!("/{python}/")),
             &text.replace("$CLONE", &repo.path().to_string_lossy()),

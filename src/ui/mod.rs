@@ -231,6 +231,7 @@ pub fn line_height(cx: &App) -> gpui::Pixels {
 ///   composer, dialogs): 24 px tall, 8 px each side, UI text. The toolbar's switches are as tall.
 /// - [`inline_button`] inside a header row (Open file, Edit, Apply): 20 px tall, 6 px each side
 ///   and label text, like the Viewed toggle and the tags beside them.
+///
 /// Buttons side by side are 8 px apart.
 pub fn action_button(
     id: impl Into<gpui::ElementId>,

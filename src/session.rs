@@ -24,7 +24,7 @@ impl TextFile {
                 line_starts.push(i + 1);
             }
         }
-        if line_starts.last() == Some(&text.len()) && text.len() > 0 {
+        if line_starts.last() == Some(&text.len()) && !text.is_empty() {
             line_starts.pop();
         }
         Self { text, line_starts }
@@ -114,18 +114,19 @@ pub struct Repo {
 
 /// Find the local clone to work from, asking on the terminal before cloning.
 pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<PathBuf> {
-    if let Some(root) = git::repo_root(cwd).and_then(|r| git::common_repo_root(&r).or(Some(r))) {
-        if git::remote_for(&root, &target.host, &target.project).is_some() {
-            Store::update(|s| {
-                s.clones.insert(target.project_key(), root.clone());
-            });
-            return Ok(root);
-        }
+    if let Some(root) = git::repo_root(cwd).and_then(|r| git::common_repo_root(&r).or(Some(r)))
+        && git::remote_for(&root, &target.host, &target.project).is_some()
+    {
+        Store::update(|s| {
+            s.clones.insert(target.project_key(), root.clone());
+        });
+        return Ok(root);
     }
-    if let Some(p) = Store::load().clones.get(&target.project_key()) {
-        if p.exists() && git::remote_for(p, &target.host, &target.project).is_some() {
-            return Ok(p.clone());
-        }
+    if let Some(p) = Store::load().clones.get(&target.project_key())
+        && p.exists()
+        && git::remote_for(p, &target.host, &target.project).is_some()
+    {
+        return Ok(p.clone());
     }
     let dest = util::data_dir()
         .join("clones")
@@ -311,7 +312,7 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
         // so `-linguist-generated` shows a file a rule would hide, and `linguist-generated` hides
         // one no rule knows (a generated openapi.json).
         let generated = attr.get(i).copied().flatten().unwrap_or_else(|| {
-            forge_generated.iter().any(|p| *p == path)
+            forge_generated.contains(&path)
                 || generated::is_generated_path(&path)
                 || new_text
                     .as_ref()

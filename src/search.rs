@@ -140,10 +140,10 @@ pub fn search(
             if cancel.load(Ordering::Relaxed) {
                 return ignore::WalkState::Quit;
             }
-            if let Ok(e) = entry {
-                if e.file_type().is_some_and(|t| t.is_file()) {
-                    search_one(e.path());
-                }
+            if let Ok(e) = entry
+                && e.file_type().is_some_and(|t| t.is_file())
+            {
+                search_one(e.path());
             }
             ignore::WalkState::Continue
         })

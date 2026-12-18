@@ -164,16 +164,13 @@ fn line_styles(
         }
         let mut line = file.line_of_offset(range.start);
         // A span (e.g. block comment) may cross lines: split it.
-        loop {
-            let Some(lr) = file.line_range(line) else {
-                break;
-            };
+        while let Some(lr) = file.line_range(line) {
             let start = range.start.max(lr.start);
             let end = range.end.min(lr.end);
-            if start < end {
-                if let Some(v) = lines.get_mut(line as usize - 1) {
-                    v.push((start - lr.start..end - lr.start, style));
-                }
+            if start < end
+                && let Some(v) = lines.get_mut(line as usize - 1)
+            {
+                v.push((start - lr.start..end - lr.start, style));
             }
             if range.end <= lr.end + 1 {
                 break;

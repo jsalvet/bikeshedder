@@ -1405,12 +1405,11 @@ impl CodeView {
         let mut on_line: HashMap<u32, Vec<String>> = HashMap::new();
         if let (Some(r), true) = (&rel, changed.is_some()) {
             for d in app.discussions().iter().filter(|d| !d.outdated) {
-                if let Some(a) = &d.anchor {
-                    if a.new_path == *r {
-                        if let Some(n) = a.new_line {
-                            on_line.entry(n).or_default().push(d.id.clone());
-                        }
-                    }
+                if let Some(a) = &d.anchor
+                    && a.new_path == *r
+                    && let Some(n) = a.new_line
+                {
+                    on_line.entry(n).or_default().push(d.id.clone());
                 }
             }
         }
@@ -1701,26 +1700,23 @@ impl CodeView {
             rel
         };
         // Shift-click extends an open new-thread composer into a range.
-        if extend {
-            if let Some(c) = &mut self.composer {
-                if let ComposerTarget::NewThread {
-                    path: p,
-                    old,
-                    new,
-                    start,
-                    ..
-                } = &mut c.target
-                {
-                    if *p == path {
-                        let first = start.unwrap_or((*old, *new));
-                        *start = Some(first);
-                        *old = l.old.filter(|_| l.kind != LineKind::Added);
-                        *new = l.new.filter(|_| l.kind != LineKind::Removed);
-                        self.rebuild(cx);
-                        return;
-                    }
-                }
-            }
+        if extend
+            && let Some(c) = &mut self.composer
+            && let ComposerTarget::NewThread {
+                path: p,
+                old,
+                new,
+                start,
+                ..
+            } = &mut c.target
+            && *p == path
+        {
+            let first = start.unwrap_or((*old, *new));
+            *start = Some(first);
+            *old = l.old.filter(|_| l.kind != LineKind::Added);
+            *new = l.new.filter(|_| l.kind != LineKind::Removed);
+            self.rebuild(cx);
+            return;
         }
         let old = l.old.filter(|_| l.kind != LineKind::Added);
         let new = l.new.filter(|_| l.kind != LineKind::Removed);
@@ -1738,9 +1734,7 @@ impl CodeView {
             });
             return;
         }
-        let selected = match &l.text {
-            t => t.as_str().to_string(),
-        };
+        let selected = l.text.as_str().to_string();
         self.drop_closing_composer();
         self.composer = Some(Composer::new(
             ComposerTarget::NewThread {
@@ -2271,19 +2265,19 @@ impl CodeView {
                 ms.iter().map(|r| (r.clone(), style(r))).collect(),
             );
         }
-        if let Some((row, r)) = &self.cmd_word {
-            if *row == ix {
-                let style = HighlightStyle {
-                    underline: Some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: Some(p.accent),
-                        wavy: false,
-                    }),
+        if let Some((row, r)) = &self.cmd_word
+            && *row == ix
+        {
+            let style = HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.),
                     color: Some(p.accent),
-                    ..Default::default()
-                };
-                highlights = layer(highlights, vec![(r.clone(), style)]);
-            }
+                    wavy: false,
+                }),
+                color: Some(p.accent),
+                ..Default::default()
+            };
+            highlights = layer(highlights, vec![(r.clone(), style)]);
         }
 
         let (bg, sign, sign_color) = match l.kind {

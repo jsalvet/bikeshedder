@@ -716,7 +716,7 @@ impl ReviewApp {
         for ix in 0..self.servers.len() {
             let server = self.servers[ix].server;
             if server.eager || server.is_touched(&project) {
-                let _ = self.client(ix, cx); // the background task runs on its own
+                drop(self.client(ix, cx)); // the background task runs on its own
             }
         }
     }
@@ -3722,6 +3722,19 @@ fn remote_viewed_changes<'a>(
         .collect()
 }
 
+fn avatar_of(user: &User, image: Option<Arc<Image>>, size: f32) -> Avatar {
+    let display = if user.name.is_empty() {
+        &user.username
+    } else {
+        &user.name
+    };
+    let a = Avatar::new().name(display.clone()).with_size(px(size));
+    match image {
+        Some(img) => a.src(img),
+        None => a,
+    }
+}
+
 #[cfg(test)]
 mod viewed_tests {
     // Not `super::*`: that brings in gpui's `test` attribute.
@@ -3769,18 +3782,5 @@ mod viewed_tests {
         let remote = map(&[("a", false), ("b", true)]);
         let files = [("a", "fa"), ("b", "fb")];
         assert!(remote_viewed_changes(&local, files.into_iter(), &remote, |_| true).is_empty());
-    }
-}
-
-fn avatar_of(user: &User, image: Option<Arc<Image>>, size: f32) -> Avatar {
-    let display = if user.name.is_empty() {
-        &user.username
-    } else {
-        &user.name
-    };
-    let a = Avatar::new().name(display.clone()).with_size(px(size));
-    match image {
-        Some(img) => a.src(img),
-        None => a,
     }
 }

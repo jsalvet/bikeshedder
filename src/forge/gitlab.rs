@@ -45,13 +45,13 @@ impl GitLab {
             method,
             endpoint,
         ];
-        let input;
-        if body.is_some() {
+
+        let input = if let Some(body) = body {
             args.extend(["--input", "-"]);
-            input = Some(serde_json::to_vec(body.unwrap())?);
+            Some(serde_json::to_vec(body)?)
         } else {
-            input = None;
-        }
+            None
+        };
         let out = run_bytes("glab", &args, None, input.as_deref())?;
         if out.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(Value::Null);
@@ -711,11 +711,11 @@ impl Forge for GitLab {
 
     fn clone_url(&self) -> Result<String> {
         let p = self.get(&format!("projects/{}", self.project_enc))?;
-        Ok(s(&p, "ssh_url_to_repo")).and_then(|u| {
+        Ok(s(&p, "ssh_url_to_repo")).map(|u| {
             if u.is_empty() {
-                Ok(s(&p, "http_url_to_repo"))
+                s(&p, "http_url_to_repo")
             } else {
-                Ok(u)
+                u
             }
         })
     }
