@@ -2538,6 +2538,7 @@ impl CodeView {
                     } else {
                         p.search
                     }),
+                    color: Some(p.search_fg),
                     ..Default::default()
                 }
             };
@@ -2566,7 +2567,21 @@ impl CodeView {
                 background_color: Some(p.selection),
                 ..Default::default()
             };
-            highlights = layer(highlights, vec![(r, style)]);
+            highlights = layer(highlights, vec![(r.clone(), style)]);
+            // A find match's dark text would be lost on the selection: give it the usual colour.
+            if let Some(ms) = self.match_index.get(&ix) {
+                let fg = HighlightStyle {
+                    color: Some(p.fg),
+                    ..Default::default()
+                };
+                let over = ms
+                    .iter()
+                    .map(|m| m.start.max(r.start)..m.end.min(r.end))
+                    .filter(|m| !m.is_empty())
+                    .map(|m| (m, fg))
+                    .collect();
+                highlights = layer(highlights, over);
+            }
         }
         // The line break is selected too: a space past the end shows it, even on an empty line.
         let len = text.len();
