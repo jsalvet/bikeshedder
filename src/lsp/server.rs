@@ -860,10 +860,9 @@ fn rust_analyzers() -> Vec<PathBuf> {
     if let Ok(out) = Command::new("rustup")
         .args(["which", "rust-analyzer"])
         .output()
+        && out.status.success()
     {
-        if out.status.success() {
-            candidates.push(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
-        }
+        candidates.push(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
     }
     if let Some(home) = dirs::home_dir() {
         for ext_dir in [

@@ -73,22 +73,22 @@ pub fn parse_url(s: &str) -> Result<Target> {
         .unwrap_or_default();
 
     // GitLab: <project path...>/-/merge_requests/<iid>[/...]
-    if let Some(dash) = segs.iter().position(|s| *s == "-") {
-        if segs.get(dash + 1) == Some(&"merge_requests") {
-            let number = segs
-                .get(dash + 2)
-                .and_then(|n| n.parse().ok())
-                .ok_or_else(|| anyhow!("missing merge request number in URL"))?;
-            if dash == 0 {
-                bail!("missing project path in URL");
-            }
-            return Ok(Target {
-                kind: ForgeKind::GitLab,
-                host,
-                project: segs[..dash].join("/"),
-                number,
-            });
+    if let Some(dash) = segs.iter().position(|s| *s == "-")
+        && segs.get(dash + 1) == Some(&"merge_requests")
+    {
+        let number = segs
+            .get(dash + 2)
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| anyhow!("missing merge request number in URL"))?;
+        if dash == 0 {
+            bail!("missing project path in URL");
         }
+        return Ok(Target {
+            kind: ForgeKind::GitLab,
+            host,
+            project: segs[..dash].join("/"),
+            number,
+        });
     }
     // GitHub: <owner>/<repo>/pull/<n>[/...]
     if segs.len() >= 4 && segs[2] == "pull" {

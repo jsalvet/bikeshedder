@@ -410,7 +410,7 @@ pub fn render_body(
                 );
             }
             Segment::Suggestion { above, below, text } => {
-                let original = original_lines(&app.read(cx), disc, above, below);
+                let original = original_lines(app.read(cx), disc, above, below);
                 let sid = note.suggestion_ids.get(suggestion_ix).copied();
                 suggestion_ix += 1;
                 let mono = cx.theme().mono_font_family.clone();

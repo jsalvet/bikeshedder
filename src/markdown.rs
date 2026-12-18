@@ -221,12 +221,13 @@ fn rewrite_inline(s: &str, target: &Target, base: &str, host_base: &str) -> Stri
         let word_start = i == 0
             || chars[i - 1].is_whitespace()
             || matches!(chars[i - 1], '(' | '"' | '\'' | '*' | '_');
-        if word_start && c.is_ascii_alphanumeric() {
-            if let Some((md, end)) = word_reference(&chars, i, target, base, host_base) {
-                out.push_str(&md);
-                i = end;
-                continue;
-            }
+        if word_start
+            && c.is_ascii_alphanumeric()
+            && let Some((md, end)) = word_reference(&chars, i, target, base, host_base)
+        {
+            out.push_str(&md);
+            i = end;
+            continue;
         }
         if (c == '!' || c == '#')
             && boundary(i)
@@ -270,20 +271,19 @@ fn rewrite_inline(s: &str, target: &Target, base: &str, host_base: &str) -> Stri
             i = j;
             continue;
         }
-        if c == ':' {
-            if let Some(end) = chars[i + 1..].iter().take(32).position(|&x| x == ':') {
-                let code: String = chars[i + 1..i + 1 + end].iter().collect();
-                if !code.is_empty()
-                    && code
-                        .chars()
-                        .all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '+' || x == '-')
-                {
-                    if let Some(e) = emoji(&code) {
-                        out.push_str(e);
-                        i += end + 2;
-                        continue;
-                    }
-                }
+        if c == ':'
+            && let Some(end) = chars[i + 1..].iter().take(32).position(|&x| x == ':')
+        {
+            let code: String = chars[i + 1..i + 1 + end].iter().collect();
+            if !code.is_empty()
+                && code
+                    .chars()
+                    .all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '+' || x == '-')
+                && let Some(e) = emoji(&code)
+            {
+                out.push_str(e);
+                i += end + 2;
+                continue;
             }
         }
         out.push(c);
@@ -418,10 +418,7 @@ fn word_reference(
 /// a closing parenthesis it didn't open, as GitHub does.
 fn url_end(chars: &[char], i: usize) -> usize {
     let mut end = run(chars, i, |c| !c.is_whitespace() && !matches!(c, '<' | '>'));
-    loop {
-        let Some(&last) = chars[i..end].last() else {
-            break;
-        };
+    while let Some(&last) = chars[i..end].last() {
         let opens = chars[i..end].iter().filter(|&&c| c == '(').count();
         let closes = chars[i..end].iter().filter(|&&c| c == ')').count();
         if matches!(

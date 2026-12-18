@@ -245,7 +245,7 @@ fn launch(
                 });
                 use futures::StreamExt as _;
                 while rx.next().await.is_some() {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         cx.activate(true);
                         let _ = window.update(cx, |_, window, _| window.activate_window());
                     });

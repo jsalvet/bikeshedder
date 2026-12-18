@@ -410,6 +410,75 @@ pub fn follow_line(changes: &[(u32, u32, u32, u32)], line: u32) -> u32 {
     (line as i64 + shift).max(1) as u32
 }
 
+/// Where whole-word `names` occur in the checked-out tree: (path, name) per occurrence.
+/// The files (in the working tree, or at `rev`) that contain each of `names` as a whole word,
+/// as (path, name) pairs. One files-only grep per name, a few at a time: listing every
+/// occurrence instead takes minutes when a name is a common word like `state`.
+pub fn grep_words(repo: &Path, rev: Option<&str>, names: &[String]) -> Vec<(String, String)> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = names.len().min(8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = vec![];
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(name) = names.get(i) else { break };
+                        let mut args = vec![
+                            "-c",
+                            "core.quotePath=false",
+                            "grep",
+                            "-l",
+                            "-w",
+                            "-F",
+                            "-I",
+                            "--no-color",
+                            "-e",
+                            name,
+                        ];
+                        args.extend(rev);
+                        // Exit status 1 means no match.
+                        let Ok(out) = git(repo, &args) else { continue };
+                        for line in out.lines() {
+                            let path = rev
+                                .and_then(|r| {
+                                    line.strip_prefix(r).and_then(|l| l.strip_prefix(':'))
+                                })
+                                .unwrap_or(line);
+                            found.push((path.to_string(), name.clone()));
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+pub fn clone_partial(url: &str, dest: &Path) -> Result<()> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    run(
+        "git",
+        [
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            url,
+            &dest.to_string_lossy(),
+        ],
+        None,
+    )
+    .map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,73 +580,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// Where whole-word `names` occur in the checked-out tree: (path, name) per occurrence.
-/// The files (in the working tree, or at `rev`) that contain each of `names` as a whole word,
-/// as (path, name) pairs. One files-only grep per name, a few at a time: listing every
-/// occurrence instead takes minutes when a name is a common word like `state`.
-pub fn grep_words(repo: &Path, rev: Option<&str>, names: &[String]) -> Vec<(String, String)> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = names.len().min(8);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut found = vec![];
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(name) = names.get(i) else { break };
-                        let mut args = vec![
-                            "-c",
-                            "core.quotePath=false",
-                            "grep",
-                            "-l",
-                            "-w",
-                            "-F",
-                            "-I",
-                            "--no-color",
-                            "-e",
-                            name,
-                        ];
-                        args.extend(rev);
-                        // Exit status 1 means no match.
-                        let Ok(out) = git(repo, &args) else { continue };
-                        for line in out.lines() {
-                            let path = rev
-                                .and_then(|r| {
-                                    line.strip_prefix(r).and_then(|l| l.strip_prefix(':'))
-                                })
-                                .unwrap_or(line);
-                            found.push((path.to_string(), name.clone()));
-                        }
-                    }
-                    found
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().unwrap_or_default())
-            .collect()
-    })
-}
-
-pub fn clone_partial(url: &str, dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    run(
-        "git",
-        [
-            "clone",
-            "--quiet",
-            "--filter=blob:none",
-            "--no-checkout",
-            url,
-            &dest.to_string_lossy(),
-        ],
-        None,
-    )
-    .map(|_| ())
 }

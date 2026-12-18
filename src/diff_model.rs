@@ -140,12 +140,13 @@ fn unquote_path(p: &str) -> String {
         while i < bytes.len() {
             if bytes[i] == b'\\' && i + 1 < bytes.len() {
                 let c = bytes[i + 1];
-                if c.is_ascii_digit() && i + 3 < bytes.len() {
-                    if let Ok(v) = u8::from_str_radix(&inner[i + 1..i + 4], 8) {
-                        out.push(v);
-                        i += 4;
-                        continue;
-                    }
+                if c.is_ascii_digit()
+                    && i + 3 < bytes.len()
+                    && let Ok(v) = u8::from_str_radix(&inner[i + 1..i + 4], 8)
+                {
+                    out.push(v);
+                    i += 4;
+                    continue;
                 }
                 out.push(match c {
                     b'n' => b'\n',
@@ -301,12 +302,12 @@ pub fn parse(patch: &str) -> Vec<FileDiff> {
 
 fn split_diff_git(rest: &str) -> (String, String) {
     // "a/x b/x" — paths without spaces are the common case; quoted paths also appear.
-    if rest.starts_with('"') {
-        if let Some(end) = rest[1..].find("\" ") {
-            let a = &rest[..end + 2];
-            let b = &rest[end + 3..];
-            return (strip_prefix(a), strip_prefix(b));
-        }
+    if rest.starts_with('"')
+        && let Some(end) = rest[1..].find("\" ")
+    {
+        let a = &rest[..end + 2];
+        let b = &rest[end + 3..];
+        return (strip_prefix(a), strip_prefix(b));
     }
     if let Some(ix) = rest.find(" b/") {
         return (strip_prefix(&rest[..ix]), strip_prefix(&rest[ix + 1..]));

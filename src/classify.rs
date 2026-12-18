@@ -811,10 +811,9 @@ fn is_test_attr(content: &str) -> bool {
 /// A Rust item marked plain `pub` (not `pub(crate)`, `pub(super)`…).
 fn is_public(node: tree_sitter::Node, text: &str) -> bool {
     let mut cursor = node.walk();
-    let public = node
-        .children(&mut cursor)
-        .any(|c| c.kind() == "visibility_modifier" && text[c.byte_range()].trim() == "pub");
-    public
+
+    node.children(&mut cursor)
+        .any(|c| c.kind() == "visibility_modifier" && text[c.byte_range()].trim() == "pub")
 }
 
 /// A Python string that is the first statement of a module, class or function body.
@@ -1658,11 +1657,12 @@ pub fn classify(inputs: &[Input], lookup: NameLookup) -> Vec<FileClass> {
 
     // 7. Files to read last, if at all: only a file nothing else explains can be one.
     for (fi, inp) in inputs.iter().enumerate() {
-        if out[fi].category == Category::Core && !inp.generated {
-            if let Some(kind) = peripheral(inp.diff) {
-                out[fi].category = Category::Peripheral;
-                out[fi].summary = kind.into();
-            }
+        if out[fi].category == Category::Core
+            && !inp.generated
+            && let Some(kind) = peripheral(inp.diff)
+        {
+            out[fi].category = Category::Peripheral;
+            out[fi].summary = kind.into();
         }
     }
     out

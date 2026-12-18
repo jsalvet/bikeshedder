@@ -397,15 +397,14 @@ impl LspClient {
                     }
                     (None, Some(id)) => {
                         // Response.
-                        if let Some(id) = id.as_i64() {
-                            if let Some(tx) = pending.lock().unwrap().as_mut().and_then(|p| p.remove(&id)) {
+                        if let Some(id) = id.as_i64()
+                            && let Some(tx) = pending.lock().unwrap().as_mut().and_then(|p| p.remove(&id)) {
                                 let res = match msg.get("error") {
                                     Some(e) => Err(anyhow!("{}", e.get("message").and_then(Value::as_str).unwrap_or("LSP error"))),
                                     None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
                                 };
                                 let _ = tx.send(res);
                             }
-                        }
                     }
                     (Some(method), Some(id)) => {
                         // Server -> client request: answer minimally.
@@ -461,11 +460,10 @@ impl LspClient {
                             if loaded && progress.is_empty() {
                                 set(Status::Ready, &problem);
                             }
-                            if msg["params"]["health"].as_str() == Some("error") {
-                                if let Some(m) = msg["params"]["message"].as_str() {
+                            if msg["params"]["health"].as_str() == Some("error")
+                                && let Some(m) = msg["params"]["message"].as_str() {
                                     set(Status::Failed(m.lines().next().unwrap_or(m).to_string()), &problem);
                                 }
-                            }
                         }
                         _ => {}
                     },
