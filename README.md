@@ -189,6 +189,9 @@ bs https://gitlab.example.com/group/project/-/merge_requests/128
 If you supply a URL and the app can’t find a local clone, it offers to make a
 partial clone. Opening the same review again focuses its window.
 
+Drag over code to select it, double-click a word or triple-click a line, and
+press ⌘C (Ctrl+C) to copy. ⌘A (Ctrl+A) selects every line in the view.
+
 <details>
 <summary><strong>Comments, drafts and viewed files</strong></summary>
 

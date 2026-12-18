@@ -666,7 +666,6 @@ impl Keymap {
     }
 
     /// Whether an action has the shortcut `source`, or one that starts with it.
-    #[cfg(target_os = "macos")]
     fn uses(&self, source: &str) -> bool {
         let key = Keystroke::parse_with_os(source, self.os).unwrap();
         self.keys
@@ -727,6 +726,27 @@ fn parse_keys(value: &Value, os: OperatingSystem) -> Result<Vec<Shortcut>, Strin
     }
 }
 
+/// Copy and Select All for the code, as in text fields, unless the user gave the keys to
+/// another action. Text fields keep their own.
+fn selection_bindings(taken: impl Fn(&str) -> bool, cx: &App) -> Vec<KeyBinding> {
+    use gpui_component::input;
+    let context = Some(
+        KeyBindingContextPredicate::parse(&format!("{CONTEXT} && !Input"))
+            .unwrap()
+            .into(),
+    );
+    let keys: [(&str, Box<dyn Action>); 2] = [
+        ("secondary-c", Box::new(input::Copy)),
+        ("secondary-a", Box::new(input::SelectAll)),
+    ];
+    keys.into_iter()
+        .filter(|(key, _)| !taken(key))
+        .map(|(key, action)| {
+            KeyBinding::load(key, action, context.clone(), false, None, cx).unwrap()
+        })
+        .collect()
+}
+
 /// The bindings of gpui-component's own controls, which stay while the app's change.
 struct ControlBindings(Vec<KeyBinding>);
 
@@ -744,6 +764,7 @@ fn apply(map: Keymap, cx: &mut App) {
     bindings.extend(everywhere);
     #[cfg(target_os = "macos")]
     bindings.extend(menu::system_bindings(|key| map.uses(key), cx));
+    bindings.extend(selection_bindings(|key| map.uses(key), cx));
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
     // The menu bar shows the keys bound so far. See `menu::set` for why not the others.

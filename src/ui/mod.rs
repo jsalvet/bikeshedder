@@ -101,6 +101,8 @@ pub struct Palette {
     pub highlight: Hsla,
     pub search: Hsla,
     pub search_current: Hsla,
+    /// Behind text the reader selected.
+    pub selection: Hsla,
     pub panel: Hsla,
     /// Translucent tint over the blurred window background (the sidebar).
     pub glass: Hsla,
@@ -174,6 +176,7 @@ pub fn palette(cx: &App) -> Palette {
         } else {
             gpui::hsla(45. / 360., 1.0, 0.5, 0.35)
         },
+        selection: t.selection,
         search_current: gpui::hsla(25. / 360., 1.0, 0.55, 0.75),
         panel: t.sidebar,
         // Nearly opaque: the blur strips the system tint, so a bright window behind would
