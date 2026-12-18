@@ -1723,7 +1723,10 @@ impl CodeView {
             self.start_selection(row, at, ev, window, cx);
             return;
         }
-        let Some((r, ix)) = self.hovered.filter(|(r, _)| *r == row) else {
+        // The menu also opens beside the text, with the line's own items only.
+        let hovered = self.hovered.filter(|(r, _)| *r == row);
+        let Some((r, ix)) = hovered.or((ev.button == MouseButton::Right).then_some((row, at)))
+        else {
             return;
         };
         self.menu = None;
@@ -1741,7 +1744,7 @@ impl CodeView {
                 cx.stop_propagation();
                 self.cursor = Some((r, ix));
                 let word = match self.rows.get(r) {
-                    Some(Row::Line(l)) => word_at(l.text.as_str(), ix),
+                    Some(Row::Line(l)) if hovered.is_some() => word_at(l.text.as_str(), ix),
                     _ => None,
                 };
                 self.menu = Some(ContextMenu {
@@ -3149,6 +3152,7 @@ impl CodeView {
         let item = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .px_3()
                 .py_1()
                 .rounded_sm()
@@ -3232,6 +3236,9 @@ impl CodeView {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
+                            // Presses on the menu don't reach the code under it, which would
+                            // start a selection and shut the menu before the click lands.
+                            .occlude()
                             .on_mouse_down_out(cx.listener(|v, _, _, cx| {
                                 v.menu = None;
                                 cx.notify();

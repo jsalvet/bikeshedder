@@ -191,3 +191,51 @@ fn dragging_above_the_list_scrolls_back_up() {
     assert!(text.starts_with("a.txt line 1\n"), "{text}");
     assert!(text.ends_with(&format!("a.txt line {n}")), "{text}");
 }
+
+#[test]
+fn right_click_opens_the_line_menu() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    let row = row_of(&review, "pub fn three() -> u32 {");
+    let b = review.bounds(&format!("code:{row}")).unwrap();
+    // On the word "fn".
+    let at = point(b.left() + px(30.), b.center().y);
+    review.cx.simulate_mouse_move(at, None, Modifiers::none());
+    review.settle();
+    review
+        .cx
+        .simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    review
+        .cx
+        .simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    review.settle();
+    assert!(review.bounds("m-copy").is_some(), "no menu");
+    review.click("m-copy");
+    let copied = review.cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("pub fn three() -> u32 {"));
+}
+
+#[test]
+fn right_click_past_the_end_of_a_line_opens_its_menu() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    let row = row_of(&review, "    3");
+    let b = review.bounds(&format!("code:{row}")).unwrap();
+    let at = point(b.left() + px(300.), b.center().y);
+    review.cx.simulate_mouse_move(at, None, Modifiers::none());
+    review.settle();
+    review
+        .cx
+        .simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    review
+        .cx
+        .simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    review.settle();
+    assert!(
+        review.bounds("m-def").is_none(),
+        "no word, so no definition"
+    );
+    review.click("m-copy");
+    let copied = review.cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("    3"));
+}
