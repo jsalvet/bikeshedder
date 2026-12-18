@@ -1,6 +1,7 @@
 use crate::feature_repo;
 use crate::harness::Review;
 use bikeshedder::ui::code_view::Row;
+use bikeshedder::ui::threads;
 
 /// Click the gutter "+" next to new-side `line` of `path` and type `body`.
 fn start_comment(review: &mut Review, path: &str, line: u32, body: &str) {
@@ -46,6 +47,36 @@ fn commenting_on_a_line_posts_it_and_shows_the_thread() {
     assert_eq!(d["anchor"]["new_line"], 6);
     assert_eq!(d["notes"][0]["body"], "Why 20?");
     assert_eq!(d["notes"][0]["pending"], false);
+}
+
+#[test]
+fn the_comment_box_stays_until_the_comment_shows() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    start_comment(&mut review, "src/lib.rs", 6, "Why 20?");
+    // As a click on "Add comment now" does, without running what it starts.
+    let view = review.view();
+    review
+        .cx
+        .update(|window, cx| view.update(cx, |v, cx| threads::submit(v, false, window, cx)));
+    assert!(
+        review.read_view(|v| v.composer.as_ref().is_some_and(|c| c.submitting.is_some())),
+        "the box shows it is being sent"
+    );
+    // Step through the post and the refresh after it: the box never goes before the comment
+    // is there to take its place.
+    let executor = review.cx.executor();
+    while executor.tick() {
+        let shown = review.read(|app| app.discussions().len());
+        let open = review.read_view(|v| v.composer.is_some());
+        assert!(
+            open || shown == 1,
+            "the comment box went before the comment showed"
+        );
+    }
+    review.settle();
+    assert!(review.read_view(|v| v.composer.is_none()));
+    assert_eq!(thread_rows(&review), 1);
 }
 
 #[test]

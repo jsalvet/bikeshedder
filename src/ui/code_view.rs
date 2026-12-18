@@ -2093,6 +2093,14 @@ impl CodeView {
 
     /// Cancel the comment box: its row shrinks back to what it was, then the box goes.
     pub fn cancel_composer(&mut self, cx: &mut Context<Self>) {
+        // Being sent: it goes once the result is on screen.
+        if self
+            .composer
+            .as_ref()
+            .is_some_and(|c| c.submitting.is_some())
+        {
+            return;
+        }
         let Some((key, before)) = self.composer_from.take() else {
             return self.close_composer(cx);
         };

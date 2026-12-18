@@ -99,6 +99,15 @@ pub enum LoadState {
     Ready,
 }
 
+/// A forge action on one thread or note that hasn't landed on screen yet.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PendingOp {
+    /// Deleting the note with this id.
+    Delete(String),
+    /// Resolving or reopening the thread with this id.
+    Resolve(String),
+}
+
 pub struct ReviewApp {
     pub target: Target,
     pub forge: Arc<dyn Forge>,
@@ -178,6 +187,12 @@ pub struct ReviewApp {
     next_source: u64,
     focus: FocusHandle,
     refreshing: bool,
+    /// Bumped as each full refresh starts; a refresh older than the last one applied is dropped.
+    refresh_seq: u64,
+    applied_refresh_seq: u64,
+    /// Threads and notes with a forge action in flight (see [`PendingOp`]), shown with a spinner
+    /// until the refresh after it lands.
+    pub pending_ops: HashSet<PendingOp>,
     /// Wakes the polling loop early (the window became active).
     poll_wake: Option<futures::channel::mpsc::UnboundedSender<()>>,
     /// The forge's cheap fingerprint as of the last check (see `Forge::change_marker`).
@@ -308,6 +323,9 @@ impl ReviewApp {
             next_source: 1,
             focus,
             refreshing: false,
+            refresh_seq: 0,
+            applied_refresh_seq: 0,
+            pending_ops: HashSet::new(),
             poll_wake: None,
             change_marker: None,
             last_full_refresh: None,
@@ -871,10 +889,26 @@ impl ReviewApp {
     /// Re-fetch discussions and MR state. `user` refreshes (⌘R, after the user's own
     /// actions) show a toast on failure.
     pub fn refresh(&mut self, user: bool, cx: &mut Context<Self>) {
-        if self.refreshing || !matches!(self.state, LoadState::Ready) {
+        if self.refreshing {
             return;
         }
+        self.refresh_then(user, |_, _| {}, cx);
+    }
+
+    /// Start a refresh even if one is in flight, and run `then` once it has landed (or failed):
+    /// what the user just did is on screen by then.
+    fn refresh_then(
+        &mut self,
+        user: bool,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.state, LoadState::Ready) {
+            return then(self, cx);
+        }
         self.refreshing = true;
+        self.refresh_seq += 1;
+        let seq = self.refresh_seq;
         self.last_full_refresh = Some(cx.background_executor().now());
         let forge = self.forge.clone();
         let viewed_seq = self.viewed_seq;
@@ -889,9 +923,15 @@ impl ReviewApp {
                 })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.refreshing = false;
+                if seq == app.refresh_seq {
+                    app.refreshing = false;
+                }
                 match res {
+                    // A refresh that started before one already applied may lack what that one
+                    // shows (a comment just posted): drop it.
+                    Ok(_) if seq < app.applied_refresh_seq => {}
                     Ok((snap, marker)) => {
+                        app.applied_refresh_seq = seq;
                         app.change_marker = marker.or(app.change_marker.take());
                         app.apply_snapshot(snap, viewed_seq, cx);
                         app.synced(cx);
@@ -903,6 +943,7 @@ impl ReviewApp {
                         app.sync_failed(&e, cx);
                     }
                 }
+                then(app, cx);
             });
         });
         self._tasks.push(task);
@@ -2192,12 +2233,26 @@ impl ReviewApp {
         })
     }
 
-    /// Run a forge action in the background, then refresh. `done` runs on success.
+    /// Run a forge action in the background, then refresh. `done` runs on success, once the
+    /// refresh has landed, so whatever showed the action in progress can give way to its result
+    /// without a gap.
     pub fn forge_action(
         &mut self,
         label: &str,
         action: impl FnOnce(&dyn Forge) -> anyhow::Result<()> + Send + 'static,
         done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.forge_action_or(label, action, done, |_, _| {}, cx);
+    }
+
+    /// [`Self::forge_action`], with `failed` run if the action fails.
+    pub fn forge_action_or(
+        &mut self,
+        label: &str,
+        action: impl FnOnce(&dyn Forge) -> anyhow::Result<()> + Send + 'static,
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         self.busy = Some(label.to_string().into());
@@ -2209,14 +2264,21 @@ impl ReviewApp {
                 .spawn(async move { action(forge.as_ref()) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.busy = None;
                 match res {
-                    Ok(()) => {
-                        done(app, cx);
-                        app.refreshing = false;
-                        app.refresh(true, cx);
+                    Ok(()) => app.refresh_then(
+                        true,
+                        move |app, cx| {
+                            app.busy = None;
+                            done(app, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                    Err(e) => {
+                        app.busy = None;
+                        app.notify_error(&format!("{e:#}"), cx);
+                        failed(app, cx);
                     }
-                    Err(e) => app.notify_error(&format!("{e:#}"), cx),
                 }
                 cx.notify();
             });
@@ -2224,10 +2286,39 @@ impl ReviewApp {
         self._tasks.push(task);
     }
 
+    /// Run a forge action on one thread or note, marked as pending until it's done or failed.
+    fn pending_action(
+        &mut self,
+        op: PendingOp,
+        label: &str,
+        action: impl FnOnce(&dyn Forge) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pending_ops.insert(op.clone()) {
+            return;
+        }
+        let op2 = op.clone();
+        self.rebuild_views(cx);
+        self.forge_action_or(
+            label,
+            action,
+            move |app, cx| {
+                app.pending_ops.remove(&op);
+                app.rebuild_views(cx);
+            },
+            move |app, cx| {
+                app.pending_ops.remove(&op2);
+                app.rebuild_views(cx);
+            },
+            cx,
+        );
+    }
+
     pub fn post_comment(
         &mut self,
         c: NewComment,
         done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let label = if c.draft {
@@ -2235,7 +2326,7 @@ impl ReviewApp {
         } else {
             "Posting comment…"
         };
-        self.forge_action(label, move |f| f.post_comment(&c), done, cx);
+        self.forge_action_or(label, move |f| f.post_comment(&c), done, failed, cx);
     }
 
     pub fn edit_note(
@@ -2244,24 +2335,36 @@ impl ReviewApp {
         n: Note,
         body: String,
         done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.forge_action("Saving…", move |f| f.edit_note(&d, &n, &body), done, cx);
+        self.forge_action_or(
+            "Saving…",
+            move |f| f.edit_note(&d, &n, &body),
+            done,
+            failed,
+            cx,
+        );
     }
 
     pub fn delete_note(&mut self, d: Discussion, n: Note, cx: &mut Context<Self>) {
-        self.forge_action("Deleting…", move |f| f.delete_note(&d, &n), |_, _| {}, cx);
+        self.pending_action(
+            PendingOp::Delete(n.id.clone()),
+            "Deleting…",
+            move |f| f.delete_note(&d, &n),
+            cx,
+        );
     }
 
     pub fn set_resolved(&mut self, d: Discussion, resolved: bool, cx: &mut Context<Self>) {
-        self.forge_action(
+        self.pending_action(
+            PendingOp::Resolve(d.id.clone()),
             if resolved {
                 "Resolving…"
             } else {
                 "Reopening…"
             },
             move |f| f.set_resolved(&d, resolved),
-            |_, _| {},
             cx,
         );
     }

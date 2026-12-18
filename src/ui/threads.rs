@@ -1,6 +1,6 @@
 //! Comment threads, the comment composer and the MR overview, rendered inside a CodeView.
 
-use super::app::{ReviewApp, tag};
+use super::app::{PendingOp, ReviewApp, tag};
 use super::code_view::CodeView;
 use super::*;
 use crate::cli::ForgeKind;
@@ -11,7 +11,7 @@ use gpui::*;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::text::TextView;
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 
 #[derive(Clone, Debug)]
 pub enum ComposerTarget {
@@ -36,6 +36,9 @@ pub struct Composer {
     pub target: ComposerTarget,
     pub input: Entity<TextareaState>,
     pub preview: bool,
+    /// Set while the comment is being sent (to whether it was a draft): the box stays, with
+    /// a spinner, until the thread shows the result.
+    pub submitting: Option<bool>,
     _sub: Subscription,
 }
 
@@ -71,24 +74,49 @@ impl Composer {
             target,
             input,
             preview: false,
+            submitting: None,
             _sub: sub,
         }
     }
 }
 
 pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Context<CodeView>) {
-    let Some(c) = &view.composer else { return };
+    let Some(c) = &mut view.composer else { return };
+    if c.submitting.is_some() {
+        return;
+    }
     let body = c.input.read(cx).value().to_string();
     if body.trim().is_empty() {
         return;
     }
+    c.submitting = Some(draft);
+    cx.notify();
     let target = c.target.clone();
     let weak = cx.entity().downgrade();
     let app = view_app(view);
-    let done = move |_: &mut ReviewApp, cx: &mut Context<ReviewApp>| {
-        // Deferred: closing rebuilds the view, which reads the app.
+    let done = {
+        let weak = weak.clone();
+        move |_: &mut ReviewApp, cx: &mut Context<ReviewApp>| {
+            // Deferred: closing rebuilds the view, which reads the app.
+            cx.defer(move |cx| {
+                // Unless another box has replaced this one meanwhile.
+                let _ = weak.update(cx, |v, cx| {
+                    if v.composer.as_ref().is_some_and(|c| c.submitting.is_some()) {
+                        v.close_composer(cx);
+                    }
+                });
+            });
+        }
+    };
+    // The box stays as it was, ready to try again.
+    let failed = move |_: &mut ReviewApp, cx: &mut Context<ReviewApp>| {
         cx.defer(move |cx| {
-            let _ = weak.update(cx, |v, cx| v.close_composer(cx));
+            let _ = weak.update(cx, |v, cx| {
+                if let Some(c) = &mut v.composer {
+                    c.submitting = None;
+                }
+                cx.notify();
+            });
         });
     };
     let _ = window;
@@ -103,7 +131,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
         } => {
             let Some(anchor) = app.anchor_for(&path, old, new, start, direct) else {
                 app.notify_error("This line can't be commented on.", cx);
-                return;
+                return failed(app, cx);
             };
             app.post_comment(
                 NewComment {
@@ -113,6 +141,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
                     draft,
                 },
                 done,
+                failed,
                 cx,
             );
         }
@@ -124,6 +153,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
                 draft,
             },
             done,
+            failed,
             cx,
         ),
         ComposerTarget::General => app.post_comment(
@@ -134,6 +164,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
                 draft,
             },
             done,
+            failed,
             cx,
         ),
         ComposerTarget::Edit { disc, note } => {
@@ -142,7 +173,9 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
                 .as_ref()
                 .and_then(|d| d.notes.iter().find(|n| n.id == note).cloned());
             if let (Some(d), Some(n)) = (d, n) {
-                app.edit_note(d, n, body, done, cx);
+                app.edit_note(d, n, body, done, failed, cx);
+            } else {
+                failed(app, cx);
             }
         }
     });
@@ -165,6 +198,8 @@ pub fn render_composer(
         return div().into_any_element();
     };
     let preview = c.preview;
+    let submitting = c.submitting;
+    let busy = submitting.is_some();
     let is_edit = matches!(c.target, ComposerTarget::Edit { .. });
     let is_new_thread = matches!(c.target, ComposerTarget::NewThread { .. });
     let general = matches!(c.target, ComposerTarget::General);
@@ -200,7 +235,7 @@ pub fn render_composer(
             .into_any_element()
     } else {
         div()
-            .child(Textarea::new(&input).bordered(false))
+            .child(Textarea::new(&input).bordered(false).disabled(busy))
             .into_any_element()
     };
     let _ = window;
@@ -317,18 +352,23 @@ pub fn render_composer(
                     action_button("c-cancel", "Cancel")
                         .debug_selector(|| "comment-cancel".into())
                         .outline()
+                        .disabled(busy)
                         .on_click(cx.listener(|v, _, _, cx| v.cancel_composer(cx))),
                 )
                 .when(!is_edit, |d| {
                     d.child(
                         action_button("c-now", "Add comment now")
                             .debug_selector(|| "comment-now".into())
+                            .loading(submitting == Some(false))
+                            .disabled(submitting == Some(true))
                             .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
                     )
                     .child(
                         action_button("c-review", "Add to review")
                             .debug_selector(|| "comment-review".into())
                             .primary()
+                            .loading(submitting == Some(true))
+                            .disabled(submitting == Some(false))
                             .on_click(cx.listener(|v, _, window, cx| submit(v, true, window, cx))),
                     )
                 })
@@ -337,6 +377,7 @@ pub fn render_composer(
                         action_button("c-save", "Save")
                             .debug_selector(|| "comment-save".into())
                             .primary()
+                            .loading(busy)
                             .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
                     )
                 }),
@@ -515,9 +556,14 @@ pub fn render_thread(
     let Some(app) = view.app_handle().upgrade() else {
         return div().into_any_element();
     };
-    let (disc, me, kind) = {
+    let (disc, me, kind, pending_ops) = {
         let a = app.read(cx);
-        (a.discussion(id).cloned(), a.me().cloned(), a.target.kind)
+        (
+            a.discussion(id).cloned(),
+            a.me().cloned(),
+            a.target.kind,
+            a.pending_ops.clone(),
+        )
     };
     let Some(disc) = disc else {
         return div().into_any_element();
@@ -630,6 +676,7 @@ pub fn render_thread(
             continue;
         }
         let mine = note.author.username == me.username;
+        let deleting = pending_ops.contains(&PendingOp::Delete(note.id.clone()));
         let avatar = app.read(cx).avatar(&note.author, 18.);
         let header = h_flex()
             .gap_2()
@@ -661,6 +708,7 @@ pub fn render_thread(
                             move || format!("edit:{id}")
                         })
                         .outline()
+                        .disabled(deleting)
                         .on_click(cx.listener(move |v, _, window, cx| {
                             v.open_edit(d1.clone(), n1.clone(), body.clone(), window, cx)
                         })),
@@ -668,6 +716,7 @@ pub fn render_thread(
                 .child(
                     inline_button(SharedString::from(format!("del-{}", note.id)), "Delete")
                         .outline()
+                        .loading(deleting)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let (d, n) = (d2.clone(), n2.clone());
                             let _ = v
@@ -690,7 +739,8 @@ pub fn render_thread(
                 .border_color(p.border.opacity(0.6))
                 .when(note.pending, |d| d.bg(p.pending.opacity(0.06)))
                 .child(header)
-                .child(body),
+                // On its way out: faded until the refresh drops it.
+                .child(div().when(deleting, |d| d.opacity(0.5)).child(body)),
         );
     }
 
@@ -722,6 +772,7 @@ pub fn render_thread(
                 })
                 .when(disc.resolvable && !disc.draft_only, |d| {
                     let resolved = disc.resolved;
+                    let resolving = pending_ops.contains(&PendingOp::Resolve(id.to_string()));
                     d.child(
                         action_button(
                             SharedString::from(format!("resolve-{id}")),
@@ -736,6 +787,7 @@ pub fn render_thread(
                             move || format!("resolve:{id}")
                         })
                         .outline()
+                        .loading(resolving)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let d = d_res.clone();
                             let _ = v
