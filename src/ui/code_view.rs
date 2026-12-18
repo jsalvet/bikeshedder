@@ -7,7 +7,7 @@ use super::*;
 use crate::classify::{self, Category, Reason};
 use crate::diff_model::LineKind;
 use crate::forge::Discussion;
-use crate::search::{SearchOptions, find_in_text};
+use crate::search::{SearchOptions, TextFinder};
 use crate::session::{ChangedFile, TextFile};
 use crate::words::Changed;
 use gpui::prelude::FluentBuilder as _;
@@ -2324,10 +2324,10 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let opts = SearchOptions::default();
+        let finder = TextFinder::new(&query, &SearchOptions::default());
         for (i, row) in self.rows.iter().enumerate() {
             if let Row::Line(l) = row {
-                for r in find_in_text(l.text.as_str(), &query, &opts) {
+                for r in finder.find(l.text.as_str()) {
                     find.matches.push((i, r.clone()));
                     self.match_index.entry(i).or_default().push(r);
                 }
@@ -2538,6 +2538,7 @@ impl CodeView {
                     } else {
                         p.search
                     }),
+                    color: Some(p.search_fg),
                     ..Default::default()
                 }
             };
@@ -2566,7 +2567,21 @@ impl CodeView {
                 background_color: Some(p.selection),
                 ..Default::default()
             };
-            highlights = layer(highlights, vec![(r, style)]);
+            highlights = layer(highlights, vec![(r.clone(), style)]);
+            // A find match's dark text would be lost on the selection: give it the usual colour.
+            if let Some(ms) = self.match_index.get(&ix) {
+                let fg = HighlightStyle {
+                    color: Some(p.fg),
+                    ..Default::default()
+                };
+                let over = ms
+                    .iter()
+                    .map(|m| m.start.max(r.start)..m.end.min(r.end))
+                    .filter(|m| !m.is_empty())
+                    .map(|m| (m, fg))
+                    .collect();
+                highlights = layer(highlights, over);
+            }
         }
         // The line break is selected too: a space past the end shows it, even on an empty line.
         let len = text.len();

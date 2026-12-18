@@ -99,8 +99,11 @@ pub struct Palette {
     pub track: Hsla,
     pub track_selected: Hsla,
     pub highlight: Hsla,
+    /// Behind find matches, opaque so a diff row's tint can't muddy them; `search_fg` is the
+    /// text on them, dark in both themes.
     pub search: Hsla,
     pub search_current: Hsla,
+    pub search_fg: Hsla,
     /// Behind text the reader selected.
     pub selection: Hsla,
     pub panel: Hsla,
@@ -172,12 +175,13 @@ pub fn palette(cx: &App) -> Palette {
             gpui::hsla(40. / 360., 0.20, 0.25, 0.09)
         },
         search: if dark {
-            gpui::hsla(45. / 360., 0.9, 0.5, 0.35)
+            gpui::hsla(45. / 360., 0.80, 0.62, 1.)
         } else {
-            gpui::hsla(45. / 360., 1.0, 0.5, 0.35)
+            gpui::hsla(48. / 360., 1.0, 0.66, 1.)
         },
+        search_fg: gpui::hsla(30. / 360., 0.2, 0.08, 1.),
         selection: t.selection,
-        search_current: gpui::hsla(25. / 360., 1.0, 0.55, 0.75),
+        search_current: gpui::hsla(25. / 360., 1.0, 0.58, 1.),
         panel: t.sidebar,
         // Nearly opaque: the blur strips the system tint, so a bright window behind would
         // otherwise wash the sidebar out. This keeps it close to Claude's warm gray.

@@ -471,6 +471,7 @@ impl Panel {
                             r.start - lead..r.end - lead,
                             HighlightStyle {
                                 background_color: Some(p.search),
+                                color: Some(p.search_fg),
                                 ..Default::default()
                             },
                         )
