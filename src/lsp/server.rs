@@ -39,7 +39,14 @@ pub struct Program {
 }
 
 impl Program {
-    const DEFAULT: Program = Program { name: "", exe: "", args: &[], version: None, accepts: |_| true, places: Vec::new };
+    const DEFAULT: Program = Program {
+        name: "",
+        exe: "",
+        args: &[],
+        version: None,
+        accepts: |_| true,
+        places: Vec::new,
+    };
 }
 
 /// A language's server, and what sets it apart from the others.
@@ -102,10 +109,22 @@ pub static SERVERS: &[Server] = &[
         language: "Rust",
         extensions: &["rs"],
         language_id: |_| "rust",
-        programs: &[Program { name: "rust-analyzer", exe: "rust-analyzer", version: Some(&["--version"]), places: rust_analyzers, ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "rust-analyzer",
+            exe: "rust-analyzer",
+            version: Some(&["--version"]),
+            places: rust_analyzers,
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_RUST_ANALYZER",
         install: "rustup component add rust-analyzer",
-        folders: |p, _| if p.root.join("Cargo.toml").exists() { vec![p.root.clone()] } else { vec![] },
+        folders: |p, _| {
+            if p.root.join("Cargo.toml").exists() {
+                vec![p.root.clone()]
+            } else {
+                vec![]
+            }
+        },
         init_options: |_| {
             json!({
                 "cargo": { "buildScripts": { "enable": true } },
@@ -123,13 +142,25 @@ pub static SERVERS: &[Server] = &[
         language: "Go",
         extensions: &["go"],
         language_id: |_| "go",
-        programs: &[Program { name: "gopls", exe: "gopls", version: Some(&["version"]), places: gopls, ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "gopls",
+            exe: "gopls",
+            version: Some(&["version"]),
+            places: gopls,
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_GOPLS",
         needs: Some("go"),
         install: "go install golang.org/x/tools/gopls@latest",
         // gopls finds the module of a file it is asked about, but symbol search covers only
         // the folders it was opened on.
-        folders: |p, s| if p.has("go.work") { vec![p.root.clone()] } else { modules(p, s, "go.mod") },
+        folders: |p, s| {
+            if p.has("go.work") {
+                vec![p.root.clone()]
+            } else {
+                modules(p, s, "go.mod")
+            }
+        },
         // Symbol search covers the repository, not the standard library and dependencies.
         init_options: |_| json!({ "symbolScope": "workspace" }),
         ..Server::DEFAULT
@@ -146,8 +177,22 @@ pub static SERVERS: &[Server] = &[
         },
         // TypeScript is its own server from version 7.
         programs: &[
-            Program { name: "TypeScript", exe: "tsc", args: &["--lsp", "--stdio"], version: Some(&["--version"]), accepts: typescript_7, ..Program::DEFAULT },
-            Program { name: "TypeScript", exe: "tsgo", args: &["--lsp", "--stdio"], version: Some(&["--version"]), accepts: typescript_7, ..Program::DEFAULT },
+            Program {
+                name: "TypeScript",
+                exe: "tsc",
+                args: &["--lsp", "--stdio"],
+                version: Some(&["--version"]),
+                accepts: typescript_7,
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "TypeScript",
+                exe: "tsgo",
+                args: &["--lsp", "--stdio"],
+                version: Some(&["--version"]),
+                accepts: typescript_7,
+                ..Program::DEFAULT
+            },
         ],
         env: "BIKESHEDDER_TYPESCRIPT_LSP",
         install: "npm install -g typescript@latest",
@@ -164,10 +209,36 @@ pub static SERVERS: &[Server] = &[
         extensions: &["py", "pyi"],
         language_id: |_| "python",
         programs: &[
-            Program { name: "ty", exe: "ty", args: &["server"], version: Some(&["--version"]), places: local_bin_ty, ..Program::DEFAULT },
-            Program { name: "Pyrefly", exe: "pyrefly", args: &["lsp"], version: Some(&["--version"]), places: local_bin_pyrefly, ..Program::DEFAULT },
-            Program { name: "basedpyright", exe: "basedpyright-langserver", args: &["--stdio"], places: local_bin_basedpyright, ..Program::DEFAULT },
-            Program { name: "Pyright", exe: "pyright-langserver", args: &["--stdio"], places: local_bin_pyright, ..Program::DEFAULT },
+            Program {
+                name: "ty",
+                exe: "ty",
+                args: &["server"],
+                version: Some(&["--version"]),
+                places: local_bin_ty,
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "Pyrefly",
+                exe: "pyrefly",
+                args: &["lsp"],
+                version: Some(&["--version"]),
+                places: local_bin_pyrefly,
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "basedpyright",
+                exe: "basedpyright-langserver",
+                args: &["--stdio"],
+                places: local_bin_basedpyright,
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "Pyright",
+                exe: "pyright-langserver",
+                args: &["--stdio"],
+                places: local_bin_pyright,
+                ..Program::DEFAULT
+            },
         ],
         env: "BIKESHEDDER_PYTHON_LSP",
         install: "uv tool install ty",
@@ -183,10 +254,29 @@ pub static SERVERS: &[Server] = &[
         language: "C, C++, Objective-C",
         extensions: &["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm"],
         language_id: c_family,
-        programs: &[Program { name: "clangd", exe: "clangd", args: &["--background-index"], version: Some(&["--version"]), places: clangd, ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "clangd",
+            exe: "clangd",
+            args: &["--background-index"],
+            version: Some(&["--version"]),
+            places: clangd,
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_CLANGD",
-        install: if cfg!(windows) { "winget install LLVM.LLVM" } else { "brew install llvm" },
-        folders: |p, s| if p.server_for(Path::new("x.c")).is_some_and(|of| std::ptr::eq(of, s)) { whole_repository(p, s) } else { vec![] },
+        install: if cfg!(windows) {
+            "winget install LLVM.LLVM"
+        } else {
+            "brew install llvm"
+        },
+        folders: |p, s| {
+            if p.server_for(Path::new("x.c"))
+                .is_some_and(|of| std::ptr::eq(of, s))
+            {
+                whole_repository(p, s)
+            } else {
+                vec![]
+            }
+        },
         set_up: |p, c| {
             c.args(compile_commands::args(p)?);
             Ok(())
@@ -198,8 +288,19 @@ pub static SERVERS: &[Server] = &[
         key: "swift",
         language: "Swift",
         extensions: &["swift"],
-        language_id: |ext| if matches!(ext, "swift" | "") { "swift" } else { c_family(ext) },
-        programs: &[Program { name: "sourcekit-lsp", exe: "sourcekit-lsp", version: Some(&["--help"]), ..Program::DEFAULT }],
+        language_id: |ext| {
+            if matches!(ext, "swift" | "") {
+                "swift"
+            } else {
+                c_family(ext)
+            }
+        },
+        programs: &[Program {
+            name: "sourcekit-lsp",
+            exe: "sourcekit-lsp",
+            version: Some(&["--help"]),
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_SOURCEKIT_LSP",
         install: if cfg!(target_os = "macos") {
             "xcode-select --install"
@@ -216,11 +317,21 @@ pub static SERVERS: &[Server] = &[
         language: "C#",
         extensions: &["cs"],
         language_id: |_| "csharp",
-        programs: &[Program { name: "Roslyn", exe: "roslyn-language-server", args: &["--stdio", "--autoLoadProjects"], places: || home(".dotnet/tools/roslyn-language-server"), ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "Roslyn",
+            exe: "roslyn-language-server",
+            args: &["--stdio", "--autoLoadProjects"],
+            places: || home(".dotnet/tools/roslyn-language-server"),
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_CSHARP_LSP",
         needs: Some("dotnet"),
         install: "dotnet tool install --global roslyn-language-server --prerelease",
-        folders: |p, _| p.root_if(|name| name.ends_with(".sln") || name.ends_with(".slnx") || name.ends_with(".csproj")),
+        folders: |p, _| {
+            p.root_if(|name| {
+                name.ends_with(".sln") || name.ends_with(".slnx") || name.ends_with(".csproj")
+            })
+        },
         ..Server::DEFAULT
     },
     Server {
@@ -229,9 +340,19 @@ pub static SERVERS: &[Server] = &[
         extensions: &["java"],
         language_id: |_| "java",
         // The flag keeps Eclipse's project files out of the worktree.
-        programs: &[Program { name: "jdtls", exe: "jdtls", args: &["--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"], version: Some(&["--help"]), ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "jdtls",
+            exe: "jdtls",
+            args: &["--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"],
+            version: Some(&["--help"]),
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_JDTLS",
-        install: if cfg!(windows) { "https://github.com/eclipse-jdtls/eclipse.jdt.ls" } else { "brew install jdtls" },
+        install: if cfg!(windows) {
+            "https://github.com/eclipse-jdtls/eclipse.jdt.ls"
+        } else {
+            "brew install jdtls"
+        },
         folders: |p, _| p.root_if(is_jvm_build),
         init_options: |p| {
             json!({
@@ -252,12 +373,34 @@ pub static SERVERS: &[Server] = &[
         extensions: &["kt", "kts"],
         language_id: |_| "kotlin",
         programs: &[
-            Program { name: "Kotlin LSP", exe: "kotlin-lsp", args: &["--stdio"], version: Some(&["--version"]), ..Program::DEFAULT },
-            Program { name: "Kotlin LSP", exe: "intellij-server", args: &["--stdio"], version: Some(&["--version"]), ..Program::DEFAULT },
+            Program {
+                name: "Kotlin LSP",
+                exe: "kotlin-lsp",
+                args: &["--stdio"],
+                version: Some(&["--version"]),
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "Kotlin LSP",
+                exe: "intellij-server",
+                args: &["--stdio"],
+                version: Some(&["--version"]),
+                ..Program::DEFAULT
+            },
         ],
         env: "BIKESHEDDER_KOTLIN_LSP",
-        install: if cfg!(windows) { "https://github.com/Kotlin/kotlin-lsp" } else { "brew install JetBrains/utils/kotlin-lsp" },
-        folders: |p, _| if p.files.iter().any(|f| f.ends_with(".kt")) { p.root_if(is_jvm_build) } else { vec![] },
+        install: if cfg!(windows) {
+            "https://github.com/Kotlin/kotlin-lsp"
+        } else {
+            "brew install JetBrains/utils/kotlin-lsp"
+        },
+        folders: |p, _| {
+            if p.files.iter().any(|f| f.ends_with(".kt")) {
+                p.root_if(is_jvm_build)
+            } else {
+                vec![]
+            }
+        },
         ..Server::DEFAULT
     },
     Server {
@@ -265,7 +408,12 @@ pub static SERVERS: &[Server] = &[
         language: "Ruby",
         extensions: &["rb", "rake", "gemspec"],
         language_id: |_| "ruby",
-        programs: &[Program { name: "Ruby LSP", exe: "ruby-lsp", version: Some(&["--version"]), ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "Ruby LSP",
+            exe: "ruby-lsp",
+            version: Some(&["--version"]),
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_RUBY_LSP",
         install: "gem install ruby-lsp",
         set_up: |p, _| {
@@ -280,8 +428,19 @@ pub static SERVERS: &[Server] = &[
         extensions: &["php"],
         language_id: |_| "php",
         programs: &[
-            Program { name: "Intelephense", exe: "intelephense", args: &["--stdio"], ..Program::DEFAULT },
-            Program { name: "Phpactor", exe: "phpactor", args: &["language-server"], version: Some(&["--version"]), ..Program::DEFAULT },
+            Program {
+                name: "Intelephense",
+                exe: "intelephense",
+                args: &["--stdio"],
+                ..Program::DEFAULT
+            },
+            Program {
+                name: "Phpactor",
+                exe: "phpactor",
+                args: &["language-server"],
+                version: Some(&["--version"]),
+                ..Program::DEFAULT
+            },
         ],
         env: "BIKESHEDDER_PHP_LSP",
         install: "npm install -g intelephense",
@@ -296,9 +455,20 @@ pub static SERVERS: &[Server] = &[
         language: "Dart",
         extensions: &["dart"],
         language_id: |_| "dart",
-        programs: &[Program { name: "Dart", exe: "dart", args: &["language-server"], version: Some(&["--version"]), places: || home("flutter/bin/dart"), ..Program::DEFAULT }],
+        programs: &[Program {
+            name: "Dart",
+            exe: "dart",
+            args: &["language-server"],
+            version: Some(&["--version"]),
+            places: || home("flutter/bin/dart"),
+            ..Program::DEFAULT
+        }],
         env: "BIKESHEDDER_DART",
-        install: if cfg!(windows) { "https://dart.dev/get-dart" } else { "brew install dart-sdk" },
+        install: if cfg!(windows) {
+            "https://dart.dev/get-dart"
+        } else {
+            "brew install dart-sdk"
+        },
         folders: |p, s| modules(p, s, "pubspec.yaml"),
         // Without this, it can't tell where any package is, the project's own included.
         prepare: Some((&["pub", "get"], ".dart_tool/package_config.json")),
@@ -316,7 +486,10 @@ fn c_family(ext: &str) -> &'static str {
 }
 
 fn extension(path: &str) -> &str {
-    Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("")
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
 }
 
 impl Project {
@@ -326,8 +499,15 @@ impl Project {
 
     /// The whole worktree, if it has a file with such a name.
     fn root_if(&self, name: impl Fn(&str) -> bool) -> Vec<PathBuf> {
-        let found = self.files.iter().any(|f| name(f.rsplit('/').next().unwrap_or(f)));
-        if found { vec![self.root.clone()] } else { vec![] }
+        let found = self
+            .files
+            .iter()
+            .any(|f| name(f.rsplit('/').next().unwrap_or(f)));
+        if found {
+            vec![self.root.clone()]
+        } else {
+            vec![]
+        }
     }
 }
 
@@ -338,7 +518,11 @@ impl Project {
         let server = Server::for_path(path)?;
         let swift = Server::for_path(Path::new("x.swift"))?;
         let is_c = server.extensions.contains(&"c");
-        if is_c && !swift.folders(self).is_empty() && !compile_commands::exist(self) { Some(swift) } else { Some(server) }
+        if is_c && !swift.folders(self).is_empty() && !compile_commands::exist(self) {
+            Some(swift)
+        } else {
+            Some(server)
+        }
     }
 }
 
@@ -363,7 +547,9 @@ impl Server {
 
     /// The program its environment variable names, which goes before the settings.
     pub fn env_path(&self) -> Option<PathBuf> {
-        std::env::var_os(self.env).filter(|p| !p.is_empty()).map(PathBuf::from)
+        std::env::var_os(self.env)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
     }
 
     /// The command that installs it, or the address that says how.
@@ -390,7 +576,11 @@ impl Server {
 
     /// Whether the change touches its language.
     pub fn is_touched(&self, project: &Project) -> bool {
-        project.changed.iter().any(|f| project.server_for(Path::new(f)).is_some_and(|s| std::ptr::eq(s, self)))
+        project.changed.iter().any(|f| {
+            project
+                .server_for(Path::new(f))
+                .is_some_and(|s| std::ptr::eq(s, self))
+        })
     }
 
     pub fn folders(&self, project: &Project) -> Vec<PathBuf> {
@@ -405,9 +595,33 @@ impl Server {
             return vec![];
         }
         let here: HashSet<&str> = project.files.iter().map(String::as_str).collect();
-        let mut open: Vec<&str> = project.changed.iter().map(String::as_str).filter(|f| self.serves(f) && here.contains(f)).take(CHANGED).collect();
-        let is_project = |f: &str| matches!(f.rsplit('/').next(), Some("tsconfig.json" | "jsconfig.json" | "package.json" | "pyproject.toml" | "setup.py" | "CMakeLists.txt"));
-        let mut folders: Vec<&str> = project.files.iter().filter(|f| is_project(f)).map(|f| f.rsplit_once('/').map_or("", |(d, _)| d)).filter(|d| !is_ignored(d)).collect();
+        let mut open: Vec<&str> = project
+            .changed
+            .iter()
+            .map(String::as_str)
+            .filter(|f| self.serves(f) && here.contains(f))
+            .take(CHANGED)
+            .collect();
+        let is_project = |f: &str| {
+            matches!(
+                f.rsplit('/').next(),
+                Some(
+                    "tsconfig.json"
+                        | "jsconfig.json"
+                        | "package.json"
+                        | "pyproject.toml"
+                        | "setup.py"
+                        | "CMakeLists.txt"
+                )
+            )
+        };
+        let mut folders: Vec<&str> = project
+            .files
+            .iter()
+            .filter(|f| is_project(f))
+            .map(|f| f.rsplit_once('/').map_or("", |(d, _)| d))
+            .filter(|d| !is_ignored(d))
+            .collect();
         folders.push("");
         folders.sort_by_key(|d| (d.matches('/').count(), *d));
         folders.dedup();
@@ -426,7 +640,9 @@ impl Server {
     pub(super) fn find(&self, project: &Project) -> Result<(PathBuf, &'static Program), String> {
         let root = &project.root;
         let runs = |path: &PathBuf, program: &Program| {
-            let Some(args) = program.version else { return path.is_file() };
+            let Some(args) = program.version else {
+                return path.is_file();
+            };
             path.is_file()
                 && Command::new(path)
                     .args(args)
@@ -434,18 +650,34 @@ impl Server {
                     .stdin(Stdio::null())
                     .stderr(Stdio::null())
                     .output()
-                    .is_ok_and(|o| o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout)))
+                    .is_ok_and(|o| {
+                        o.status.success() && (program.accepts)(&String::from_utf8_lossy(&o.stdout))
+                    })
         };
-        let from_env = self.env_path().map(|path| (path, format!(", set by {}", self.env)));
-        if let Some((path, source)) = from_env.or_else(|| Some((project.programs.get(self.key)?.clone(), SET_IN_SETTINGS.to_string()))) {
+        let from_env = self
+            .env_path()
+            .map(|path| (path, format!(", set by {}", self.env)));
+        if let Some((path, source)) = from_env.or_else(|| {
+            Some((
+                project.programs.get(self.key)?.clone(),
+                SET_IN_SETTINGS.to_string(),
+            ))
+        }) {
             let path = executable(&path).unwrap_or(path);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let program = self.programs.iter().find(|p| name.starts_with(p.exe)).unwrap_or(&self.programs[0]);
+            let program = self
+                .programs
+                .iter()
+                .find(|p| name.starts_with(p.exe))
+                .unwrap_or(&self.programs[0]);
             let shown = crate::config::shorten(&path);
             return if runs(&path, program) {
                 Ok((path, program))
             } else if path.is_file() {
-                Err(format!("{shown} does not work as a language server for {}{source}", self.language))
+                Err(format!(
+                    "{shown} does not work as a language server for {}{source}",
+                    self.language
+                ))
             } else if path.is_absolute() {
                 Err(format!("there is no program at {shown}{source}"))
             } else {
@@ -453,21 +685,44 @@ impl Server {
             };
         }
         let found = self.programs.iter().find_map(|program| {
-            let path = on_path(program.exe).chain((program.places)().iter().filter_map(|p| executable(p))).find(|path| runs(path, program))?;
+            let path = on_path(program.exe)
+                .chain((program.places)().iter().filter_map(|p| executable(p)))
+                .find(|path| runs(path, program))?;
             Some((path, program))
         });
-        let found = found.ok_or_else(|| format!("not installed — {} `{}`", if self.install_is_address() { "see" } else { "run" }, self.install))?;
+        let found = found.ok_or_else(|| {
+            format!(
+                "not installed — {} `{}`",
+                if self.install_is_address() {
+                    "see"
+                } else {
+                    "run"
+                },
+                self.install
+            )
+        })?;
         match self.needs {
-            Some(program) if on_path(program).next().is_none() => Err(format!("needs `{program}`, which is not on PATH")),
+            Some(program) if on_path(program).next().is_none() => {
+                Err(format!("needs `{program}`, which is not on PATH"))
+            }
             _ => Ok(found),
         }
     }
 
     /// The program that would serve, with what to call it, or why there is none. Looks from the
     /// user's own clone: the worktree's version manager files may be a stranger's.
-    pub fn look(&self, clone: &Path, path: Option<PathBuf>) -> Result<(PathBuf, &'static str), String> {
+    pub fn look(
+        &self,
+        clone: &Path,
+        path: Option<PathBuf>,
+    ) -> Result<(PathBuf, &'static str), String> {
         let programs = path.map(|p| (self.key, p)).into_iter().collect();
-        let (path, program) = self.find(&Project { root: clone.into(), main: clone.into(), programs, ..Default::default() })?;
+        let (path, program) = self.find(&Project {
+            root: clone.into(),
+            main: clone.into(),
+            programs,
+            ..Default::default()
+        })?;
         Ok((path, program.name))
     }
 
@@ -507,7 +762,13 @@ impl Server {
 
 /// Every `name` on PATH, in order.
 pub(super) fn on_path(name: &str) -> impl Iterator<Item = PathBuf> + use<> {
-    let paths: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).filter_map(|d| executable(&d.join(name))).collect()).unwrap_or_default();
+    let paths: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .filter_map(|d| executable(&d.join(name)))
+                .collect()
+        })
+        .unwrap_or_default();
     paths.into_iter()
 }
 
@@ -515,7 +776,11 @@ pub(super) fn on_path(name: &str) -> impl Iterator<Item = PathBuf> + use<> {
 /// script without one next to the `.cmd` that works.
 fn executable(path: &Path) -> Option<PathBuf> {
     const EXTENSIONS: [&str; 3] = ["exe", "cmd", "bat"];
-    if !cfg!(windows) || path.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
+    if !cfg!(windows)
+        || path
+            .extension()
+            .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    {
         return path.is_file().then(|| path.to_path_buf());
     }
     let with = |extension: &str| {
@@ -534,9 +799,15 @@ fn home(path: &str) -> Vec<PathBuf> {
 /// Homebrew and LLVM's installer for Windows keep it off PATH.
 fn clangd() -> Vec<PathBuf> {
     if cfg!(windows) {
-        return std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join("LLVM/bin/clangd")).into_iter().collect();
+        return std::env::var_os("ProgramFiles")
+            .map(|p| Path::new(&p).join("LLVM/bin/clangd"))
+            .into_iter()
+            .collect();
     }
-    ["/opt/homebrew/opt", "/usr/local/opt"].iter().map(|d| Path::new(d).join("llvm/bin/clangd")).collect()
+    ["/opt/homebrew/opt", "/usr/local/opt"]
+        .iter()
+        .map(|d| Path::new(d).join("llvm/bin/clangd"))
+        .collect()
 }
 
 // `uv tool` and `pipx` install here.
@@ -555,7 +826,13 @@ fn local_bin_pyright() -> Vec<PathBuf> {
 
 /// Files in `dir`, newest name first.
 fn files_in(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
     found.sort();
     found.reverse();
     found
@@ -563,24 +840,45 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 
 /// The copies of a server that Zed downloaded.
 fn zed(name: &str) -> Vec<PathBuf> {
-    let languages = if cfg!(windows) { dirs::data_local_dir().map(|d| d.join("Zed/languages")).into_iter().collect() } else { home("Library/Application Support/Zed/languages") };
-    languages.iter().flat_map(|z| files_in(&z.join(name))).collect()
+    let languages = if cfg!(windows) {
+        dirs::data_local_dir()
+            .map(|d| d.join("Zed/languages"))
+            .into_iter()
+            .collect()
+    } else {
+        home("Library/Application Support/Zed/languages")
+    };
+    languages
+        .iter()
+        .flat_map(|z| files_in(&z.join(name)))
+        .collect()
 }
 
 /// The rustup component, then the copies bundled with VS Code / Cursor / Zed.
 fn rust_analyzers() -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = vec![];
-    if let Ok(out) = Command::new("rustup").args(["which", "rust-analyzer"]).output() {
+    if let Ok(out) = Command::new("rustup")
+        .args(["which", "rust-analyzer"])
+        .output()
+    {
         if out.status.success() {
             candidates.push(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
         }
     }
     if let Some(home) = dirs::home_dir() {
-        for ext_dir in [".vscode/extensions", ".cursor/extensions", ".vscode-insiders/extensions"] {
+        for ext_dir in [
+            ".vscode/extensions",
+            ".cursor/extensions",
+            ".vscode-insiders/extensions",
+        ] {
             if let Ok(rd) = std::fs::read_dir(home.join(ext_dir)) {
                 let mut found: Vec<PathBuf> = rd
                     .flatten()
-                    .filter(|e| e.file_name().to_string_lossy().starts_with("rust-lang.rust-analyzer-"))
+                    .filter(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .starts_with("rust-lang.rust-analyzer-")
+                    })
                     .map(|e| e.path().join("server").join("rust-analyzer"))
                     .collect();
                 found.sort();
@@ -599,7 +897,11 @@ fn gopls() -> Vec<PathBuf> {
         candidates.push(PathBuf::from(bin).join("gopls"));
     }
     if let Some(paths) = std::env::var_os("GOPATH") {
-        candidates.extend(std::env::split_paths(&paths).filter(|p| p.is_absolute()).map(|p| p.join("bin/gopls")));
+        candidates.extend(
+            std::env::split_paths(&paths)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("bin/gopls")),
+        );
     }
     candidates.extend(home("go/bin/gopls"));
     candidates.extend(zed("gopls"));
@@ -608,7 +910,10 @@ fn gopls() -> Vec<PathBuf> {
 
 /// `tsc --version` prints "Version 7.0.2".
 fn typescript_7(version: &str) -> bool {
-    let major = version.trim().strip_prefix("Version ").and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+    let major = version
+        .trim()
+        .strip_prefix("Version ")
+        .and_then(|v| v.split('.').next()?.parse::<u32>().ok());
     major.is_some_and(|m| m >= 7)
 }
 
@@ -622,12 +927,19 @@ fn whole_repository(p: &Project, s: &Server) -> Vec<PathBuf> {
 }
 
 fn is_jvm_build(name: &str) -> bool {
-    matches!(name, "pom.xml" | "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts")
+    matches!(
+        name,
+        "pom.xml" | "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts"
+    )
 }
 
 /// Dependencies and test data: projects there are not the repository's own.
 pub(super) fn is_ignored(dir: &str) -> bool {
-    dir.split('/').any(|s| matches!(s, "vendor" | "testdata" | "node_modules") || s.starts_with('_') && !s.starts_with("__") || s.starts_with('.'))
+    dir.split('/').any(|s| {
+        matches!(s, "vendor" | "testdata" | "node_modules")
+            || s.starts_with('_') && !s.starts_with("__")
+            || s.starts_with('.')
+    })
 }
 
 /// Whether `file` is somewhere in `dir` (relative; empty for the root).
@@ -637,14 +949,53 @@ fn is_within(file: &str, dir: &str) -> bool {
 
 /// Every folder with a `marker` file: first those the change touches, then the outermost.
 fn modules(p: &Project, s: &Server, marker: &str) -> Vec<PathBuf> {
-    let mut found: Vec<&str> =
-        p.files.iter().filter_map(|f| if f == marker { Some("") } else { f.strip_suffix(marker)?.strip_suffix('/') }).filter(|d| !is_ignored(d)).collect();
+    let mut found: Vec<&str> = p
+        .files
+        .iter()
+        .filter_map(|f| {
+            if f == marker {
+                Some("")
+            } else {
+                f.strip_suffix(marker)?.strip_suffix('/')
+            }
+        })
+        .filter(|d| !is_ignored(d))
+        .collect();
     // The innermost module around each changed file.
-    let touched: HashSet<&str> =
-        p.changed.iter().filter(|f| s.serves(f)).filter_map(|f| found.iter().filter(|m| is_within(f, m)).max_by_key(|m| m.len()).copied()).collect();
-    found.sort_by_key(|m| (!touched.contains(m), if m.is_empty() { 0 } else { m.split('/').count() }, *m));
+    let touched: HashSet<&str> = p
+        .changed
+        .iter()
+        .filter(|f| s.serves(f))
+        .filter_map(|f| {
+            found
+                .iter()
+                .filter(|m| is_within(f, m))
+                .max_by_key(|m| m.len())
+                .copied()
+        })
+        .collect();
+    found.sort_by_key(|m| {
+        (
+            !touched.contains(m),
+            if m.is_empty() {
+                0
+            } else {
+                m.split('/').count()
+            },
+            *m,
+        )
+    });
     found.truncate(MAX_MODULES);
-    found.into_iter().map(|m| if m.is_empty() { p.root.clone() } else { p.root.join(m) }).collect()
+    found
+        .into_iter()
+        .map(|m| {
+            if m.is_empty() {
+                p.root.clone()
+            } else {
+                p.root.join(m)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -659,14 +1010,33 @@ mod tests {
         std::fs::write(&text, "not a program").unwrap();
         let error = |path: &str| server.look(dir.path(), Some(path.into())).unwrap_err();
         assert_eq!(error("asd"), "“asd” is not a full path, set in Settings");
-        let nowhere = if cfg!(windows) { r"C:\nonexistent\kotlin-lsp" } else { "/nonexistent/kotlin-lsp" };
-        assert_eq!(error(nowhere), format!("there is no program at {nowhere}, set in Settings"));
-        assert_eq!(error(text.to_str().unwrap()), format!("{} does not work as a language server for Kotlin, set in Settings", crate::config::shorten(&text)));
+        let nowhere = if cfg!(windows) {
+            r"C:\nonexistent\kotlin-lsp"
+        } else {
+            "/nonexistent/kotlin-lsp"
+        };
+        assert_eq!(
+            error(nowhere),
+            format!("there is no program at {nowhere}, set in Settings")
+        );
+        assert_eq!(
+            error(text.to_str().unwrap()),
+            format!(
+                "{} does not work as a language server for Kotlin, set in Settings",
+                crate::config::shorten(&text)
+            )
+        );
     }
 
     fn project(files: &[&str], changed: &[&str]) -> Project {
         let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        Project { root: "/r".into(), main: "/main".into(), files: Arc::new(own(files)), changed: own(changed), ..Default::default() }
+        Project {
+            root: "/r".into(),
+            main: "/main".into(),
+            files: Arc::new(own(files)),
+            changed: own(changed),
+            ..Default::default()
+        }
     }
 
     fn server(file: &str) -> &'static Server {
@@ -674,7 +1044,11 @@ mod tests {
     }
 
     fn folders(file: &str, files: &[&str], changed: &[&str]) -> Vec<String> {
-        server(file).folders(&project(files, changed)).into_iter().map(|p| crate::util::slashes(&p)).collect()
+        server(file)
+            .folders(&project(files, changed))
+            .into_iter()
+            .map(|p| crate::util::slashes(&p))
+            .collect()
     }
 
     #[test]
@@ -690,7 +1064,13 @@ mod tests {
         let mut seen = HashSet::new();
         for s in SERVERS {
             assert!(s.extensions.iter().all(|e| seen.insert(*e)), "{}", s.name());
-            assert!(!s.env.is_empty() && !s.install.is_empty() && !(s.language_id)(s.extensions[0]).is_empty(), "{}", s.name());
+            assert!(
+                !s.env.is_empty()
+                    && !s.install.is_empty()
+                    && !(s.language_id)(s.extensions[0]).is_empty(),
+                "{}",
+                s.name()
+            );
         }
     }
 
@@ -698,16 +1078,45 @@ mod tests {
     fn go_folders() {
         assert!(folders("a.go", &["main.go"], &[]).is_empty());
         assert_eq!(folders("a.go", &["go.mod", "main.go"], &[]), ["/r"]);
-        assert_eq!(folders("a.go", &["go.work", "a/go.mod", "b/go.mod"], &[]), ["/r"]);
+        assert_eq!(
+            folders("a.go", &["go.work", "a/go.mod", "b/go.mod"], &[]),
+            ["/r"]
+        );
         // Each module of a repository without a `go.work`, but not those the go command skips.
-        assert_eq!(folders("a.go", &["go.mod", "tools/go.mod", "vendor/x/go.mod", "a/testdata/m/go.mod"], &[]), ["/r", "/r/tools"]);
+        assert_eq!(
+            folders(
+                "a.go",
+                &[
+                    "go.mod",
+                    "tools/go.mod",
+                    "vendor/x/go.mod",
+                    "a/testdata/m/go.mod"
+                ],
+                &[]
+            ),
+            ["/r", "/r/tools"]
+        );
     }
 
     #[test]
     fn changed_modules_come_first() {
-        assert_eq!(folders("a.go", &["a/go.mod", "b/go.mod", "b/c/go.mod"], &["b/c/x.go", "a.txt"]), ["/r/b/c", "/r/a", "/r/b"]);
+        assert_eq!(
+            folders(
+                "a.go",
+                &["a/go.mod", "b/go.mod", "b/c/go.mod"],
+                &["b/c/x.go", "a.txt"]
+            ),
+            ["/r/b/c", "/r/a", "/r/b"]
+        );
         // `ab/` is not inside `a/`.
-        assert_eq!(folders("a.dart", &["a/pubspec.yaml", "ab/pubspec.yaml"], &["ab/x.dart"]), ["/r/ab", "/r/a"]);
+        assert_eq!(
+            folders(
+                "a.dart",
+                &["a/pubspec.yaml", "ab/pubspec.yaml"],
+                &["ab/x.dart"]
+            ),
+            ["/r/ab", "/r/a"]
+        );
         let many: Vec<String> = (0..40).map(|i| format!("m{i:02}/go.mod")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let found = folders("a.go", &many, &["m39/x.go"]);
@@ -718,28 +1127,72 @@ mod tests {
     fn other_folders() {
         assert_eq!(folders("a.py", &["svc/app/main.py"], &[]), ["/r"]);
         assert!(folders("a.py", &["README.md"], &[]).is_empty());
-        assert_eq!(folders("a.java", &["app/pom.xml", "app/A.java"], &[]), ["/r"]);
-        assert!(folders("a.java", &["A.java"], &[]).is_empty(), "no build to tell what is on the class path");
-        assert!(folders("a.kt", &["build.gradle.kts", "A.java"], &[]).is_empty(), "a Java project");
+        assert_eq!(
+            folders("a.java", &["app/pom.xml", "app/A.java"], &[]),
+            ["/r"]
+        );
+        assert!(
+            folders("a.java", &["A.java"], &[]).is_empty(),
+            "no build to tell what is on the class path"
+        );
+        assert!(
+            folders("a.kt", &["build.gradle.kts", "A.java"], &[]).is_empty(),
+            "a Java project"
+        );
         assert_eq!(folders("a.cs", &["src/X.csproj"], &[]), ["/r"]);
-        assert_eq!(folders("a.swift", &["kit/Package.swift", "App/App.swift"], &[]), ["/r/kit"]);
+        assert_eq!(
+            folders("a.swift", &["kit/Package.swift", "App/App.swift"], &[]),
+            ["/r/kit"]
+        );
     }
 
     #[test]
     fn objective_c_in_a_swift_package() {
-        let name = |files: &[&str]| project(files, &[]).server_for(Path::new("Sources/a.m")).map(|s| s.name());
-        assert_eq!(name(&["Package.swift", "Sources/a.m"]), Some("sourcekit-lsp"));
-        assert_eq!(name(&["Package.swift", "Sources/a.m", "compile_commands.json"]), Some("clangd"));
+        let name = |files: &[&str]| {
+            project(files, &[])
+                .server_for(Path::new("Sources/a.m"))
+                .map(|s| s.name())
+        };
+        assert_eq!(
+            name(&["Package.swift", "Sources/a.m"]),
+            Some("sourcekit-lsp")
+        );
+        assert_eq!(
+            name(&["Package.swift", "Sources/a.m", "compile_commands.json"]),
+            Some("clangd")
+        );
         assert_eq!(name(&["Sources/a.m"]), Some("clangd"));
     }
 
     #[test]
     fn files_that_load_projects() {
-        let files = ["package.json", "packages/a/tsconfig.json", "packages/a/one.ts", "packages/a/two.ts", "packages/b/tsconfig.json", "packages/b/b.ts", "node_modules/x/package.json", "node_modules/x/x.js"];
-        let primers = |changed: &[&str]| server("a.ts").primers(&project(&files, changed)).into_iter().map(|p| crate::util::slashes(&p)).collect::<Vec<_>>();
-        assert_eq!(primers(&["packages/a/two.ts", "gone.ts"]), ["/r/packages/a/two.ts", "/r/packages/b/b.ts"]);
+        let files = [
+            "package.json",
+            "packages/a/tsconfig.json",
+            "packages/a/one.ts",
+            "packages/a/two.ts",
+            "packages/b/tsconfig.json",
+            "packages/b/b.ts",
+            "node_modules/x/package.json",
+            "node_modules/x/x.js",
+        ];
+        let primers = |changed: &[&str]| {
+            server("a.ts")
+                .primers(&project(&files, changed))
+                .into_iter()
+                .map(|p| crate::util::slashes(&p))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            primers(&["packages/a/two.ts", "gone.ts"]),
+            ["/r/packages/a/two.ts", "/r/packages/b/b.ts"]
+        );
         assert_eq!(primers(&[]), ["/r/packages/a/one.ts", "/r/packages/b/b.ts"]);
-        assert!(server("a.go").primers(&project(&["go.mod", "a.go"], &["a.go"])).is_empty());
+        assert!(
+            server("a.go")
+                .primers(&project(&["go.mod", "a.go"], &["a.go"]))
+                .is_empty()
+        );
     }
 
     #[test]

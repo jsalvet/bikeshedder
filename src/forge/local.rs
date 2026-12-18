@@ -54,12 +54,26 @@ impl LocalForge {
     pub fn new(target: Target, repo: PathBuf, base: String, head: String) -> Self {
         let db_path = std::env::var("BIKESHEDDER_LOCAL_DB")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| crate::util::data_dir().join("local").join(format!("{}.json", crate::util::short_hash(&target.key()))));
-        Self { target, repo, base, head, db_path, lock: Mutex::new(()) }
+            .unwrap_or_else(|_| {
+                crate::util::data_dir()
+                    .join("local")
+                    .join(format!("{}.json", crate::util::short_hash(&target.key())))
+            });
+        Self {
+            target,
+            repo,
+            base,
+            head,
+            db_path,
+            lock: Mutex::new(()),
+        }
     }
 
     fn read(&self) -> Db {
-        std::fs::read(&self.db_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(&self.db_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     fn write(&self, db: &Db) -> Result<()> {
@@ -79,11 +93,15 @@ impl LocalForge {
     }
 
     fn user() -> String {
-        std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "me".into())
+        std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "me".into())
     }
 
     fn rev(&self, r: &str) -> Result<String> {
-        Ok(crate::git::git(&self.repo, &["rev-parse", r])?.trim().to_string())
+        Ok(crate::git::git(&self.repo, &["rev-parse", r])?
+            .trim()
+            .to_string())
     }
 }
 
@@ -102,9 +120,19 @@ impl Forge for LocalForge {
         let head = self.rev(&self.head)?;
         let base_tip = self.rev(&self.base)?;
         let base = crate::git::merge_base(&self.repo, &base_tip, &head)?;
-        let title = crate::git::git(&self.repo, &["log", "-1", "--format=%s", &head])?.trim().to_string();
-        let description = crate::git::git(&self.repo, &["log", "--format=- %s", &format!("{base}..{head}")])?;
-        let me = User { username: Self::user(), name: Self::user(), bot: false, ..Default::default() };
+        let title = crate::git::git(&self.repo, &["log", "-1", "--format=%s", &head])?
+            .trim()
+            .to_string();
+        let description = crate::git::git(
+            &self.repo,
+            &["log", "--format=- %s", &format!("{base}..{head}")],
+        )?;
+        let me = User {
+            username: Self::user(),
+            name: Self::user(),
+            bot: false,
+            ..Default::default()
+        };
         let db = self.read();
         let discussions = db
             .discussions
@@ -130,7 +158,12 @@ impl Forge for LocalForge {
                     .iter()
                     .map(|n| Note {
                         id: n.id.clone(),
-                        author: User { username: n.author.clone(), name: n.author.clone(), bot: n.author.ends_with("bot"), ..Default::default() },
+                        author: User {
+                            username: n.author.clone(),
+                            name: n.author.clone(),
+                            bot: n.author.ends_with("bot"),
+                            ..Default::default()
+                        },
                         body: n.body.clone(),
                         created_at: n.created_at,
                         system: false,
@@ -154,7 +187,11 @@ impl Forge for LocalForge {
                 base_sha: base,
                 start_sha: base_tip,
                 pipeline_status: None,
-                approved_by: if db.approved { vec![me.clone()] } else { vec![] },
+                approved_by: if db.approved {
+                    vec![me.clone()]
+                } else {
+                    vec![]
+                },
                 head_ref: head,
                 fork: false,
             },
@@ -173,9 +210,19 @@ impl Forge for LocalForge {
         let author = Self::user();
         self.update(|db| {
             db.next_id += 1;
-            let note = StoredNote { id: db.next_id.to_string(), author, body: c.body.clone(), created_at: Utc::now(), pending: c.draft };
+            let note = StoredNote {
+                id: db.next_id.to_string(),
+                author,
+                body: c.body.clone(),
+                created_at: Utc::now(),
+                pending: c.draft,
+            };
             if let Some(id) = &c.reply_to {
-                let d = db.discussions.iter_mut().find(|d| d.id == *id).ok_or_else(|| anyhow::anyhow!("no such thread"))?;
+                let d = db
+                    .discussions
+                    .iter_mut()
+                    .find(|d| d.id == *id)
+                    .ok_or_else(|| anyhow::anyhow!("no such thread"))?;
                 d.notes.push(note);
             } else {
                 db.discussions.push(StoredDiscussion {
@@ -197,7 +244,13 @@ impl Forge for LocalForge {
 
     fn edit_note(&self, d: &Discussion, n: &Note, body: &str) -> Result<()> {
         self.update(|db| {
-            if let Some(note) = db.discussions.iter_mut().filter(|x| x.id == d.id).flat_map(|x| x.notes.iter_mut()).find(|x| x.id == n.id) {
+            if let Some(note) = db
+                .discussions
+                .iter_mut()
+                .filter(|x| x.id == d.id)
+                .flat_map(|x| x.notes.iter_mut())
+                .find(|x| x.id == n.id)
+            {
                 note.body = body.to_string();
             }
             Ok(())
@@ -234,12 +287,22 @@ impl Forge for LocalForge {
             }
             if !summary.trim().is_empty() || outcome == ReviewOutcome::RequestChanges {
                 db.next_id += 1;
-                let prefix = if outcome == ReviewOutcome::RequestChanges { "**Requested changes.** " } else { "" };
+                let prefix = if outcome == ReviewOutcome::RequestChanges {
+                    "**Requested changes.** "
+                } else {
+                    ""
+                };
                 db.discussions.push(StoredDiscussion {
                     id: format!("d{}", db.next_id),
                     resolved: false,
                     anchor: None,
-                    notes: vec![StoredNote { id: db.next_id.to_string(), author, body: format!("{prefix}{summary}"), created_at: Utc::now(), pending: false }],
+                    notes: vec![StoredNote {
+                        id: db.next_id.to_string(),
+                        author,
+                        body: format!("{prefix}{summary}"),
+                        created_at: Utc::now(),
+                        pending: false,
+                    }],
                 });
             }
             Ok(())

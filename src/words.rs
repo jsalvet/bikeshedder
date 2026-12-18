@@ -38,7 +38,9 @@ const MAX_CELLS: usize = 250_000;
 /// The changed words of each line of a hunk.
 pub fn in_hunk(lines: &[DiffLine]) -> Vec<Changed> {
     let mut out = vec![None; lines.len()];
-    let run = |from: usize, kind: LineKind| from + lines[from..].iter().take_while(|l| l.kind == kind).count();
+    let run = |from: usize, kind: LineKind| {
+        from + lines[from..].iter().take_while(|l| l.kind == kind).count()
+    };
     let mut at = 0;
     while at < lines.len() {
         let mid = run(at, LineKind::Removed);
@@ -110,7 +112,10 @@ fn tokens(line: &str) -> Vec<Token<'_>> {
         c if c.is_whitespace() => Class::Space,
         c if c.is_ascii() && !c.is_ascii_alphanumeric() => Class::Single,
         // Chinese and Japanese don't put spaces between words.
-        '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}' => Class::Single,
+        '\u{3040}'..='\u{30ff}'
+        | '\u{3400}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{20000}'..='\u{3ffff}' => Class::Single,
         c if c.is_alphanumeric() => Class::Word,
         _ => Class::Wide,
     };
@@ -129,7 +134,11 @@ fn tokens(line: &str) -> Vec<Token<'_>> {
                     Class::Single if c.is_alphanumeric() => TokenKind::Word,
                     Class::Single | Class::Wide => TokenKind::Symbol,
                 };
-                out.push(Token { kind, start, text: &line[start..end] });
+                out.push(Token {
+                    kind,
+                    start,
+                    text: &line[start..end],
+                });
             }
         }
         last = class;
@@ -158,8 +167,16 @@ fn bags<'a>(lines: &[Vec<Token<'a>>], ids: &mut HashMap<&'a str, u32>) -> Vec<Ba
         .iter()
         .map(|line| {
             let words = line.iter().any(|t| t.kind == TokenKind::Word);
-            let kind = if words { TokenKind::Word } else { TokenKind::Symbol };
-            let mut ids: Vec<u32> = line.iter().filter(|t| t.kind == kind).map(&mut id).collect();
+            let kind = if words {
+                TokenKind::Word
+            } else {
+                TokenKind::Symbol
+            };
+            let mut ids: Vec<u32> = line
+                .iter()
+                .filter(|t| t.kind == kind)
+                .map(&mut id)
+                .collect();
             ids.sort_unstable();
             Bag { words, ids }
         })
@@ -190,7 +207,11 @@ fn pair_lines<'a>(old: &[Vec<Token<'a>>], new: &[Vec<Token<'a>>]) -> Vec<(usize,
     let (n, m) = (a.len(), b.len());
     let size = |lines: &[Bag]| lines.iter().map(|l| l.ids.len() + 1).sum::<usize>();
     if size(&a) * m + size(&b) * n > PAIRING_BUDGET {
-        return if n == m { (0..n).map(|i| (i, i)).collect() } else { vec![] };
+        return if n == m {
+            (0..n).map(|i| (i, i)).collect()
+        } else {
+            vec![]
+        };
     }
 
     // best[i][j]: the most that lines from old `i` and new `j` on can have in common.
@@ -224,9 +245,17 @@ fn pair_lines<'a>(old: &[Vec<Token<'a>>], new: &[Vec<Token<'a>>]) -> Vec<(usize,
 fn compare(old: &[Token], new: &[Token]) -> (Changed, Changed) {
     let same = |a: &Token, b: &Token| a.text == b.text;
     let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
-    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
     let (mut old_kept, mut new_kept) = (vec![true; old.len()], vec![true; new.len()]);
-    let (a, b) = (&old[prefix..old.len() - suffix], &new[prefix..new.len() - suffix]);
+    let (a, b) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
     let (n, m) = (a.len(), b.len());
     old_kept[prefix..prefix + n].fill(false);
     new_kept[prefix..prefix + m].fill(false);
@@ -237,7 +266,11 @@ fn compare(old: &[Token], new: &[Token]) -> (Changed, Changed) {
         for i in (0..n).rev() {
             for j in (0..m).rev() {
                 let skip = best[(i + 1) * width + j].max(best[i * width + j + 1]);
-                best[i * width + j] = if same(&a[i], &b[j]) { skip.max(a[i].weight() + best[(i + 1) * width + j + 1]) } else { skip };
+                best[i * width + j] = if same(&a[i], &b[j]) {
+                    skip.max(a[i].weight() + best[(i + 1) * width + j + 1])
+                } else {
+                    skip
+                };
             }
         }
         let (mut i, mut j) = (0, 0);
@@ -255,8 +288,16 @@ fn compare(old: &[Token], new: &[Token]) -> (Changed, Changed) {
     }
 
     let count = |line: &[Token], kind: TokenKind| line.iter().filter(|t| t.kind == kind).count();
-    let kind = if count(old, TokenKind::Word) + count(new, TokenKind::Word) > 0 { TokenKind::Word } else { TokenKind::Symbol };
-    let common = old.iter().zip(&old_kept).filter(|(t, kept)| **kept && t.kind == kind).count();
+    let kind = if count(old, TokenKind::Word) + count(new, TokenKind::Word) > 0 {
+        TokenKind::Word
+    } else {
+        TokenKind::Symbol
+    };
+    let common = old
+        .iter()
+        .zip(&old_kept)
+        .filter(|(t, kept)| **kept && t.kind == kind)
+        .count();
     if shared(common, count(old, kind), count(new, kind)) < MIN_SHARED {
         return (None, None);
     }
@@ -287,7 +328,15 @@ mod tests {
     use super::*;
 
     fn lines(kind: LineKind, texts: &[&str]) -> Vec<DiffLine> {
-        texts.iter().map(|t| DiffLine { kind, old_no: None, new_no: None, text: (*t).into() }).collect()
+        texts
+            .iter()
+            .map(|t| DiffLine {
+                kind,
+                old_no: None,
+                new_no: None,
+                text: (*t).into(),
+            })
+            .collect()
     }
 
     /// `text` with its changed words in brackets.
@@ -302,7 +351,9 @@ mod tests {
 
     fn block(old: &[&str], new: &[&str]) -> (Vec<String>, Vec<String>) {
         let (a, b) = between(&lines(LineKind::Removed, old), &lines(LineKind::Added, new));
-        let marked = |texts: &[&str], changed: &[Changed]| texts.iter().zip(changed).map(|(t, c)| mark(t, c)).collect();
+        let marked = |texts: &[&str], changed: &[Changed]| {
+            texts.iter().zip(changed).map(|(t, c)| mark(t, c)).collect()
+        };
         (marked(old, &a), marked(new, &b))
     }
 
@@ -315,9 +366,15 @@ mod tests {
 
     #[test]
     fn marks_the_words_that_changed() {
-        check("let client = Client::new(url, Duration::from_secs([30]), retries);", "let client = Client::new(url, Duration::from_secs([60]), retries);");
+        check(
+            "let client = Client::new(url, Duration::from_secs([30]), retries);",
+            "let client = Client::new(url, Duration::from_secs([60]), retries);",
+        );
         check("pub fn [two]() -> u32 {", "pub fn [three]() -> u32 {");
-        check("let name = user.[getUserName]();", "let name = user.[getUserId]();");
+        check(
+            "let name = user.[getUserName]();",
+            "let name = user.[getUserId]();",
+        );
         check("if a [&&] b {", "if a [||] b {");
     }
 
@@ -330,12 +387,18 @@ mod tests {
 
     #[test]
     fn neighbouring_changes_are_one_stretch() {
-        check("// keep the [old value] here for now", "// keep the [new one] here for now");
+        check(
+            "// keep the [old value] here for now",
+            "// keep the [new one] here for now",
+        );
     }
 
     #[test]
     fn rewritten_lines_stay_plain() {
-        check("let total = price * count;", "return self.cache.get(&key).cloned();");
+        check(
+            "let total = price * count;",
+            "return self.cache.get(&key).cloned();",
+        );
         check("foo(a);", "bar(b);");
         check("", "added");
     }
@@ -349,7 +412,10 @@ mod tests {
 
     #[test]
     fn ranges_fall_between_whole_characters() {
-        check("let s = \"žluťoučký [kůň]\";", "let s = \"žluťoučký [pes]\";");
+        check(
+            "let s = \"žluťoučký [kůň]\";",
+            "let s = \"žluťoučký [pes]\";",
+        );
         check("title: \"保存[中]\"", "title: \"保存[完]\"");
         check("say(\"hi [👩‍💻]\", now)", "say(\"hi [👩‍🚀]\", now)");
         check("a [cafe\u{301}] is open", "a [cafe] is open");
@@ -359,10 +425,26 @@ mod tests {
     fn lines_pair_with_the_ones_they_became() {
         let (old, new) = block(
             &["let width = size.width;", "let height = size.height;"],
-            &["// Leave room for the scrollbar.", "let width = size.width - BAR;", "let height = size.height;", "log(width);"],
+            &[
+                "// Leave room for the scrollbar.",
+                "let width = size.width - BAR;",
+                "let height = size.height;",
+                "log(width);",
+            ],
         );
-        assert_eq!(old, ["let width = size.width;", "let height = size.height;"]);
-        assert_eq!(new, ["// Leave room for the scrollbar.", "let width = size.width[ - BAR];", "let height = size.height;", "log(width);"]);
+        assert_eq!(
+            old,
+            ["let width = size.width;", "let height = size.height;"]
+        );
+        assert_eq!(
+            new,
+            [
+                "// Leave room for the scrollbar.",
+                "let width = size.width[ - BAR];",
+                "let height = size.height;",
+                "log(width);"
+            ]
+        );
     }
 
     #[test]
@@ -380,18 +462,41 @@ mod tests {
         hunk.extend(lines(LineKind::Added, &["a = 3"]));
         hunk.extend(lines(LineKind::Context, &["c = 1"]));
         hunk.extend(lines(LineKind::Removed, &["a = 4"]));
-        let marked: Vec<String> = hunk.iter().zip(in_hunk(&hunk)).map(|(l, c)| mark(&l.text, &c)).collect();
-        assert_eq!(marked, ["a = [1]", "a = [2]", "b = 1", "a = 3", "c = 1", "a = 4"]);
+        let marked: Vec<String> = hunk
+            .iter()
+            .zip(in_hunk(&hunk))
+            .map(|(l, c)| mark(&l.text, &c))
+            .collect();
+        assert_eq!(
+            marked,
+            ["a = [1]", "a = [2]", "b = 1", "a = 3", "c = 1", "a = 4"]
+        );
         assert!(in_hunk(&[]).is_empty());
     }
 
     #[test]
     fn huge_blocks_and_lines_stay_quick() {
         let start = std::time::Instant::now();
-        let many = |v: u32, n: u32| (0..n).map(|i| format!("\"key_{i}\": \"value {v}\",")).collect::<Vec<_>>();
-        let strs = |v: &[String]| v.iter().map(|s| DiffLine { kind: LineKind::Added, old_no: None, new_no: None, text: s.as_str().into() }).collect::<Vec<_>>();
+        let many = |v: u32, n: u32| {
+            (0..n)
+                .map(|i| format!("\"key_{i}\": \"value {v}\","))
+                .collect::<Vec<_>>()
+        };
+        let strs = |v: &[String]| {
+            v.iter()
+                .map(|s| DiffLine {
+                    kind: LineKind::Added,
+                    old_no: None,
+                    new_no: None,
+                    text: s.as_str().into(),
+                })
+                .collect::<Vec<_>>()
+        };
         let (old, _) = between(&strs(&many(1, 5000)), &strs(&many(2, 5000)));
-        assert!(old.iter().all(Option::is_some), "as many lines on both sides: paired in order");
+        assert!(
+            old.iter().all(Option::is_some),
+            "as many lines on both sides: paired in order"
+        );
         let (old, _) = between(&strs(&many(1, 5000)), &strs(&many(2, 5001)));
         assert!(old.iter().all(Option::is_none));
         // One long line with an edit at each end.

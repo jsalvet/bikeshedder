@@ -5,8 +5,8 @@ use super::*;
 use crate::search::{self, FileMatches, SearchOptions};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +33,12 @@ enum Scope {
 enum Mode {
     Empty,
     Loading(SharedString),
-    Results { title: SharedString, items: Vec<ResultItem>, source: u64, origin: Option<Loc> },
+    Results {
+        title: SharedString,
+        items: Vec<ResultItem>,
+        source: u64,
+        origin: Option<Loc>,
+    },
     Search,
 }
 
@@ -66,11 +71,15 @@ pub struct Panel {
 impl Panel {
     pub fn new(app: WeakEntity<ReviewApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search text…"));
-        let sub = cx.subscribe_in(&input, window, |p, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => p.schedule_search(cx),
-            InputEvent::PressEnter { .. } => p.run_search(window, cx),
-            _ => {}
-        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |p, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => p.schedule_search(cx),
+                InputEvent::PressEnter { .. } => p.run_search(window, cx),
+                _ => {}
+            },
+        );
         Self {
             app,
             mode: Mode::Empty,
@@ -91,13 +100,18 @@ impl Panel {
 
     /// Repo search results as `(path, number of matching lines)`.
     pub fn search_hits(&self) -> Vec<(String, usize)> {
-        self.results.iter().map(|f| (f.path.clone(), f.matches.len())).collect()
+        self.results
+            .iter()
+            .map(|f| (f.path.clone(), f.matches.len()))
+            .collect()
     }
 
     /// Listed definitions or usages as `(path, line)`.
     pub fn result_lines(&self) -> Vec<(String, u32)> {
         match &self.mode {
-            Mode::Results { items, .. } => items.iter().map(|i| (i.display.clone(), i.line)).collect(),
+            Mode::Results { items, .. } => {
+                items.iter().map(|i| (i.display.clone(), i.line)).collect()
+            }
             _ => vec![],
         }
     }
@@ -108,13 +122,30 @@ impl Panel {
     }
 
     pub fn set_loading(&mut self, text: String, cx: &mut Context<Self>) {
-        self.mode = if text.is_empty() { Mode::Empty } else { Mode::Loading(text.into()) };
+        self.mode = if text.is_empty() {
+            Mode::Empty
+        } else {
+            Mode::Loading(text.into())
+        };
         self.rebuild_rows();
         cx.notify();
     }
 
-    pub fn show_results(&mut self, title: String, items: Vec<ResultItem>, source: u64, origin: Option<Loc>, _window: &mut Window, cx: &mut Context<Self>) {
-        self.mode = Mode::Results { title: title.into(), items, source, origin };
+    pub fn show_results(
+        &mut self,
+        title: String,
+        items: Vec<ResultItem>,
+        source: u64,
+        origin: Option<Loc>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mode = Mode::Results {
+            title: title.into(),
+            items,
+            source,
+            origin,
+        };
         self.rebuild_rows();
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
@@ -128,7 +159,13 @@ impl Panel {
     }
 
     /// Switch to search. `whole_word` searches for an identifier exactly.
-    pub fn start_search(&mut self, query: Option<String>, whole_word: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_search(
+        &mut self,
+        query: Option<String>,
+        whole_word: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.mode = Mode::Search;
         if let Some(q) = query {
             self.opts.whole_word = whole_word;
@@ -147,7 +184,9 @@ impl Panel {
     fn schedule_search(&mut self, cx: &mut Context<Self>) {
         // Debounce typing.
         self.search_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(180)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(180))
+                .await;
             let _ = this.update(cx, |p, cx| p.start_background_search(cx));
         }));
     }
@@ -161,10 +200,24 @@ impl Panel {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.mode = Mode::Search;
         let query = self.input.read(cx).value().to_string();
-        let Some(app_entity) = self.app.upgrade() else { return };
+        let Some(app_entity) = self.app.upgrade() else {
+            return;
+        };
         let app = app_entity.read(cx);
-        let Some(root) = app.worktree().map(|p| p.to_path_buf()) else { return };
-        let only = (self.scope == Scope::Mr).then(|| app.full.as_ref().map(|d| d.files.iter().map(|f| f.diff.new_path.clone()).collect::<Vec<_>>()).unwrap_or_default());
+        let Some(root) = app.worktree().map(|p| p.to_path_buf()) else {
+            return;
+        };
+        let only = (self.scope == Scope::Mr).then(|| {
+            app.full
+                .as_ref()
+                .map(|d| {
+                    d.files
+                        .iter()
+                        .map(|f| f.diff.new_path.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
         self.search_source = app_next_source(&self.app, cx);
         if query.is_empty() {
             self.results.clear();
@@ -183,9 +236,16 @@ impl Panel {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<FileMatches>();
         std::thread::spawn(move || {
             let tx2 = tx.clone();
-            let _ = search::search(&root, &query, &opts, only, cancel, Arc::new(move |m| {
-                let _ = tx2.unbounded_send(m);
-            }));
+            let _ = search::search(
+                &root,
+                &query,
+                &opts,
+                only,
+                cancel,
+                Arc::new(move |m| {
+                    let _ = tx2.unbounded_send(m);
+                }),
+            );
             drop(tx);
         });
         let cancel = self.cancel.clone();
@@ -199,7 +259,11 @@ impl Panel {
             let mut replaced = false;
             loop {
                 // Collect what is available, then flush to the UI at most every ~50ms.
-                let next = futures::future::select(rx.next(), cx.background_executor().timer(Duration::from_millis(50))).await;
+                let next = futures::future::select(
+                    rx.next(),
+                    cx.background_executor().timer(Duration::from_millis(50)),
+                )
+                .await;
                 let done = match next {
                     futures::future::Either::Left((Some(m), _)) => {
                         batch.push(m);
@@ -256,14 +320,23 @@ impl Panel {
             Mode::Search => {
                 for (fi, f) in self.results.iter().enumerate() {
                     self.rows.push(Row::SearchFile(fi));
-                    self.rows.extend((0..f.matches.len()).map(|mi| Row::SearchMatch(fi, mi)));
+                    self.rows
+                        .extend((0..f.matches.len()).map(|mi| Row::SearchMatch(fi, mi)));
                 }
             }
             _ => {}
         }
     }
 
-    fn open(&mut self, path: PathBuf, line: u32, col: usize, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(
+        &mut self,
+        path: PathBuf,
+        line: u32,
+        col: usize,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (source, origin) = match &self.mode {
             Mode::Results { source, origin, .. } => (*source, origin.clone()),
             _ => {
@@ -277,44 +350,114 @@ impl Panel {
                 (self.search_source, origin)
             }
         };
-        let _ = self.app.update(cx, |app, cx| app.open_file(path, Some(line), Some(col), new_tab, Some(source), origin, window, cx));
+        let _ = self.app.update(cx, |app, cx| {
+            app.open_file(
+                path,
+                Some(line),
+                Some(col),
+                new_tab,
+                Some(source),
+                origin,
+                window,
+                cx,
+            )
+        });
     }
 
     fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let mono = cx.theme().mono_font_family.clone();
-        let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
+        let Some(row) = self.rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
         // Full width: the list sizes a row to its content, so a short line was a small target.
-        let base = div().id(("pr", ix)).debug_selector(move || format!("panel-row:{ix}")).w_full().h(px(22.)).flex().items_center().whitespace_nowrap().overflow_hidden().text_size(UI_SIZE);
+        let base = div()
+            .id(("pr", ix))
+            .debug_selector(move || format!("panel-row:{ix}"))
+            .w_full()
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .text_size(UI_SIZE);
         match row {
-            Row::Group(t) => base.px_3().text_size(LABEL_SIZE).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(t.to_uppercase()).into_any_element(),
+            Row::Group(t) => base
+                .px_3()
+                .text_size(LABEL_SIZE)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(t.to_uppercase())
+                .into_any_element(),
             Row::Item(i) => {
-                let Mode::Results { items, .. } = &self.mode else { return div().into_any_element() };
+                let Mode::Results { items, .. } = &self.mode else {
+                    return div().into_any_element();
+                };
                 let it = items[i].clone();
                 base.px_3()
                     .gap_3()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
-                    .child(div().text_color(p.muted).child(format!("{}:{}", it.display, it.line)))
-                    .child(div().font_family(mono).text_size(code_size(cx)).text_color(p.fg).child(it.text.trim().to_string()))
-                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(it.path.clone(), it.line, it.col, ev.modifiers().secondary(cx), window, cx)))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(format!("{}:{}", it.display, it.line)),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono)
+                            .text_size(code_size(cx))
+                            .text_color(p.fg)
+                            .child(it.text.trim().to_string()),
+                    )
+                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| {
+                        pnl.open(
+                            it.path.clone(),
+                            it.line,
+                            it.col,
+                            ev.modifiers().secondary(cx),
+                            window,
+                            cx,
+                        )
+                    }))
                     .into_any_element()
             }
             Row::SearchFile(fi) => {
                 let f = &self.results[fi];
-                let in_mr = self.app.upgrade().is_some_and(|a| a.read(cx).is_changed_file(&f.path));
+                let in_mr = self
+                    .app
+                    .upgrade()
+                    .is_some_and(|a| a.read(cx).is_changed_file(&f.path));
                 base.px_3()
                     .gap_2()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(f.path.clone())
-                    .child(div().text_color(p.muted).font_weight(FontWeight::NORMAL).child(format!("{}", f.matches.len())))
-                    .when(in_mr, |d| d.child(div().text_color(p.pending).font_weight(FontWeight::NORMAL).child("in this MR")))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(format!("{}", f.matches.len())),
+                    )
+                    .when(in_mr, |d| {
+                        d.child(
+                            div()
+                                .text_color(p.pending)
+                                .font_weight(FontWeight::NORMAL)
+                                .child("in this MR"),
+                        )
+                    })
                     .into_any_element()
             }
             Row::SearchMatch(fi, mi) => {
                 let f = &self.results[fi];
                 let m = &f.matches[mi];
-                let Some(root) = self.app.upgrade().and_then(|a| a.read(cx).worktree().map(|w| w.to_path_buf())) else { return div().into_any_element() };
+                let Some(root) = self
+                    .app
+                    .upgrade()
+                    .and_then(|a| a.read(cx).worktree().map(|w| w.to_path_buf()))
+                else {
+                    return div().into_any_element();
+                };
                 let abs = root.join(&f.path);
                 // Trim leading whitespace, shifting highlight ranges.
                 let lead = m.text.len() - m.text.trim_start().len();
@@ -323,16 +466,44 @@ impl Panel {
                     .ranges
                     .iter()
                     .filter(|r| r.start >= lead && r.end <= m.text.len())
-                    .map(|r| (r.start - lead..r.end - lead, HighlightStyle { background_color: Some(p.search), ..Default::default() }))
+                    .map(|r| {
+                        (
+                            r.start - lead..r.end - lead,
+                            HighlightStyle {
+                                background_color: Some(p.search),
+                                ..Default::default()
+                            },
+                        )
+                    })
                     .collect();
                 let (line, col) = (m.line, m.ranges.first().map(|r| r.start).unwrap_or(0));
                 base.pl(px(28.))
                     .gap_3()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
-                    .child(div().w(px(40.)).text_right().text_color(p.gutter).child(line.to_string()))
-                    .child(div().font_family(mono).text_size(code_size(cx)).child(StyledText::new(text).with_highlights(hl)))
-                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| pnl.open(abs.clone(), line, col, ev.modifiers().secondary(cx), window, cx)))
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .text_right()
+                            .text_color(p.gutter)
+                            .child(line.to_string()),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono)
+                            .text_size(code_size(cx))
+                            .child(StyledText::new(text).with_highlights(hl)),
+                    )
+                    .on_click(cx.listener(move |pnl, ev: &ClickEvent, window, cx| {
+                        pnl.open(
+                            abs.clone(),
+                            line,
+                            col,
+                            ev.modifiers().secondary(cx),
+                            window,
+                            cx,
+                        )
+                    }))
                     .into_any_element()
             }
         }
@@ -358,9 +529,18 @@ impl Render for Panel {
                 .gap_3()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
                 .child(div().flex_1())
-                .child(action_button("to-search", "Text search").outline().on_click(cx.listener(|p, _, window, cx| p.focus_search(window, cx))))
+                .child(
+                    action_button("to-search", "Text search")
+                        .outline()
+                        .on_click(cx.listener(|p, _, window, cx| p.focus_search(window, cx))),
+                )
                 .into_any_element(),
-            Mode::Loading(t) => h_flex().h(px(32.)).px_3().text_color(p.muted).child(t.clone()).into_any_element(),
+            Mode::Loading(t) => h_flex()
+                .h(px(32.))
+                .px_3()
+                .text_color(p.muted)
+                .child(t.clone())
+                .into_any_element(),
             Mode::Empty | Mode::Search => {
                 let opts = self.opts.clone();
                 let scope = self.scope;
@@ -374,9 +554,40 @@ impl Render for Panel {
                     // use the segmented look, so an option that is on is raised.
                     .child(
                         track(cx)
-                            .child(segment("o-case", "Aa", opts.case_sensitive, true, "Match case", cx).on_click(cx.listener(|p, _, _, cx| p.toggle_opt(|o| o.case_sensitive = !o.case_sensitive, cx))))
-                            .child(segment("o-word", "W", opts.whole_word, true, "Whole word", cx).on_click(cx.listener(|p, _, _, cx| p.toggle_opt(|o| o.whole_word = !o.whole_word, cx))))
-                            .child(segment("o-regex", ".*", opts.regex, true, "Regular expression", cx).on_click(cx.listener(|p, _, _, cx| p.toggle_opt(|o| o.regex = !o.regex, cx)))),
+                            .child(
+                                segment(
+                                    "o-case",
+                                    "Aa",
+                                    opts.case_sensitive,
+                                    true,
+                                    "Match case",
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |p, _, _, cx| {
+                                        p.toggle_opt(|o| o.case_sensitive = !o.case_sensitive, cx)
+                                    },
+                                )),
+                            )
+                            .child(
+                                segment("o-word", "W", opts.whole_word, true, "Whole word", cx)
+                                    .on_click(cx.listener(|p, _, _, cx| {
+                                        p.toggle_opt(|o| o.whole_word = !o.whole_word, cx)
+                                    })),
+                            )
+                            .child(
+                                segment(
+                                    "o-regex",
+                                    ".*",
+                                    opts.regex,
+                                    true,
+                                    "Regular expression",
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |p, _, _, cx| p.toggle_opt(|o| o.regex = !o.regex, cx),
+                                )),
+                            ),
                     )
                     .child(super::switch::sliding(
                         cx.entity_id(),
@@ -409,13 +620,15 @@ impl Render for Panel {
                         cx,
                     ))
                     .child(div().flex_1())
-                    .child(div().text_size(LABEL_SIZE).text_color(p.muted).child(if self.searching && !self.stale {
-                        format!("Searching… {total}")
-                    } else if total >= search::MAX_MATCHES {
-                        format!("{total}+ matches (limit reached)")
-                    } else {
-                        format!("{total} matches in {} files", self.results.len())
-                    }))
+                    .child(div().text_size(LABEL_SIZE).text_color(p.muted).child(
+                        if self.searching && !self.stale {
+                            format!("Searching… {total}")
+                        } else if total >= search::MAX_MATCHES {
+                            format!("{total}+ matches (limit reached)")
+                        } else {
+                            format!("{total} matches in {} files", self.results.len())
+                        },
+                    ))
                     .into_any_element()
             }
         };
@@ -431,7 +644,12 @@ impl Render for Panel {
                     .min_h_0()
                     .child(
                         uniform_list("panel-rows", self.rows.len(), move |range, _window, cx| {
-                            range.map(|ix| view.update(cx, |pn, cx| pn.render_row(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
+                            range
+                                .map(|ix| {
+                                    view.update(cx, |pn, cx| pn.render_row(ix, cx))
+                                        .unwrap_or_else(|_| div().into_any_element())
+                                })
+                                .collect::<Vec<_>>()
                         })
                         .track_scroll(&self.scroll)
                         .size_full(),

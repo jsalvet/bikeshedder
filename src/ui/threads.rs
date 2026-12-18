@@ -26,7 +26,10 @@ pub enum ComposerTarget {
     },
     Reply(String),
     General,
-    Edit { disc: String, note: String },
+    Edit {
+        disc: String,
+        note: String,
+    },
 }
 
 pub struct Composer {
@@ -37,14 +40,21 @@ pub struct Composer {
 }
 
 impl Composer {
-    pub fn new(target: ComposerTarget, body: Option<String>, window: &mut Window, cx: &mut Context<CodeView>) -> Self {
+    pub fn new(
+        target: ComposerTarget,
+        body: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<CodeView>,
+    ) -> Self {
         let placeholder = match &target {
             ComposerTarget::Reply(_) => "Reply…",
             ComposerTarget::Edit { .. } => "",
             _ => "Leave a comment (markdown)…",
         };
         let input = cx.new(|cx| {
-            let mut s = TextareaState::new(window, cx).auto_grow(3, 18).placeholder(placeholder);
+            let mut s = TextareaState::new(window, cx)
+                .auto_grow(3, 18)
+                .placeholder(placeholder);
             if let Some(b) = &body {
                 s = s.default_value(b.clone());
             }
@@ -57,7 +67,12 @@ impl Composer {
                 cx.notify();
             }
         });
-        Self { target, input, preview: false, _sub: sub }
+        Self {
+            target,
+            input,
+            preview: false,
+            _sub: sub,
+        }
     }
 }
 
@@ -78,18 +93,54 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
     };
     let _ = window;
     let _ = app.update(cx, |app, cx| match target {
-        ComposerTarget::NewThread { path, old, new, start, direct, .. } => {
+        ComposerTarget::NewThread {
+            path,
+            old,
+            new,
+            start,
+            direct,
+            ..
+        } => {
             let Some(anchor) = app.anchor_for(&path, old, new, start, direct) else {
                 app.notify_error("This line can't be commented on.", cx);
                 return;
             };
-            app.post_comment(NewComment { body, anchor: Some(anchor), reply_to: None, draft }, done, cx);
+            app.post_comment(
+                NewComment {
+                    body,
+                    anchor: Some(anchor),
+                    reply_to: None,
+                    draft,
+                },
+                done,
+                cx,
+            );
         }
-        ComposerTarget::Reply(id) => app.post_comment(NewComment { body, anchor: None, reply_to: Some(id), draft }, done, cx),
-        ComposerTarget::General => app.post_comment(NewComment { body, anchor: None, reply_to: None, draft }, done, cx),
+        ComposerTarget::Reply(id) => app.post_comment(
+            NewComment {
+                body,
+                anchor: None,
+                reply_to: Some(id),
+                draft,
+            },
+            done,
+            cx,
+        ),
+        ComposerTarget::General => app.post_comment(
+            NewComment {
+                body,
+                anchor: None,
+                reply_to: None,
+                draft,
+            },
+            done,
+            cx,
+        ),
         ComposerTarget::Edit { disc, note } => {
             let d = app.discussion(&disc).cloned();
-            let n = d.as_ref().and_then(|d| d.notes.iter().find(|n| n.id == note).cloned());
+            let n = d
+                .as_ref()
+                .and_then(|d| d.notes.iter().find(|n| n.id == note).cloned());
             if let (Some(d), Some(n)) = (d, n) {
                 app.edit_note(d, n, body, done, cx);
             }
@@ -104,15 +155,23 @@ fn view_app(view: &CodeView) -> WeakEntity<ReviewApp> {
 /// Room between the overview and whatever comes first under it: the comment box or a comment.
 pub const GENERAL_TOP: Pixels = px(12.);
 
-pub fn render_composer(view: &mut CodeView, window: &mut Window, cx: &mut Context<CodeView>) -> AnyElement {
+pub fn render_composer(
+    view: &mut CodeView,
+    window: &mut Window,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let p = palette(cx);
-    let Some(c) = &view.composer else { return div().into_any_element() };
+    let Some(c) = &view.composer else {
+        return div().into_any_element();
+    };
     let preview = c.preview;
     let is_edit = matches!(c.target, ComposerTarget::Edit { .. });
     let is_new_thread = matches!(c.target, ComposerTarget::NewThread { .. });
     let general = matches!(c.target, ComposerTarget::General);
     let range_label = match &c.target {
-        ComposerTarget::NewThread { old, new, start, .. } => {
+        ComposerTarget::NewThread {
+            old, new, start, ..
+        } => {
             let end = new.or(*old).unwrap_or(0);
             match start.and_then(|(o, n)| n.or(o)) {
                 Some(s) if s != end => format!("Lines {s}–{end}"),
@@ -122,20 +181,34 @@ pub fn render_composer(view: &mut CodeView, window: &mut Window, cx: &mut Contex
         _ => String::new(),
     };
     let app = view.app_handle();
-    let kind = app.upgrade().map(|a| a.read(cx).target.kind).unwrap_or(ForgeKind::GitLab);
+    let kind = app
+        .upgrade()
+        .map(|a| a.read(cx).target.kind)
+        .unwrap_or(ForgeKind::GitLab);
     let target = app.upgrade().map(|a| a.read(cx).target.clone());
     let value = c.input.read(cx).value().to_string();
     let input = c.input.clone();
 
     let body: AnyElement = if preview {
-        let md = target.map(|t| markdown::preprocess(&value, &t)).unwrap_or(value.clone());
-        div().p_2().min_h(px(60.)).child(markdown_view("composer-preview", md).selectable(true)).into_any_element()
+        let md = target
+            .map(|t| markdown::preprocess(&value, &t))
+            .unwrap_or(value.clone());
+        div()
+            .p_2()
+            .min_h(px(60.))
+            .child(markdown_view("composer-preview", md).selectable(true))
+            .into_any_element()
     } else {
-        div().child(Textarea::new(&input).bordered(false)).into_any_element()
+        div()
+            .child(Textarea::new(&input).bordered(false))
+            .into_any_element()
     };
     let _ = window;
 
-    let in_thread = matches!(c.target, ComposerTarget::Reply(_) | ComposerTarget::Edit { .. });
+    let in_thread = matches!(
+        c.target,
+        ComposerTarget::Reply(_) | ComposerTarget::Edit { .. }
+    );
     let card = v_flex()
         .w_full()
         .max_w(px(920.))
@@ -157,20 +230,28 @@ pub fn render_composer(view: &mut CodeView, window: &mut Window, cx: &mut Contex
                 .border_color(p.border)
                 .text_size(UI_SIZE)
                 .text_color(p.muted)
-                .child(tab_label("cw", "Write", !preview, p.fg, p.muted).on_click(cx.listener(|v, _, _, cx| {
-                    if let Some(c) = &mut v.composer {
-                        c.preview = false;
-                    }
-                    v.remeasure();
-                    cx.notify();
-                })))
-                .child(tab_label("cp", "Preview", preview, p.fg, p.muted).on_click(cx.listener(|v, _, _, cx| {
-                    if let Some(c) = &mut v.composer {
-                        c.preview = true;
-                    }
-                    v.remeasure();
-                    cx.notify();
-                })))
+                .child(
+                    tab_label("cw", "Write", !preview, p.fg, p.muted).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            if let Some(c) = &mut v.composer {
+                                c.preview = false;
+                            }
+                            v.remeasure();
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    tab_label("cp", "Preview", preview, p.fg, p.muted).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            if let Some(c) = &mut v.composer {
+                                c.preview = true;
+                            }
+                            v.remeasure();
+                            cx.notify();
+                        },
+                    )),
+                )
                 // Which lines the comment is on, after the tabs, on one line.
                 .when(!range_label.is_empty(), |d| {
                     d.child(
@@ -190,26 +271,41 @@ pub fn render_composer(view: &mut CodeView, window: &mut Window, cx: &mut Contex
                             .outline()
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 let Some(c) = &v.composer else { return };
-                                let ComposerTarget::NewThread { line_text, start, old, new, .. } = &c.target else { return };
+                                let ComposerTarget::NewThread {
+                                    line_text,
+                                    start,
+                                    old,
+                                    new,
+                                    ..
+                                } = &c.target
+                                else {
+                                    return;
+                                };
                                 let lines = start.map(|(so, sn)| {
                                     let s = sn.or(so).unwrap_or(0);
                                     let e = new.or(*old).unwrap_or(0);
                                     e.saturating_sub(s)
                                 });
                                 let fence = match (kind, lines) {
-                                    (ForgeKind::GitLab, Some(n)) if n > 0 => format!("```suggestion:-{n}+0"),
+                                    (ForgeKind::GitLab, Some(n)) if n > 0 => {
+                                        format!("```suggestion:-{n}+0")
+                                    }
                                     (ForgeKind::GitLab, _) => "```suggestion:-0+0".to_string(),
                                     _ => "```suggestion".to_string(),
                                 };
                                 let cur = c.input.read(cx).value().to_string();
-                                let sep = if cur.is_empty() || cur.ends_with('\n') { "" } else { "\n" };
+                                let sep = if cur.is_empty() || cur.ends_with('\n') {
+                                    ""
+                                } else {
+                                    "\n"
+                                };
                                 let text = format!("{cur}{sep}{fence}\n{line_text}\n```\n");
                                 c.input.update(cx, |i, cx| i.set_value(text, window, cx));
                                 v.remeasure();
                                 cx.notify();
                             })),
                     )
-                })
+                }),
         )
         .child(body)
         .child(
@@ -217,34 +313,89 @@ pub fn render_composer(view: &mut CodeView, window: &mut Window, cx: &mut Contex
                 .gap_2()
                 .p_2()
                 .justify_end()
-                .child(action_button("c-cancel", "Cancel").debug_selector(|| "comment-cancel".into()).outline().on_click(cx.listener(|v, _, _, cx| v.cancel_composer(cx))))
+                .child(
+                    action_button("c-cancel", "Cancel")
+                        .debug_selector(|| "comment-cancel".into())
+                        .outline()
+                        .on_click(cx.listener(|v, _, _, cx| v.cancel_composer(cx))),
+                )
                 .when(!is_edit, |d| {
-                    d.child(action_button("c-now", "Add comment now").debug_selector(|| "comment-now".into()).on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))))
-                        .child(action_button("c-review", "Add to review").debug_selector(|| "comment-review".into()).primary().on_click(cx.listener(|v, _, window, cx| submit(v, true, window, cx))))
+                    d.child(
+                        action_button("c-now", "Add comment now")
+                            .debug_selector(|| "comment-now".into())
+                            .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
+                    )
+                    .child(
+                        action_button("c-review", "Add to review")
+                            .debug_selector(|| "comment-review".into())
+                            .primary()
+                            .on_click(cx.listener(|v, _, window, cx| submit(v, true, window, cx))),
+                    )
                 })
-                .when(is_edit, |d| d.child(action_button("c-save", "Save").debug_selector(|| "comment-save".into()).primary().on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))))),
+                .when(is_edit, |d| {
+                    d.child(
+                        action_button("c-save", "Save")
+                            .debug_selector(|| "comment-save".into())
+                            .primary()
+                            .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
+                    )
+                }),
         );
     if in_thread {
         card.into_any_element()
     } else if general {
         // Lined up with the general comments under the overview.
-        div().w_full().pl(px(16.)).pr_4().pt(GENERAL_TOP).pb(px(6.)).child(card).into_any_element()
+        div()
+            .w_full()
+            .pl(px(16.))
+            .pr_4()
+            .pt(GENERAL_TOP)
+            .pb(px(6.))
+            .child(card)
+            .into_any_element()
     } else {
-        div().w_full().pl(px(110.)).pr_4().child(card).into_any_element()
+        div()
+            .w_full()
+            .pl(px(110.))
+            .pr_4()
+            .child(card)
+            .into_any_element()
     }
 }
 
-fn tab_label(id: &'static str, label: &'static str, active: bool, fg: Hsla, muted: Hsla) -> Stateful<Div> {
-    div().id(id).cursor_pointer().text_color(if active { fg } else { muted }).when(active, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label)
+fn tab_label(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    fg: Hsla,
+    muted: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_color(if active { fg } else { muted })
+        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .child(label)
 }
 
 /// Render a comment body: GLFM markdown plus suggestion blocks.
-pub fn render_body(id: &str, note: &Note, disc: &Discussion, view: &CodeView, cx: &mut Context<CodeView>) -> AnyElement {
+pub fn render_body(
+    id: &str,
+    note: &Note,
+    disc: &Discussion,
+    view: &CodeView,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let p = palette(cx);
     let app = view.app_handle().upgrade();
-    let Some(app) = app else { return div().into_any_element() };
+    let Some(app) = app else {
+        return div().into_any_element();
+    };
     let target = app.read(cx).target.clone();
-    let (forge, loaded) = { let a = app.read(cx); (a.forge.clone(), a.image_loaded.clone()) };
+    let (forge, loaded) = {
+        let a = app.read(cx);
+        (a.forge.clone(), a.image_loaded.clone())
+    };
     let segs = markdown::split_suggestions(&note.body);
     let mut col = v_flex().gap_1();
     let mut suggestion_ix = 0;
@@ -265,13 +416,30 @@ pub fn render_body(id: &str, note: &Note, disc: &Discussion, view: &CodeView, cx
                 let mono = cx.theme().mono_font_family.clone();
                 let mut diff = v_flex().font_family(mono).text_size(code_size(cx));
                 for l in original.lines() {
-                    diff = diff.child(div().px_2().bg(p.del_bg).whitespace_nowrap().child(format!("- {l}")));
+                    diff = diff.child(
+                        div()
+                            .px_2()
+                            .bg(p.del_bg)
+                            .whitespace_nowrap()
+                            .child(format!("- {l}")),
+                    );
                 }
                 for l in text.lines() {
-                    diff = diff.child(div().px_2().bg(p.add_bg).whitespace_nowrap().child(format!("+ {l}")));
+                    diff = diff.child(
+                        div()
+                            .px_2()
+                            .bg(p.add_bg)
+                            .whitespace_nowrap()
+                            .child(format!("+ {l}")),
+                    );
                 }
                 if text.is_empty() {
-                    diff = diff.child(div().px_2().text_color(p.muted).child("(remove these lines)"));
+                    diff = diff.child(
+                        div()
+                            .px_2()
+                            .text_color(p.muted)
+                            .child("(remove these lines)"),
+                    );
                 }
                 let weak = view.app_handle();
                 col = col.child(
@@ -290,11 +458,18 @@ pub fn render_body(id: &str, note: &Note, disc: &Discussion, view: &CodeView, cx
                                 .child("Suggested change")
                                 .child(div().flex_1())
                                 .children(sid.filter(|_| !note.pending).map(|sid| {
-                                    inline_button(SharedString::from(format!("apply-{sid}")), "Apply")
-                                        .outline()
-                                        .on_click(move |_, _, cx| {
-                                            let _ = weak.update(cx, |app, cx| app.apply_suggestion(sid, cx));
-                                        })
+                                    inline_button(
+                                        SharedString::from(format!("apply-{sid}")),
+                                        "Apply",
+                                    )
+                                    .outline()
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            let _ = weak.update(cx, |app, cx| {
+                                                app.apply_suggestion(sid, cx)
+                                            });
+                                        },
+                                    )
                                 })),
                         )
                         .child(diff),
@@ -307,24 +482,46 @@ pub fn render_body(id: &str, note: &Note, disc: &Discussion, view: &CodeView, cx
 
 /// The lines a suggestion replaces, taken from the head version of the file.
 fn original_lines(app: &ReviewApp, disc: &Discussion, above: u32, below: u32) -> String {
-    let Some(a) = &disc.anchor else { return String::new() };
-    let Some(end) = a.new_line else { return String::new() };
+    let Some(a) = &disc.anchor else {
+        return String::new();
+    };
+    let Some(end) = a.new_line else {
+        return String::new();
+    };
     let start = a.start.and_then(|(_, n)| n).unwrap_or(end);
-    let Some(full) = &app.full else { return String::new() };
-    let Some(f) = full.files.iter().find(|f| f.diff.new_path == a.new_path) else { return String::new() };
-    let Some(t) = &f.new_text else { return String::new() };
+    let Some(full) = &app.full else {
+        return String::new();
+    };
+    let Some(f) = full.files.iter().find(|f| f.diff.new_path == a.new_path) else {
+        return String::new();
+    };
+    let Some(t) = &f.new_text else {
+        return String::new();
+    };
     let (s, e) = (start.saturating_sub(above).max(1), end + below);
-    (s..=e).filter_map(|n| t.line(n)).collect::<Vec<_>>().join("\n")
+    (s..=e)
+        .filter_map(|n| t.line(n))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mut Context<CodeView>) -> AnyElement {
+pub fn render_thread(
+    view: &mut CodeView,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let p = palette(cx);
-    let Some(app) = view.app_handle().upgrade() else { return div().into_any_element() };
+    let Some(app) = view.app_handle().upgrade() else {
+        return div().into_any_element();
+    };
     let (disc, me, kind) = {
         let a = app.read(cx);
         (a.discussion(id).cloned(), a.me().cloned(), a.target.kind)
     };
-    let Some(disc) = disc else { return div().into_any_element() };
+    let Some(disc) = disc else {
+        return div().into_any_element();
+    };
     let me = me.unwrap_or_default();
     let collapsed_key = format!("thread:{id}");
     // Resolved threads collapse to one line unless opened.
@@ -333,14 +530,19 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
     let indent = if is_general { px(16.) } else { px(110.) };
     // General comments form a list under the overview: room above the first one, then an
     // even 6px between them, whether open or collapsed.
-    let first_general = is_general && matches!(view.rows.get(1), Some(super::code_view::Row::Thread(t)) if t == id);
+    let first_general =
+        is_general && matches!(view.rows.get(1), Some(super::code_view::Row::Thread(t)) if t == id);
     let top = if first_general { GENERAL_TOP } else { px(0.) };
     let bottom = if is_general { px(6.) } else { px(0.) };
 
     // A resolved thread starts with a bar whose ▸/▾ toggles it. The bar looks the same open
     // or collapsed, so the toggle stays under the mouse.
     let resolved_bar = disc.resolved.then(|| {
-        let first = disc.notes.first().map(|n| n.author.username.clone()).unwrap_or_default();
+        let first = disc
+            .notes
+            .first()
+            .map(|n| n.author.username.clone())
+            .unwrap_or_default();
         let count = disc.notes.iter().filter(|n| !n.system).count();
         let k = collapsed_key.clone();
         h_flex()
@@ -359,7 +561,10 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
             .hover(|s| s.bg(p.hover))
             .when(open, |d| d.border_b_1().border_color(p.border))
             .child(super::icons::chevron(open, p.muted))
-            .child(format!("✓ Resolved thread · {first} · {count} comment{}", if count == 1 { "" } else { "s" }))
+            .child(format!(
+                "✓ Resolved thread · {first} · {count} comment{}",
+                if count == 1 { "" } else { "s" }
+            ))
             .on_click(cx.listener(move |v, _, _, cx| v.toggle_group(k.clone(), cx)))
     });
 
@@ -388,7 +593,10 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
         super::threads::ComposerTarget::Edit { disc: d, note } if d == id => Some(note.clone()),
         _ => None,
     });
-    let replying = view.composer.as_ref().is_some_and(|c| matches!(&c.target, ComposerTarget::Reply(d) if d == id));
+    let replying = view
+        .composer
+        .as_ref()
+        .is_some_and(|c| matches!(&c.target, ComposerTarget::Reply(d) if d == id));
 
     let mut card = v_flex()
         .w_full()
@@ -406,14 +614,18 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
         if note.system {
             // System notes are markdown too ("changed this line in [version 24 of the diff](…)").
             let target = app.read(cx).target.clone();
-            let md = markdown::preprocess(&format!("{} {}", note.author.username, note.body), &target);
+            let md =
+                markdown::preprocess(&format!("{} {}", note.author.username, note.body), &target);
             card = card.child(
                 div()
                     .px_3()
                     .py_1()
                     .text_size(LABEL_SIZE)
                     .text_color(p.muted)
-                    .child(markdown_view(SharedString::from(format!("sys-{id}-{}", note.id)), md).selectable(true)),
+                    .child(
+                        markdown_view(SharedString::from(format!("sys-{id}-{}", note.id)), md)
+                            .selectable(true),
+                    ),
             );
             continue;
         }
@@ -423,9 +635,19 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
             .gap_2()
             .text_size(UI_SIZE)
             .child(avatar)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(note.author.username.clone()))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(note.author.username.clone()),
+            )
             .when(note.author.bot, |d| d.child(tag("bot", p.muted, cx)))
-            .when(!note.pending, |d| d.child(div().text_color(p.muted).child(crate::util::human_time_ago(note.created_at))))
+            .when(!note.pending, |d| {
+                d.child(
+                    div()
+                        .text_color(p.muted)
+                        .child(crate::util::human_time_ago(note.created_at)),
+                )
+            })
             .when(note.pending, |d| d.child(tag("Pending", p.pending, cx)))
             .child(div().flex_1())
             .when(mine && editing.is_none(), |d| {
@@ -439,14 +661,18 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
                             move || format!("edit:{id}")
                         })
                         .outline()
-                        .on_click(cx.listener(move |v, _, window, cx| v.open_edit(d1.clone(), n1.clone(), body.clone(), window, cx))),
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            v.open_edit(d1.clone(), n1.clone(), body.clone(), window, cx)
+                        })),
                 )
                 .child(
                     inline_button(SharedString::from(format!("del-{}", note.id)), "Delete")
                         .outline()
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let (d, n) = (d2.clone(), n2.clone());
-                            let _ = v.app_handle().update(cx, |app, cx| app.delete_note(d, n, cx));
+                            let _ = v
+                                .app_handle()
+                                .update(cx, |app, cx| app.delete_note(d, n, cx));
                         })),
                 )
             });
@@ -489,42 +715,79 @@ pub fn render_thread(view: &mut CodeView, id: &str, window: &mut Window, cx: &mu
                                 move || format!("reply:{id}")
                             })
                             .outline()
-                            .on_click(cx.listener(move |v, _, window, cx| v.open_reply(id_reply.clone(), window, cx))),
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                v.open_reply(id_reply.clone(), window, cx)
+                            })),
                     )
                 })
                 .when(disc.resolvable && !disc.draft_only, |d| {
                     let resolved = disc.resolved;
                     d.child(
-                        action_button(SharedString::from(format!("resolve-{id}")), if resolved { "Reopen thread" } else { "Resolve thread" })
-                            .debug_selector({
-                                let id = id.to_string();
-                                move || format!("resolve:{id}")
-                            })
-                            .outline()
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                let d = d_res.clone();
-                                let _ = v.app_handle().update(cx, |app, cx| app.set_resolved(d, !resolved, cx));
-                            })),
+                        action_button(
+                            SharedString::from(format!("resolve-{id}")),
+                            if resolved {
+                                "Reopen thread"
+                            } else {
+                                "Resolve thread"
+                            },
+                        )
+                        .debug_selector({
+                            let id = id.to_string();
+                            move || format!("resolve:{id}")
+                        })
+                        .outline()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            let d = d_res.clone();
+                            let _ = v
+                                .app_handle()
+                                .update(cx, |app, cx| app.set_resolved(d, !resolved, cx));
+                        })),
                     )
                 })
                 .child(div().flex_1())
-                .when(disc.outdated, |d| d.child(div().text_color(p.warn).child("outdated")))
-                .child(div().child(if disc.resolved { "resolved".to_string() } else if disc.resolvable { "unresolved".to_string() } else { String::new() })),
+                .when(disc.outdated, |d| {
+                    d.child(div().text_color(p.warn).child("outdated"))
+                })
+                .child(div().child(if disc.resolved {
+                    "resolved".to_string()
+                } else if disc.resolvable {
+                    "unresolved".to_string()
+                } else {
+                    String::new()
+                })),
         );
     }
-    div().w_full().pl(indent).pr_4().pt(top).pb(bottom).child(card).into_any_element()
+    div()
+        .w_full()
+        .pl(indent)
+        .pr_4()
+        .pt(top)
+        .pb(bottom)
+        .child(card)
+        .into_any_element()
 }
 
-pub fn render_overview(view: &mut CodeView, _window: &mut Window, cx: &mut Context<CodeView>) -> AnyElement {
+pub fn render_overview(
+    view: &mut CodeView,
+    _window: &mut Window,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let p = palette(cx);
-    let Some(app) = view.app_handle().upgrade() else { return div().into_any_element() };
+    let Some(app) = view.app_handle().upgrade() else {
+        return div().into_any_element();
+    };
     let a = app.read(cx);
-    let Some(snap) = a.snap.clone() else { return div().into_any_element() };
+    let Some(snap) = a.snap.clone() else {
+        return div().into_any_element();
+    };
     let target = a.target.clone();
     let mode = a.mode;
     let desc = snap.info.description.trim().to_string();
     let md = markdown::preprocess(&desc, &target);
-    let general_open = view.composer.as_ref().is_some_and(|c| matches!(c.target, ComposerTarget::General));
+    let general_open = view
+        .composer
+        .as_ref()
+        .is_some_and(|c| matches!(c.target, ComposerTarget::General));
     v_flex()
         .w_full()
         .px_4()
@@ -534,14 +797,29 @@ pub fn render_overview(view: &mut CodeView, _window: &mut Window, cx: &mut Conte
         .border_b_1()
         .border_color(p.border)
         // Author and branches are already in the header; only the "since" mode needs saying here.
-        .when(mode == super::app::DiffMode::Since, |d| d.child(h_flex().child(tag("showing changes since your last review", p.pending, cx))))
-        .when(!desc.is_empty(), |d| d.child(div().text_size(PROSE_SIZE).child(markdown_view("mr-description", md).selectable(true))))
+        .when(mode == super::app::DiffMode::Since, |d| {
+            d.child(h_flex().child(tag("showing changes since your last review", p.pending, cx)))
+        })
+        .when(!desc.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(PROSE_SIZE)
+                    .child(markdown_view("mr-description", md).selectable(true)),
+            )
+        })
         .child(
             h_flex()
                 .gap_2()
                 .pt_1()
                 .when(!general_open, |d| {
-                    d.child(action_button("general-comment", "Add general comment").debug_selector(|| "general-comment".into()).outline().on_click(cx.listener(|v, _, window, cx| v.open_general_comment(window, cx))))
+                    d.child(
+                        action_button("general-comment", "Add general comment")
+                            .debug_selector(|| "general-comment".into())
+                            .outline()
+                            .on_click(
+                                cx.listener(|v, _, window, cx| v.open_general_comment(window, cx)),
+                            ),
+                    )
                 })
                 .child(
                     action_button("mark-reviewed", "Mark reviewed up to here")

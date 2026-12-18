@@ -8,12 +8,26 @@ fn shows_changed_files_and_their_lines() {
     let repo = feature_repo();
     let review = Review::open(&repo, "main", "feature");
 
-    assert_eq!(review.changed_files(), ["old.txt", "src/lib.rs", "src/new.rs"]);
+    assert_eq!(
+        review.changed_files(),
+        ["old.txt", "src/lib.rs", "src/new.rs"]
+    );
     let lib = review.diff_lines("src/lib.rs");
-    for expected in ["-     2", "+     20", "+ pub fn three() -> u32 {", "+     3"] {
-        assert!(lib.iter().any(|l| l == expected), "missing {expected:?} in {lib:#?}");
+    for expected in [
+        "-     2",
+        "+     20",
+        "+ pub fn three() -> u32 {",
+        "+     3",
+    ] {
+        assert!(
+            lib.iter().any(|l| l == expected),
+            "missing {expected:?} in {lib:#?}"
+        );
     }
-    assert_eq!(review.diff_lines("src/new.rs"), ["+ pub const NEW: bool = true;"]);
+    assert_eq!(
+        review.diff_lines("src/new.rs"),
+        ["+ pub const NEW: bool = true;"]
+    );
     assert_eq!(review.diff_lines("old.txt"), ["- going away"]);
 }
 
@@ -26,7 +40,11 @@ fn the_words_that_changed_are_marked() {
     repo.commit("wait longer");
 
     let mut review = Review::open(&repo, "main", "feature");
-    assert_eq!(review.changed_words(), ["- 30", "+ 60"], "the rewritten last line stays plain");
+    assert_eq!(
+        review.changed_words(),
+        ["- 30", "+ 60"],
+        "the rewritten last line stays plain"
+    );
 
     // Searching for a marked word draws the match over the mark.
     review.keys("secondary-f");
@@ -50,9 +68,13 @@ fn title_and_description_come_from_the_commits() {
 #[test]
 fn renames_are_shown_as_renames() {
     let repo = TestRepo::new();
-    repo.write("docs/guide.md", "# Guide\n\nSome text that stays the same.\n");
+    repo.write(
+        "docs/guide.md",
+        "# Guide\n\nSome text that stays the same.\n",
+    );
     repo.commit("base");
-    repo.branch("feature").rename("docs/guide.md", "docs/handbook.md");
+    repo.branch("feature")
+        .rename("docs/guide.md", "docs/handbook.md");
     repo.commit("rename guide");
 
     let review = Review::open(&repo, "main", "feature");

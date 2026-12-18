@@ -225,7 +225,10 @@ pub(crate) fn is_fork(source: &serde_json::Value, target: &serde_json::Value) ->
 /// Whether a CI status (GitLab pipeline, or the GitHub state from `github::ci_state`) can
 /// still change on its own, without a push.
 pub fn ci_in_progress(status: &str) -> bool {
-    matches!(status, "running" | "pending" | "created" | "preparing" | "waiting_for_resource" | "scheduled")
+    matches!(
+        status,
+        "running" | "pending" | "created" | "preparing" | "waiting_for_resource" | "scheduled"
+    )
 }
 
 /// Result of a scoped thread, re-raising its panic.
@@ -240,7 +243,10 @@ pub(crate) fn parse_time(s: Option<&str>) -> DateTime<Utc> {
 }
 
 pub(crate) fn s(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 pub(crate) fn line_no(v: &serde_json::Value, key: &str) -> Option<u32> {

@@ -17,8 +17,12 @@ use gpui::*;
 use std::time::Duration;
 
 pub fn run_script(window: AnyWindowHandle, app: WeakEntity<ReviewApp>, cx: &mut App) {
-    let Ok(path) = std::env::var("BIKESHEDDER_SCRIPT") else { return };
-    let Ok(script) = std::fs::read_to_string(&path) else { return };
+    let Ok(path) = std::env::var("BIKESHEDDER_SCRIPT") else {
+        return;
+    };
+    let Ok(script) = std::fs::read_to_string(&path) else {
+        return;
+    };
     cx.spawn(async move |cx| {
         for line in script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));

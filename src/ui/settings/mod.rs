@@ -46,7 +46,13 @@ pub struct Settings {
 
 impl Settings {
     /// `clone` is the user's own clone of the repository under review, `files` what is in it.
-    pub fn new(app: WeakEntity<ReviewApp>, clone: PathBuf, files: &[String], window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: WeakEntity<ReviewApp>,
+        clone: PathBuf,
+        files: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -69,17 +75,41 @@ impl Settings {
 
 /// A setting: what it is on the left, its control on the right, then its reset button if it
 /// isn't at its default. There is room for that either way, so the controls line up.
-fn setting(name: impl Into<SharedString>, about: impl Into<SharedString>, control: impl IntoElement, reset: Option<Stateful<Div>>, cx: &App) -> Div {
+fn setting(
+    name: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    control: impl IntoElement,
+    reset: Option<Stateful<Div>>,
+    cx: &App,
+) -> Div {
     let p = palette(cx);
     h_flex()
         .gap_4()
         .justify_between()
-        .child(v_flex().flex_1().min_w_0().child(name.into()).child(div().text_size(LABEL_SIZE).text_color(p.muted).child(about.into())))
-        .child(h_flex().flex_none().gap_2().child(control).child(div().size(px(20.)).children(reset)))
+        .child(
+            v_flex().flex_1().min_w_0().child(name.into()).child(
+                div()
+                    .text_size(LABEL_SIZE)
+                    .text_color(p.muted)
+                    .child(about.into()),
+            ),
+        )
+        .child(
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .child(control)
+                .child(div().size(px(20.)).children(reset)),
+        )
 }
 
 /// A small button with only an icon, for what can be done with a row.
-fn icon_button(id: impl Into<SharedString>, icon: &'static str, tip: &'static str, cx: &App) -> Stateful<Div> {
+fn icon_button(
+    id: impl Into<SharedString>,
+    icon: &'static str,
+    tip: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
     let (id, p) = (id.into(), palette(cx));
     div()
         .id(id.clone())
@@ -103,12 +133,24 @@ fn reset_button(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 
 /// What a change did besides, or why it failed.
 fn note(text: SharedString, error: bool, p: &Palette) -> Div {
-    div().debug_selector(|| "settings-note".into()).text_color(if error { p.warn } else { p.muted }).child(text)
+    div()
+        .debug_selector(|| "settings-note".into())
+        .text_color(if error { p.warn } else { p.muted })
+        .child(text)
 }
 
 /// A small box, like a key on a keyboard.
 fn chip() -> Div {
-    div().h(px(20.)).px(px(6.)).flex().items_center().flex_none().rounded_sm().border_1().text_size(LABEL_SIZE).whitespace_nowrap()
+    div()
+        .h(px(20.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .flex_none()
+        .rounded_sm()
+        .border_1()
+        .text_size(LABEL_SIZE)
+        .whitespace_nowrap()
 }
 
 impl Render for Settings {
@@ -144,7 +186,10 @@ impl Render for Settings {
         });
         // The same size in every section. It opens 80 px from the top of the window.
         let window = window.viewport_size();
-        let (width, height) = ((window.width - px(40.)).min(px(780.)), (window.height - px(120.)).clamp(px(240.), px(640.)));
+        let (width, height) = (
+            (window.width - px(40.)).min(px(780.)),
+            (window.height - px(120.)).clamp(px(240.), px(640.)),
+        );
         h_flex()
             .debug_selector(|| "settings".into())
             .key_context(SETTINGS_CONTEXT)
@@ -160,7 +205,9 @@ impl Render for Settings {
             .shadow_lg()
             .text_size(UI_SIZE)
             // A click elsewhere ends the recording of a shortcut with the keys pressed so far.
-            .capture_any_mouse_down(cx.listener(|s, _, _, cx| s.keyboard.update(cx, |k, cx| k.finish_recording(cx))))
+            .capture_any_mouse_down(
+                cx.listener(|s, _, _, cx| s.keyboard.update(cx, |k, cx| k.finish_recording(cx))),
+            )
             .child(
                 v_flex()
                     .w(px(170.))
@@ -170,7 +217,14 @@ impl Render for Settings {
                     .bg(p.hover)
                     .border_r_1()
                     .border_color(p.border)
-                    .child(div().px_2().pb_2().text_size(TITLE_SIZE).font_weight(FontWeight::SEMIBOLD).child("Settings"))
+                    .child(
+                        div()
+                            .px_2()
+                            .pb_2()
+                            .text_size(TITLE_SIZE)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Settings"),
+                    )
                     .children(sections),
             )
             .child(
@@ -182,7 +236,16 @@ impl Render for Settings {
                             .relative()
                             .flex_1()
                             .min_h_0()
-                            .child(div().id("settings-section").debug_selector(|| "settings-section".into()).size_full().overflow_y_scroll().track_scroll(&self.scroll).p_4().child(content))
+                            .child(
+                                div()
+                                    .id("settings-section")
+                                    .debug_selector(|| "settings-section".into())
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .p_4()
+                                    .child(content),
+                            )
                             .vertical_scrollbar(&self.scroll),
                     )
                     .child(
@@ -194,23 +257,46 @@ impl Render for Settings {
                             .border_t_1()
                             .border_color(p.border)
                             .child({
-                                let name = div().id("settings-file").debug_selector(|| "settings-file".into()).min_w_0().overflow_hidden().text_ellipsis().child(config::shorten(&path));
-                                h_flex().flex_1().min_w_0().whitespace_nowrap().text_size(LABEL_SIZE).text_color(p.muted).gap_1().child("Saved in").child(if path.exists() {
-                                    name.cursor_pointer()
-                                        .hover(|s| s.text_color(p.fg).underline())
-                                        .tooltip(|window, cx| Tooltip::new("Show the file").build(window, cx))
-                                        .on_click(move |_, _, cx| cx.reveal_path(&path))
-                                } else {
-                                    name
-                                })
+                                let name = div()
+                                    .id("settings-file")
+                                    .debug_selector(|| "settings-file".into())
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(config::shorten(&path));
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_nowrap()
+                                    .text_size(LABEL_SIZE)
+                                    .text_color(p.muted)
+                                    .gap_1()
+                                    .child("Saved in")
+                                    .child(if path.exists() {
+                                        name.cursor_pointer()
+                                            .hover(|s| s.text_color(p.fg).underline())
+                                            .tooltip(|window, cx| {
+                                                Tooltip::new("Show the file").build(window, cx)
+                                            })
+                                            .on_click(move |_, _, cx| cx.reveal_path(&path))
+                                    } else {
+                                        name
+                                    })
                             })
-                            .child(action_button("settings-done", "Done").debug_selector(|| "settings-done".into()).primary().on_click(cx.listener(|s, _, window, cx| {
-                                // Not from within its own update, as closing it updates it.
-                                let app = s.app.clone();
-                                window.defer(cx, move |window, cx| {
-                                    let _ = app.update(cx, |app, cx| app.close_settings(window, cx));
-                                });
-                            }))),
+                            .child(
+                                action_button("settings-done", "Done")
+                                    .debug_selector(|| "settings-done".into())
+                                    .primary()
+                                    .on_click(cx.listener(|s, _, window, cx| {
+                                        // Not from within its own update, as closing it updates it.
+                                        let app = s.app.clone();
+                                        window.defer(cx, move |window, cx| {
+                                            let _ = app.update(cx, |app, cx| {
+                                                app.close_settings(window, cx)
+                                            });
+                                        });
+                                    })),
+                            ),
                     ),
             )
     }

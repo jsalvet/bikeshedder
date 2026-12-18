@@ -5,8 +5,8 @@ use super::*;
 use crate::lsp::Symbol;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, v_flex};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -38,19 +38,40 @@ pub struct Picker {
 }
 
 impl Picker {
-    pub fn new(app: WeakEntity<ReviewApp>, kind: PickerKind, files: Arc<Vec<String>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: WeakEntity<ReviewApp>,
+        kind: PickerKind,
+        files: Arc<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let placeholder = match kind {
             PickerKind::Files => "Go to file…",
             PickerKind::Symbols => "Go to symbol…",
         };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let sub = cx.subscribe_in(&input, window, |p, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => p.update_query(cx),
-            InputEvent::PressEnter { secondary, .. } => p.confirm(*secondary, window, cx),
-            _ => {}
-        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |p, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => p.update_query(cx),
+                InputEvent::PressEnter { secondary, .. } => p.confirm(*secondary, window, cx),
+                _ => {}
+            },
+        );
         input.update(cx, |i, cx| i.focus(window, cx));
-        let mut p = Self { app, kind, input, files, entries: vec![], selected: 0, status: None, scroll: UniformListScrollHandle::new(), _sub: sub, task: None };
+        let mut p = Self {
+            app,
+            kind,
+            input,
+            files,
+            entries: vec![],
+            selected: 0,
+            status: None,
+            scroll: UniformListScrollHandle::new(),
+            _sub: sub,
+            task: None,
+        };
         p.update_query(cx);
         p
     }
@@ -72,7 +93,8 @@ impl Picker {
     }
 
     pub fn set_query(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |i, cx| i.set_value(q.to_string(), window, cx));
+        self.input
+            .update(cx, |i, cx| i.set_value(q.to_string(), window, cx));
         self.update_query(cx);
     }
 
@@ -90,14 +112,23 @@ impl Picker {
                                 return files.iter().take(200).cloned().collect::<Vec<_>>();
                             }
                             let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
-                            let pattern = Pattern::parse(&query, CaseMatching::Smart, Normalization::Smart);
+                            let pattern =
+                                Pattern::parse(&query, CaseMatching::Smart, Normalization::Smart);
                             let mut buf = Vec::new();
                             let mut scored: Vec<(u32, &String)> = files
                                 .iter()
-                                .filter_map(|f| pattern.score(Utf32Str::new(f, &mut buf), &mut matcher).map(|s| (s, f)))
+                                .filter_map(|f| {
+                                    pattern
+                                        .score(Utf32Str::new(f, &mut buf), &mut matcher)
+                                        .map(|s| (s, f))
+                                })
                                 .collect();
                             scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
-                            scored.into_iter().take(200).map(|(_, f)| f.clone()).collect()
+                            scored
+                                .into_iter()
+                                .take(200)
+                                .map(|(_, f)| f.clone())
+                                .collect()
                         })
                         .await;
                     let _ = this.update(cx, |p, cx| {
@@ -115,8 +146,13 @@ impl Picker {
                 }
                 let app = self.app.clone();
                 self.task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(150)).await;
-                    let fut = app.update(cx, |a, cx| a.symbol_query(query, cx)).ok().flatten();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    let fut = app
+                        .update(cx, |a, cx| a.symbol_query(query, cx))
+                        .ok()
+                        .flatten();
                     let Some(fut) = fut else {
                         let _ = this.update(cx, |p, cx| {
                             p.status = Some("No language server for this repository".into());
@@ -129,11 +165,20 @@ impl Picker {
                         cx.notify();
                     });
                     let res = fut.await;
-                    let loading = app.read_with(cx, |a, _| a.servers_loading()).unwrap_or_default();
+                    let loading = app
+                        .read_with(cx, |a, _| a.servers_loading())
+                        .unwrap_or_default();
                     let _ = this.update(cx, |p, cx| {
                         match res {
                             Ok(syms) => {
-                                p.status = syms.is_empty().then(|| if loading.is_empty() { "No symbols found".into() } else { format!("No symbols found ({loading} still indexing)").into() });
+                                p.status = syms.is_empty().then(|| {
+                                    if loading.is_empty() {
+                                        "No symbols found".into()
+                                    } else {
+                                        format!("No symbols found ({loading} still indexing)")
+                                            .into()
+                                    }
+                                });
                                 p.entries = syms.into_iter().take(200).map(Entry::Symbol).collect();
                             }
                             Err(e) => p.status = Some(format!("{e}").into()),
@@ -150,10 +195,16 @@ impl Picker {
     }
 
     fn open(&mut self, ix: usize, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(e) = self.entries.get(ix) else { return };
+        let Some(e) = self.entries.get(ix) else {
+            return;
+        };
         let (rel_or_abs, line, col) = match e {
             Entry::File(f) => (f.clone(), None, None),
-            Entry::Symbol(s) => (s.location.path.to_string_lossy().into_owned(), Some(s.location.line), Some(s.location.col)),
+            Entry::Symbol(s) => (
+                s.location.path.to_string_lossy().into_owned(),
+                Some(s.location.line),
+                Some(s.location.col),
+            ),
         };
         let _ = self.app.update(cx, |app, cx| {
             let abs = match app.worktree() {
@@ -170,7 +221,8 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as i32 + d).clamp(0, self.entries.len() as i32 - 1) as usize;
-        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Center);
+        self.scroll
+            .scroll_to_item(self.selected, ScrollStrategy::Center);
         cx.notify();
     }
 
@@ -180,15 +232,32 @@ impl Picker {
         let mono = cx.theme().mono_font_family.clone();
         let content = match &self.entries[ix] {
             Entry::File(f) => {
-                let (dir, name) = f.rsplit_once('/').map(|(d, n)| (format!("{d}/"), n.to_string())).unwrap_or((String::new(), f.clone()));
-                div().flex().gap_2().child(name).child(div().text_color(p.muted).child(dir))
+                let (dir, name) = f
+                    .rsplit_once('/')
+                    .map(|(d, n)| (format!("{d}/"), n.to_string()))
+                    .unwrap_or((String::new(), f.clone()));
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(name)
+                    .child(div().text_color(p.muted).child(dir))
             }
             Entry::Symbol(s) => div()
                 .flex()
                 .gap_2()
-                .child(div().w(px(48.)).text_color(p.muted).font_family(mono).child(s.kind.clone()))
+                .child(
+                    div()
+                        .w(px(48.))
+                        .text_color(p.muted)
+                        .font_family(mono)
+                        .child(s.kind.clone()),
+                )
                 .child(s.name.clone())
-                .child(div().text_color(p.muted).child(format!("{} · {}", s.container.clone().unwrap_or_default(), super::app::shorten_external(&s.location.path)))),
+                .child(div().text_color(p.muted).child(format!(
+                    "{} · {}",
+                    s.container.clone().unwrap_or_default(),
+                    super::app::shorten_external(&s.location.path)
+                ))),
         };
         div()
             .id(("pick", ix))
@@ -204,7 +273,9 @@ impl Picker {
             .when(selected, |d| d.bg(p.highlight))
             .hover(|s| s.bg(p.hover))
             .child(content)
-            .on_click(cx.listener(move |p, ev: &ClickEvent, window, cx| p.open(ix, ev.modifiers().secondary(cx), window, cx)))
+            .on_click(cx.listener(move |p, ev: &ClickEvent, window, cx| {
+                p.open(ix, ev.modifiers().secondary(cx), window, cx)
+            }))
             .into_any_element()
     }
 }
@@ -223,20 +294,31 @@ impl Render for Picker {
             .border_color(p.border)
             .rounded_lg()
             .shadow_lg()
-            .on_key_down(cx.listener(|p, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-                "up" => p.move_selection(-1, cx),
-                "down" => p.move_selection(1, cx),
-                _ => {}
-            }))
+            .on_key_down(cx.listener(
+                |p, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
+                    "up" => p.move_selection(-1, cx),
+                    "down" => p.move_selection(1, cx),
+                    _ => {}
+                },
+            ))
             .child(Input::new(&self.input))
-            .children(self.status.clone().map(|s| div().px_2().text_size(UI_SIZE).text_color(p.muted).child(s)))
+            .children(
+                self.status
+                    .clone()
+                    .map(|s| div().px_2().text_size(UI_SIZE).text_color(p.muted).child(s)),
+            )
             .child(
                 div()
                     .relative()
                     .h(px(400.))
                     .child(
                         uniform_list("picker", self.entries.len(), move |range, _, cx| {
-                            range.map(|ix| view.update(cx, |p, cx| p.render_entry(ix, cx)).unwrap_or_else(|_| div().into_any_element())).collect::<Vec<_>>()
+                            range
+                                .map(|ix| {
+                                    view.update(cx, |p, cx| p.render_entry(ix, cx))
+                                        .unwrap_or_else(|_| div().into_any_element())
+                                })
+                                .collect::<Vec<_>>()
                         })
                         .track_scroll(&self.scroll)
                         .size_full(),

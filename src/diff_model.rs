@@ -50,13 +50,25 @@ pub struct FileDiff {
 impl FileDiff {
     /// The path shown to the user (new path unless the file was deleted).
     pub fn path(&self) -> &str {
-        if self.status == FileStatus::Deleted { &self.old_path } else { &self.new_path }
+        if self.status == FileStatus::Deleted {
+            &self.old_path
+        } else {
+            &self.new_path
+        }
     }
     pub fn additions(&self) -> usize {
-        self.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind == LineKind::Added).count()
+        self.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| l.kind == LineKind::Added)
+            .count()
     }
     pub fn deletions(&self) -> usize {
-        self.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind == LineKind::Removed).count()
+        self.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| l.kind == LineKind::Removed)
+            .count()
     }
     pub fn line_count(&self) -> usize {
         self.hunks.iter().map(|h| h.lines.len()).sum()
@@ -65,7 +77,11 @@ impl FileDiff {
     /// Map a new-file line number to (old_line, new_line) as a comment position.
     /// Lines inside hunks map exactly; lines between hunks are unchanged and map by offset
     /// (only when `allow_outside_hunks`, which GitLab supports and GitHub does not).
-    pub fn position_for_new_line(&self, new_no: u32, allow_outside_hunks: bool) -> Option<(Option<u32>, Option<u32>)> {
+    pub fn position_for_new_line(
+        &self,
+        new_no: u32,
+        allow_outside_hunks: bool,
+    ) -> Option<(Option<u32>, Option<u32>)> {
         let mut offset: i64 = 0; // old = new + offset for unchanged regions
         for h in &self.hunks {
             if new_no < h.new_start || (h.new_count == 0 && new_no <= h.new_start) {
@@ -82,7 +98,8 @@ impl FileDiff {
                 }
                 return None;
             }
-            offset = (h.old_start as i64 + h.old_count as i64) - (h.new_start as i64 + h.new_count as i64);
+            offset = (h.old_start as i64 + h.old_count as i64)
+                - (h.new_start as i64 + h.new_count as i64);
         }
         if !allow_outside_hunks || self.status == FileStatus::Added {
             return None;
@@ -93,11 +110,14 @@ impl FileDiff {
 
     /// Is this exact (old,new) pair a line inside one of the hunks?
     pub fn contains_position(&self, old: Option<u32>, new: Option<u32>) -> bool {
-        self.hunks.iter().flat_map(|h| &h.lines).any(|l| match (old, new) {
-            (_, Some(n)) if l.kind != LineKind::Removed => l.new_no == Some(n),
-            (Some(o), None) => l.kind == LineKind::Removed && l.old_no == Some(o),
-            _ => false,
-        })
+        self.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .any(|l| match (old, new) {
+                (_, Some(n)) if l.kind != LineKind::Removed => l.new_no == Some(n),
+                (Some(o), None) => l.kind == LineKind::Removed && l.old_no == Some(o),
+                _ => false,
+            })
     }
 }
 
@@ -146,7 +166,10 @@ fn unquote_path(p: &str) -> String {
 
 fn strip_prefix(p: &str) -> String {
     let p = unquote_path(p);
-    p.strip_prefix("a/").or_else(|| p.strip_prefix("b/")).unwrap_or(&p).to_string()
+    p.strip_prefix("a/")
+        .or_else(|| p.strip_prefix("b/"))
+        .unwrap_or(&p)
+        .to_string()
 }
 
 /// Parse `git diff` output (with `a/` and `b/` prefixes).
@@ -209,7 +232,12 @@ pub fn parse(patch: &str) -> Vec<FileDiff> {
                     }
                 };
                 let text = text.strip_suffix('\r').unwrap_or(text);
-                h.lines.push(DiffLine { kind, old_no: o, new_no: n, text: text.into() });
+                h.lines.push(DiffLine {
+                    kind,
+                    old_no: o,
+                    new_no: n,
+                    text: text.into(),
+                });
                 continue;
             }
             if line.starts_with('\\') {
@@ -220,7 +248,12 @@ pub fn parse(patch: &str) -> Vec<FileDiff> {
             let mut parts = rest.splitn(3, ' ');
             let old = parse_range(parts.next().unwrap_or("-0,0"));
             let new = parse_range(parts.next().unwrap_or("+0,0"));
-            let section = parts.next().unwrap_or("").trim_start_matches("@@").trim().to_string();
+            let section = parts
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("@@")
+                .trim()
+                .to_string();
             old_no = old.0;
             new_no = new.0;
             old_left = old.1;
@@ -279,7 +312,10 @@ fn split_diff_git(rest: &str) -> (String, String) {
         return (strip_prefix(&rest[..ix]), strip_prefix(&rest[ix + 1..]));
     }
     let mut it = rest.splitn(2, ' ');
-    (strip_prefix(it.next().unwrap_or("")), strip_prefix(it.next().unwrap_or("")))
+    (
+        strip_prefix(it.next().unwrap_or("")),
+        strip_prefix(it.next().unwrap_or("")),
+    )
 }
 
 #[cfg(test)]
@@ -299,9 +335,15 @@ mod tests {
         assert_eq!(a.additions(), 3);
         assert_eq!(a.deletions(), 2);
         let l = &a.hunks[0].lines[2];
-        assert_eq!((l.kind, l.old_no, l.new_no), (LineKind::Added, None, Some(2)));
+        assert_eq!(
+            (l.kind, l.old_no, l.new_no),
+            (LineKind::Added, None, Some(2))
+        );
         let l = &a.hunks[0].lines[4];
-        assert_eq!((l.kind, l.old_no, l.new_no), (LineKind::Context, Some(3), Some(4)));
+        assert_eq!(
+            (l.kind, l.old_no, l.new_no),
+            (LineKind::Context, Some(3), Some(4))
+        );
         assert_eq!(files[1].status, FileStatus::Added);
         assert_eq!(files[1].new_blob.as_deref(), Some("3333333"));
         assert_eq!(files[1].old_blob, None);
@@ -320,6 +362,9 @@ mod tests {
         assert_eq!(a.position_for_new_line(10, true), Some((Some(9), Some(10))));
         assert_eq!(a.position_for_new_line(10, false), None);
         // After the last hunk (old 20..22 -> new 21..23, equal sizes, offset still -1).
-        assert_eq!(a.position_for_new_line(30, true), Some((Some(29), Some(30))));
+        assert_eq!(
+            a.position_for_new_line(30, true),
+            Some((Some(29), Some(30)))
+        );
     }
 }

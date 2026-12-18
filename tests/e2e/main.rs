@@ -26,9 +26,12 @@ use harness::TestRepo;
 /// `main` plus a `feature` branch that edits, adds and deletes files.
 pub fn feature_repo() -> TestRepo {
     let repo = TestRepo::new();
-    repo.write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\npub fn two() -> u32 {\n    2\n}\n")
-        .write("README.md", "# Demo\n")
-        .write("old.txt", "going away\n");
+    repo.write(
+        "src/lib.rs",
+        "pub fn one() -> u32 {\n    1\n}\n\npub fn two() -> u32 {\n    2\n}\n",
+    )
+    .write("README.md", "# Demo\n")
+    .write("old.txt", "going away\n");
     repo.commit("base");
     repo.branch("feature")
         .write("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n\npub fn two() -> u32 {\n    20\n}\n\npub fn three() -> u32 {\n    3\n}\n")

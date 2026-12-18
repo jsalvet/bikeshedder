@@ -10,7 +10,9 @@ fn main() {
         add_info_plist();
     }
     #[cfg(windows)]
-    embed_resource::compile("assets/windows.rc", embed_resource::NONE).manifest_optional().expect("could not compile assets/windows.rc");
+    embed_resource::compile("assets/windows.rc", embed_resource::NONE)
+        .manifest_optional()
+        .expect("could not compile assets/windows.rc");
 }
 
 /// Puts an `Info.plist` into the macOS binary. Without a bundle, it is where macOS finds the
@@ -34,7 +36,12 @@ fn add_info_plist() {
     );
     let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("Info.plist");
     std::fs::write(&path, plist).unwrap();
-    for arg in ["-sectcreate", "__TEXT", "__info_plist", path.to_str().unwrap()] {
+    for arg in [
+        "-sectcreate",
+        "__TEXT",
+        "__info_plist",
+        path.to_str().unwrap(),
+    ] {
         println!("cargo:rustc-link-arg-bins=-Xlinker");
         println!("cargo:rustc-link-arg-bins={arg}");
     }

@@ -5,22 +5,22 @@ use super::motion::{self, Ease, Frames, Tween, mix};
 use super::threads::{self, Composer, ComposerTarget};
 use super::*;
 use crate::classify::{self, Category, Reason};
-use crate::words::Changed;
 use crate::diff_model::LineKind;
 use crate::forge::Discussion;
 use crate::search::{SearchOptions, find_in_text};
 use crate::session::{ChangedFile, TextFile};
+use crate::words::Changed;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub enum ViewKind {
@@ -76,12 +76,32 @@ pub enum Row {
     Overview,
     FileHeader(usize),
     FileTop,
-    ThreadGroup { file: usize, label: SharedString, ids: Vec<String>, key: String },
+    ThreadGroup {
+        file: usize,
+        label: SharedString,
+        ids: Vec<String>,
+        key: String,
+    },
     /// Hidden unchanged lines. `above`/`below`: a hunk borders the gap there, so it can be
     /// opened from that side.
-    Gap { file: usize, gap: usize, old_start: u32, new_start: u32, count: u32, section: SharedString, above: bool, below: bool },
+    Gap {
+        file: usize,
+        gap: usize,
+        old_start: u32,
+        new_start: u32,
+        count: u32,
+        section: SharedString,
+        above: bool,
+        below: bool,
+    },
     /// Skippable changed lines folded away; `start` indexes the hunk's lines.
-    Fold { file: usize, hunk: usize, start: usize, count: usize, label: SharedString },
+    Fold {
+        file: usize,
+        hunk: usize,
+        start: usize,
+        count: usize,
+        label: SharedString,
+    },
     Line(LineRow),
     Thread(String),
     Composer,
@@ -144,24 +164,41 @@ impl Slide {
             let sum = heights.iter().fold(px(0.), |a, h| a + *h);
             // Rows past the room are cut off below; hanging ones must all pass to end in place.
             let total = if hangs { sum } else { sum.min(self.room) };
-            let reveal = if comes_in { mix(self.rest, total, e) } else { mix(total, self.rest, e) };
+            let reveal = if comes_in {
+                mix(self.rest, total, e)
+            } else {
+                mix(total, self.rest, e)
+            };
             // What shows is the top of the block, or its bottom if it hangs.
             let mut top = if hangs { reveal - sum } else { px(0.) };
             let mut shown = vec![];
             for h in heights {
-                shown.push(if hangs { (top + *h).clamp(px(0.), *h) } else { (reveal - top).clamp(px(0.), *h) });
+                shown.push(if hangs {
+                    (top + *h).clamp(px(0.), *h)
+                } else {
+                    (reveal - top).clamp(px(0.), *h)
+                });
                 top += *h;
             }
             shown
         };
         let (upper, lower) = heights.split_at(self.upper);
-        self.shown = [clip(upper, self.upper_in, self.hangs[0]), clip(lower, !self.upper_in, self.hangs[1])].concat();
+        self.shown = [
+            clip(upper, self.upper_in, self.hangs[0]),
+            clip(lower, !self.upper_in, self.hangs[1]),
+        ]
+        .concat();
     }
 
     /// Turn back from where it is: the rows going out come in again. `rows` are those on screen.
     fn turn_back(mut self, rows: &[Row], now: Instant) -> Self {
         let split = self.range.start + self.upper;
-        self.out = if self.upper_in { &rows[self.range.start..split] } else { &rows[split..self.range.end] }.to_vec();
+        self.out = if self.upper_in {
+            &rows[self.range.start..split]
+        } else {
+            &rows[split..self.range.end]
+        }
+        .to_vec();
         self.upper_in = !self.upper_in;
         self.tween = self.tween.reversed(now);
         (self.was, self.now) = (Some(self.now), self.was.unwrap_or_default());
@@ -178,7 +215,12 @@ enum SameRow {
     Group(String),
     Gap(usize, usize),
     Fold(usize, usize, usize, usize),
-    Line { file: usize, old: Option<u32>, new: Option<u32>, moved_from: bool },
+    Line {
+        file: usize,
+        old: Option<u32>,
+        new: Option<u32>,
+        moved_from: bool,
+    },
     Thread(String),
     Composer,
     Notice(SharedString),
@@ -192,8 +234,19 @@ impl SameRow {
             Row::FileTop => Self::FileTop,
             Row::ThreadGroup { key, .. } => Self::Group(key.clone()),
             Row::Gap { file, gap, .. } => Self::Gap(*file, *gap),
-            Row::Fold { file, hunk, start, count, .. } => Self::Fold(*file, *hunk, *start, *count),
-            Row::Line(l) => Self::Line { file: l.file, old: l.old, new: l.new, moved_from: l.moved_from },
+            Row::Fold {
+                file,
+                hunk,
+                start,
+                count,
+                ..
+            } => Self::Fold(*file, *hunk, *start, *count),
+            Row::Line(l) => Self::Line {
+                file: l.file,
+                old: l.old,
+                new: l.new,
+                moved_from: l.moved_from,
+            },
             Row::Thread(id) => Self::Thread(id.clone()),
             Row::Composer => Self::Composer,
             Row::Notice(t) => Self::Notice(t.clone()),
@@ -203,7 +256,18 @@ impl SameRow {
     /// Whether it keeps its place among the others. The rest follow the row above them: a
     /// thread can move to another line, and lines moved from another file can show twice.
     fn keeps_order(&self) -> bool {
-        matches!(self, Self::Overview | Self::Header(_) | Self::Group(_) | Self::Gap(..) | Self::Fold(..) | Self::Line { moved_from: false, .. })
+        matches!(
+            self,
+            Self::Overview
+                | Self::Header(_)
+                | Self::Group(_)
+                | Self::Gap(..)
+                | Self::Fold(..)
+                | Self::Line {
+                    moved_from: false,
+                    ..
+                }
+        )
     }
 
     fn hash_all(rows: &[Row]) -> u64 {
@@ -219,12 +283,20 @@ impl SameRow {
 /// The stretches where `new` differs from `old` (`None` rows are never the same): which rows
 /// of `old` became which of `new`.
 fn changed_rows(old: &[Option<SameRow>], new: &[SameRow]) -> Vec<(Range<usize>, Range<usize>)> {
-    let at: HashMap<&SameRow, usize> = old.iter().enumerate().filter_map(|(i, r)| r.as_ref().filter(|r| r.keeps_order()).map(|r| (r, i))).collect();
+    let at: HashMap<&SameRow, usize> = old
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.as_ref().filter(|r| r.keeps_order()).map(|r| (r, i)))
+        .collect();
     let mut changes = vec![];
     // Where the next unchanged row can be, in each.
     let (mut o, mut n) = (0, 0);
     for (i, row) in new.iter().enumerate() {
-        let same = if row.keeps_order() { at.get(row).copied().filter(|at| *at >= o) } else { (n == i && old.get(o).is_some_and(|r| r.as_ref() == Some(row))).then_some(o) };
+        let same = if row.keeps_order() {
+            at.get(row).copied().filter(|at| *at >= o)
+        } else {
+            (n == i && old.get(o).is_some_and(|r| r.as_ref() == Some(row))).then_some(o)
+        };
         let Some(same) = same else { continue };
         if same > o || i > n {
             changes.push((o..same, n..i));
@@ -275,7 +347,12 @@ impl Grow {
 }
 
 /// Clip `row` to the top `shown` of it, or the bottom, and report its full height once it is laid out.
-fn clip_row(row: AnyElement, shown: Pixels, bottom: bool, on_height: impl Fn(Pixels) + 'static) -> AnyElement {
+fn clip_row(
+    row: AnyElement,
+    shown: Pixels,
+    bottom: bool,
+    on_height: impl Fn(Pixels) + 'static,
+) -> AnyElement {
     div()
         .w_full()
         .h(shown)
@@ -401,7 +478,12 @@ pub fn word_at(text: &str, ix: usize) -> Option<(Range<usize>, String)> {
 }
 
 impl CodeView {
-    pub fn new(app: WeakEntity<ReviewApp>, kind: ViewKind, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: WeakEntity<ReviewApp>,
+        kind: ViewKind,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let observe = match app.upgrade() {
             Some(a) => cx.observe(&a, |_, _, cx| cx.notify()),
             None => cx.observe(&cx.entity(), |_, _, _| {}),
@@ -469,7 +551,11 @@ impl CodeView {
         match to {
             Scroll::Lines(n) => self.list.scroll_by(line_height(cx) * n),
             // A page keeps a line or two of the last one in view.
-            Scroll::Pages(n) => self.list.scroll_by((self.list.viewport_bounds().size.height - line_height(cx) * 2.).max(line_height(cx)) * n),
+            Scroll::Pages(n) => self.list.scroll_by(
+                (self.list.viewport_bounds().size.height - line_height(cx) * 2.)
+                    .max(line_height(cx))
+                    * n,
+            ),
             Scroll::Top => self.list.scroll_to(ListOffset::default()),
             Scroll::Bottom => self.list.scroll_to_end(),
         }
@@ -482,7 +568,12 @@ impl CodeView {
 
     /// Run `f` on the app once this view's event handler has returned. Navigating saves the
     /// current view's scroll position, which can't be read while the view is being updated.
-    fn with_app_later(&self, window: &Window, cx: &mut Context<Self>, f: impl FnOnce(&mut ReviewApp, &mut Window, &mut Context<ReviewApp>) + 'static) {
+    fn with_app_later(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut ReviewApp, &mut Window, &mut Context<ReviewApp>) + 'static,
+    ) {
         let app = self.app.clone();
         window.defer(cx, move |window, cx| {
             let _ = app.update(cx, |app, cx| f(app, window, cx));
@@ -494,12 +585,20 @@ impl CodeView {
     }
 
     fn row_key(&self, ix: usize, cx: &App) -> RowKey {
-        let Some(row) = self.rows.get(ix) else { return RowKey::Other(ix) };
+        let Some(row) = self.rows.get(ix) else {
+            return RowKey::Other(ix);
+        };
         let path = |file: usize| -> String {
             if file == usize::MAX {
                 return self.file_rel.clone().unwrap_or_default();
             }
-            self.app(cx).and_then(|a| a.diff().and_then(|d| d.files.get(file)).map(|f| f.path().to_string())).unwrap_or_default()
+            self.app(cx)
+                .and_then(|a| {
+                    a.diff()
+                        .and_then(|d| d.files.get(file))
+                        .map(|f| f.path().to_string())
+                })
+                .unwrap_or_default()
         };
         match row {
             Row::Overview => RowKey::Overview,
@@ -507,7 +606,9 @@ impl CodeView {
             Row::Line(l) => RowKey::Line(path(l.file), l.old, l.new),
             Row::Thread(id) => RowKey::Thread(id.clone()),
             Row::Gap { file, gap, .. } => RowKey::Gap(path(*file), *gap),
-            Row::Fold { file, hunk, start, .. } => RowKey::Fold(path(*file), *hunk, *start),
+            Row::Fold {
+                file, hunk, start, ..
+            } => RowKey::Fold(path(*file), *hunk, *start),
             _ => RowKey::Other(ix),
         }
     }
@@ -529,7 +630,8 @@ impl CodeView {
             // hides. Anything else (new comments, another mode, a new version) just redraws.
             let (listed, open) = self.files_shown(&rows, cx);
             let noise = self.app(cx).map(|a| a.noise);
-            let start = std::mem::take(&mut self.slide_next) || open != self.open || noise != self.noise;
+            let start =
+                std::mem::take(&mut self.slide_next) || open != self.open || noise != self.noise;
             if listed != self.listed {
                 self.slides.clear();
             } else if start && self.animates(cx) || !self.slides.is_empty() {
@@ -540,13 +642,20 @@ impl CodeView {
         self.rows = rows;
         // Rows not drawn yet count as a line of code, so the scrollbar is about right from the
         // start; their own height replaces that once they are drawn.
-        self.list.reset_with_uniform_height(self.rows.len(), line_height(cx));
+        self.list
+            .reset_with_uniform_height(self.rows.len(), line_height(cx));
         if let Some(anchor) = anchor {
             let ix = (0..self.rows.len()).find(|&i| self.row_key(i, cx) == anchor);
             if let Some(ix) = ix {
-                self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: top.offset_in_item });
+                self.list.scroll_to(ListOffset {
+                    item_ix: ix,
+                    offset_in_item: top.offset_in_item,
+                });
             } else {
-                self.list.scroll_to(ListOffset { item_ix: top.item_ix.min(self.rows.len().saturating_sub(1)), offset_in_item: px(0.) });
+                self.list.scroll_to(ListOffset {
+                    item_ix: top.item_ix.min(self.rows.len().saturating_sub(1)),
+                    offset_in_item: px(0.),
+                });
             }
         }
         self.recompute_find(cx);
@@ -561,14 +670,21 @@ impl CodeView {
 
     /// The files listed in `rows`, and those whose lines show.
     fn files_shown(&self, rows: &[Row], cx: &App) -> (Vec<String>, HashSet<String>) {
-        let Some(diff) = self.app(cx).and_then(|a| a.diff()) else { return (vec![], HashSet::new()) };
+        let Some(diff) = self.app(cx).and_then(|a| a.diff()) else {
+            return (vec![], HashSet::new());
+        };
         let mut listed = vec![];
         let mut open = HashSet::new();
         for (i, r) in rows.iter().enumerate() {
             if let Row::FileHeader(fi) = r {
-                let Some(f) = diff.files.get(*fi) else { continue };
+                let Some(f) = diff.files.get(*fi) else {
+                    continue;
+                };
                 listed.push(f.path().to_string());
-                if rows.get(i + 1).is_some_and(|n| !matches!(n, Row::FileHeader(_))) {
+                if rows
+                    .get(i + 1)
+                    .is_some_and(|n| !matches!(n, Row::FileHeader(_)))
+                {
                     open.insert(f.path().to_string());
                 }
             }
@@ -596,8 +712,18 @@ impl CodeView {
             let hash = SameRow::hash_all(&incoming);
             let slide = match slides.iter().position(|s| s.range == was) {
                 Some(i) if slides[i].now == hash => Some(slides.swap_remove(i)),
-                Some(i) if slides[i].was == Some(hash) => Some(slides.swap_remove(i).turn_back(&self.rows, now)),
-                _ if start => self.new_slide(was, &incoming, new.as_slice().first(), hash, &slides, now, line_height(cx)),
+                Some(i) if slides[i].was == Some(hash) => {
+                    Some(slides.swap_remove(i).turn_back(&self.rows, now))
+                }
+                _ if start => self.new_slide(
+                    was,
+                    &incoming,
+                    new.as_slice().first(),
+                    hash,
+                    &slides,
+                    now,
+                    line_height(cx),
+                ),
                 _ => None,
             };
             let Some(mut s) = slide else {
@@ -625,16 +751,35 @@ impl CodeView {
     /// Slide the rows at `was` out and `incoming` in, if that happens on screen. Rows of `slides`
     /// among them set off from what shows of them now. `below` is the row after them, `line` the
     /// height of a line.
-    fn new_slide(&self, was: Range<usize>, incoming: &[Row], below: Option<&Row>, hash: u64, slides: &[Slide], now: Instant, line: Pixels) -> Option<Slide> {
+    fn new_slide(
+        &self,
+        was: Range<usize>,
+        incoming: &[Row],
+        below: Option<&Row>,
+        hash: u64,
+        slides: &[Slide],
+        now: Instant,
+        line: Pixels,
+    ) -> Option<Slide> {
         let view = self.list.viewport_bounds();
         let bounds = |ix| self.list.bounds_for_item(ix);
-        let top = if was.is_empty() { was.start.checked_sub(1).and_then(bounds).map(|b| b.bottom()).or_else(|| Some(bounds(was.end)?.top())) } else { bounds(was.start).map(|b| b.top()) }?;
+        let top = if was.is_empty() {
+            was.start
+                .checked_sub(1)
+                .and_then(bounds)
+                .map(|b| b.bottom())
+                .or_else(|| Some(bounds(was.end)?.top()))
+        } else {
+            bounds(was.start).map(|b| b.top())
+        }?;
         let room = view.bottom() - top;
         if top < view.top() - px(1.) || room <= px(0.) {
             return None;
         }
         let sliding = slides.iter().find(|s| s.range == was);
-        let turned = slides.iter().any(|s| s.range.start < was.end && was.start < s.range.end);
+        let turned = slides
+            .iter()
+            .any(|s| s.range.start < was.end && was.start < s.range.end);
         let (mut out, mut out_heights, mut rest) = (vec![], vec![], px(0.));
         if let Some(s) = sliding.filter(|s| s.out.is_empty()) {
             // More of the same, like a gap opened twice: go on from what shows.
@@ -642,8 +787,16 @@ impl CodeView {
         } else {
             let mut sum = px(0.);
             for ix in was.clone() {
-                let shown = slides.iter().find(|s| s.range.contains(&ix)).and_then(|s| s.shown.get(ix - s.range.start).copied());
-                let Some(h) = shown.or_else(|| bounds(ix).map(|b| b.size.height)).filter(|_| sum < room) else { break };
+                let shown = slides
+                    .iter()
+                    .find(|s| s.range.contains(&ix))
+                    .and_then(|s| s.shown.get(ix - s.range.start).copied());
+                let Some(h) = shown
+                    .or_else(|| bounds(ix).map(|b| b.size.height))
+                    .filter(|_| sum < room)
+                else {
+                    break;
+                };
                 out.push(self.rows[ix].clone());
                 out_heights.push(h);
                 sum += h;
@@ -672,12 +825,22 @@ impl CodeView {
             in_heights = vec![];
         }
         let upper_in = summary(incoming.first()) && !summary(out.first());
-        let (upper, lower) = if upper_in { (in_heights, out_heights) } else { (out_heights, in_heights) };
+        let (upper, lower) = if upper_in {
+            (in_heights, out_heights)
+        } else {
+            (out_heights, in_heights)
+        };
         // With no code above but some below, lines belong to what is below.
         let above = was.start.checked_sub(1).and_then(|ix| self.rows.get(ix));
-        let hang = matches!(above, Some(Row::FileHeader(_) | Row::Gap { .. })) && matches!(below, Some(Row::Line(_)));
+        let hang = matches!(above, Some(Row::FileHeader(_) | Row::Gap { .. }))
+            && matches!(below, Some(Row::Line(_)));
         let (summary_in, summary_out) = (summary(incoming.first()), summary(out.first()));
-        let hangs = if upper_in { [!summary_in, !summary_out] } else { [!summary_out, !summary_in] }.map(|lines| hang && lines);
+        let hangs = if upper_in {
+            [!summary_in, !summary_out]
+        } else {
+            [!summary_out, !summary_in]
+        }
+        .map(|lines| hang && lines);
         Some(Slide {
             tween: Tween::new(now, SLIDE, Ease::InOut),
             was: (!turned).then(|| SameRow::hash_all(&self.rows[was])),
@@ -727,10 +890,20 @@ impl CodeView {
                     let Some(d) = app.diff().cloned() else { return };
                     if let Some(f) = d.files.iter().find(|f| f.path() == path) {
                         if let Some(t) = &f.new_text {
-                            app.request_highlight(d.to.clone(), f.diff.new_path.clone(), t.clone(), cx);
+                            app.request_highlight(
+                                d.to.clone(),
+                                f.diff.new_path.clone(),
+                                t.clone(),
+                                cx,
+                            );
                         }
                         if let Some(t) = &f.old_text {
-                            app.request_highlight(d.from.clone(), f.diff.old_path.clone(), t.clone(), cx);
+                            app.request_highlight(
+                                d.from.clone(),
+                                f.diff.old_path.clone(),
+                                t.clone(),
+                                cx,
+                            );
                         }
                     }
                 });
@@ -740,23 +913,38 @@ impl CodeView {
     }
 
     fn build_changes(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
-        let Some(app) = self.app(cx) else { return vec![] };
-        let Some(diff) = app.diff().cloned() else { return vec![] };
+        let Some(app) = self.app(cx) else {
+            return vec![];
+        };
+        let Some(diff) = app.diff().cloned() else {
+            return vec![];
+        };
         let mode = app.mode;
         let discussions: Vec<Discussion> = app.discussions().to_vec();
         let mut rows = vec![Row::Overview];
 
         // A new general comment is written right under the button that opened it: placed after
         // every existing comment, it opened out of sight when there were many.
-        if self.composer.as_ref().is_some_and(|c| matches!(c.target, ComposerTarget::General)) {
+        if self
+            .composer
+            .as_ref()
+            .is_some_and(|c| matches!(c.target, ComposerTarget::General))
+        {
             rows.push(Row::Composer);
         }
         // General discussion (not attached to a line).
-        for d in discussions.iter().filter(|d| d.anchor.is_none() && !d.is_system()) {
+        for d in discussions
+            .iter()
+            .filter(|d| d.anchor.is_none() && !d.is_system())
+        {
             rows.push(Row::Thread(d.id.clone()));
         }
         if diff.files.is_empty() {
-            rows.push(Row::Notice(if mode == DiffMode::Since { "No changes since your last review.".into() } else { "This merge request has no changes.".into() }));
+            rows.push(Row::Notice(if mode == DiffMode::Since {
+                "No changes since your last review.".into()
+            } else {
+                "This merge request has no changes.".into()
+            }));
         }
 
         for (fi, f) in diff.files.iter().enumerate() {
@@ -769,11 +957,21 @@ impl CodeView {
             let mut on_line: HashMap<(bool, u32), Vec<String>> = HashMap::new();
             let mut outdated = vec![];
             let mut unplaced = vec![];
-            let lines: Vec<&crate::diff_model::DiffLine> = f.diff.hunks.iter().flat_map(|h| &h.lines).collect();
-            for d in discussions.iter().filter(|d| d.anchor.as_ref().is_some_and(|a| a.new_path == f.diff.new_path || a.old_path == f.diff.old_path && f.diff.status == crate::diff_model::FileStatus::Deleted)) {
+            let lines: Vec<&crate::diff_model::DiffLine> =
+                f.diff.hunks.iter().flat_map(|h| &h.lines).collect();
+            for d in discussions.iter().filter(|d| {
+                d.anchor.as_ref().is_some_and(|a| {
+                    a.new_path == f.diff.new_path
+                        || a.old_path == f.diff.old_path
+                            && f.diff.status == crate::diff_model::FileStatus::Deleted
+                })
+            }) {
                 let a = d.anchor.as_ref().unwrap();
                 // An outdated thread goes on the line its own line became, once that is known.
-                let followed = d.outdated.then(|| app.outdated_at.get(&d.id).copied()).flatten();
+                let followed = d
+                    .outdated
+                    .then(|| app.outdated_at.get(&d.id).copied())
+                    .flatten();
                 if d.outdated && followed.is_none() {
                     outdated.push(d.id.clone());
                     continue;
@@ -785,8 +983,13 @@ impl CodeView {
                 });
                 let key = key.filter(|(new_side, _)| *new_side || mode == DiffMode::All);
                 let visible = key.is_some_and(|(new_side, n)| {
-                    lines.iter().any(|l| if new_side { l.kind != LineKind::Removed && l.new_no == Some(n) } else { l.kind == LineKind::Removed && l.old_no == Some(n) })
-                        || self.expanded_gaps.keys().any(|(p, _)| *p == path)
+                    lines.iter().any(|l| {
+                        if new_side {
+                            l.kind != LineKind::Removed && l.new_no == Some(n)
+                        } else {
+                            l.kind == LineKind::Removed && l.old_no == Some(n)
+                        }
+                    }) || self.expanded_gaps.keys().any(|(p, _)| *p == path)
                 });
                 match key {
                     Some(k) if visible => on_line.entry(k).or_default().push(d.id.clone()),
@@ -797,7 +1000,17 @@ impl CodeView {
             if !outdated.is_empty() {
                 let key = format!("outdated:{path}");
                 let open = self.open_groups.contains(&key);
-                rows.push(Row::ThreadGroup { file: fi, label: format!("{} outdated thread{}", outdated.len(), if outdated.len() == 1 { "" } else { "s" }).into(), ids: outdated.clone(), key });
+                rows.push(Row::ThreadGroup {
+                    file: fi,
+                    label: format!(
+                        "{} outdated thread{}",
+                        outdated.len(),
+                        if outdated.len() == 1 { "" } else { "s" }
+                    )
+                    .into(),
+                    ids: outdated.clone(),
+                    key,
+                });
                 if open {
                     rows.extend(outdated.into_iter().map(Row::Thread));
                 }
@@ -807,16 +1020,31 @@ impl CodeView {
                 continue;
             }
             if f.diff.hunks.is_empty() {
-                rows.push(Row::Notice(if f.diff.status == crate::diff_model::FileStatus::Renamed { "File renamed without changes.".into() } else { "No textual changes.".into() }));
+                rows.push(Row::Notice(
+                    if f.diff.status == crate::diff_model::FileStatus::Renamed {
+                        "File renamed without changes.".into()
+                    } else {
+                        "No textual changes.".into()
+                    },
+                ));
             }
 
             let composer_at = self.composer.as_ref().and_then(|c| match &c.target {
-                ComposerTarget::NewThread { path: p, old, new, .. } if *p == path => Some((*old, *new)),
+                ComposerTarget::NewThread {
+                    path: p, old, new, ..
+                } if *p == path => Some((*old, *new)),
                 _ => None,
             });
             let mut placed: HashSet<String> = HashSet::new();
             let mut push_line = |rows: &mut Vec<Row>, lr: LineRow, placed: &mut HashSet<String>| {
-                let keys = [lr.new.filter(|_| lr.kind != LineKind::Removed).map(|n| (true, n)), lr.old.filter(|_| lr.kind == LineKind::Removed).map(|o| (false, o))];
+                let keys = [
+                    lr.new
+                        .filter(|_| lr.kind != LineKind::Removed)
+                        .map(|n| (true, n)),
+                    lr.old
+                        .filter(|_| lr.kind == LineKind::Removed)
+                        .map(|o| (false, o)),
+                ];
                 let (old, new) = (lr.old, lr.new);
                 rows.push(Row::Line(lr));
                 for k in keys.into_iter().flatten() {
@@ -842,14 +1070,44 @@ impl CodeView {
             let not_added = f.diff.status != crate::diff_model::FileStatus::Added;
             for (hi, h) in f.diff.hunks.iter().enumerate() {
                 // Unchanged lines before this hunk: new [next_new, gap_end).
-                let gap_end = if h.new_count == 0 { h.new_start + 1 } else { h.new_start };
+                let gap_end = if h.new_count == 0 {
+                    h.new_start + 1
+                } else {
+                    h.new_start
+                };
                 let count = gap_end.saturating_sub(next_new);
-                let old_last = if h.old_count == 0 { h.old_start } else { h.old_start.saturating_sub(1) } as i64;
+                let old_last = if h.old_count == 0 {
+                    h.old_start
+                } else {
+                    h.old_start.saturating_sub(1)
+                } as i64;
                 let offset = old_last - (gap_end as i64 - 1);
                 if count > 0 && not_added {
-                    self.push_gap(&mut rows, fi, &path, hi, next_new, offset, count, h.section.clone().into(), true, new_text.as_ref(), &mut push_line, &mut placed);
+                    self.push_gap(
+                        &mut rows,
+                        fi,
+                        &path,
+                        hi,
+                        next_new,
+                        offset,
+                        count,
+                        h.section.clone().into(),
+                        true,
+                        new_text.as_ref(),
+                        &mut push_line,
+                        &mut placed,
+                    );
                 } else if !h.section.is_empty() {
-                    rows.push(Row::Gap { file: fi, gap: hi, old_start: 0, new_start: next_new, count: 0, section: h.section.clone().into(), above: false, below: false });
+                    rows.push(Row::Gap {
+                        file: fi,
+                        gap: hi,
+                        old_start: 0,
+                        new_start: next_new,
+                        count: 0,
+                        section: h.section.clone().into(),
+                        above: false,
+                        below: false,
+                    });
                 }
                 // Fold runs of skippable lines, unless a thread or the composer sits on one.
                 let reasons = f.class.reasons.get(hi).map(Vec::as_slice).unwrap_or(&[]);
@@ -857,20 +1115,62 @@ impl CodeView {
                 // before the line they became.
                 // The old lines of code moved with edits show where it went only while its source folds.
                 let edits: Vec<(&classify::MovedEdit, &(Vec<Changed>, Vec<Changed>))> =
-                    if fold && app.noise >= classify::Level::Mechanical { f.class.moved_edits.iter().zip(&f.words.moved).filter(|(e, _)| e.hunk == hi).collect() } else { vec![] };
-                let runs = if fold { classify::fold_runs(&h.lines, reasons, classify::MIN_FOLD, app.noise) } else { vec![] };
-                let runs = classify::split_runs(runs, &edits.iter().map(|(e, _)| e.before).collect::<Vec<_>>());
+                    if fold && app.noise >= classify::Level::Mechanical {
+                        f.class
+                            .moved_edits
+                            .iter()
+                            .zip(&f.words.moved)
+                            .filter(|(e, _)| e.hunk == hi)
+                            .collect()
+                    } else {
+                        vec![]
+                    };
+                let runs = if fold {
+                    classify::fold_runs(&h.lines, reasons, classify::MIN_FOLD, app.noise)
+                } else {
+                    vec![]
+                };
+                let runs = classify::split_runs(
+                    runs,
+                    &edits.iter().map(|(e, _)| e.before).collect::<Vec<_>>(),
+                );
                 // A line edited on its way here is compared with the old line shown above it.
                 let changed = |li: usize| {
-                    let moved = edits.iter().find(|(e, _)| e.became.contains(&li)).and_then(|(e, (_, words))| words.get(li - e.became.start));
-                    moved.or_else(|| f.words.hunks.get(hi)?.get(li)).cloned().flatten()
+                    let moved = edits
+                        .iter()
+                        .find(|(e, _)| e.became.contains(&li))
+                        .and_then(|(e, (_, words))| words.get(li - e.became.start));
+                    moved
+                        .or_else(|| f.words.hunks.get(hi)?.get(li))
+                        .cloned()
+                        .flatten()
                 };
                 let mut next_edit = 0;
                 let emit = |rows: &mut Vec<Row>, upto: usize, next_edit: &mut usize| {
-                    while let Some((e, (words, _))) = edits.get(*next_edit).filter(|(e, _)| e.before <= upto) {
-                        if let Some(src) = diff.files.get(e.from_file).and_then(|s| s.diff.hunks.get(e.from_hunk)) {
-                            for (l, changed) in src.lines.get(e.lines.clone()).unwrap_or(&[]).iter().zip(words) {
-                                rows.push(Row::Line(LineRow { file: e.from_file, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed.clone(), moved_from: true }));
+                    while let Some((e, (words, _))) =
+                        edits.get(*next_edit).filter(|(e, _)| e.before <= upto)
+                    {
+                        if let Some(src) = diff
+                            .files
+                            .get(e.from_file)
+                            .and_then(|s| s.diff.hunks.get(e.from_hunk))
+                        {
+                            for (l, changed) in src
+                                .lines
+                                .get(e.lines.clone())
+                                .unwrap_or(&[])
+                                .iter()
+                                .zip(words)
+                            {
+                                rows.push(Row::Line(LineRow {
+                                    file: e.from_file,
+                                    kind: l.kind,
+                                    old: l.old_no,
+                                    new: l.new_no,
+                                    text: Text::Owned(l.text.clone()),
+                                    changed: changed.clone(),
+                                    moved_from: true,
+                                }));
                             }
                         }
                         *next_edit += 1;
@@ -879,28 +1179,77 @@ impl CodeView {
                 let mut next = 0;
                 for run in runs {
                     let pinned = h.lines[run.start..run.end].iter().any(|l| {
-                        let key = if l.kind == LineKind::Removed { l.old_no.map(|o| (false, o)) } else { l.new_no.map(|n| (true, n)) };
-                        key.is_some_and(|k| on_line.contains_key(&k)) || composer_at == Some((l.old_no, l.new_no))
+                        let key = if l.kind == LineKind::Removed {
+                            l.old_no.map(|o| (false, o))
+                        } else {
+                            l.new_no.map(|n| (true, n))
+                        };
+                        key.is_some_and(|k| on_line.contains_key(&k))
+                            || composer_at == Some((l.old_no, l.new_no))
                     });
                     if pinned || self.expanded_folds.contains(&(path.clone(), hi, run.start)) {
                         continue;
                     }
                     for (li, l) in h.lines.iter().enumerate().take(run.start).skip(next) {
                         emit(&mut rows, li, &mut next_edit);
-                        push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed(li), moved_from: false }, &mut placed);
+                        push_line(
+                            &mut rows,
+                            LineRow {
+                                file: fi,
+                                kind: l.kind,
+                                old: l.old_no,
+                                new: l.new_no,
+                                text: Text::Owned(l.text.clone()),
+                                changed: changed(li),
+                                moved_from: false,
+                            },
+                            &mut placed,
+                        );
                     }
                     emit(&mut rows, run.start, &mut next_edit);
-                    let label = fold_label(&run, &h.lines[run.start..run.end], &reasons[run.start..run.end.min(reasons.len())], f, &diff);
-                    rows.push(Row::Fold { file: fi, hunk: hi, start: run.start, count: run.end - run.start, label: label.into() });
+                    let label = fold_label(
+                        &run,
+                        &h.lines[run.start..run.end],
+                        &reasons[run.start..run.end.min(reasons.len())],
+                        f,
+                        &diff,
+                    );
+                    rows.push(Row::Fold {
+                        file: fi,
+                        hunk: hi,
+                        start: run.start,
+                        count: run.end - run.start,
+                        label: label.into(),
+                    });
                     next = run.end;
                 }
                 for (li, l) in h.lines.iter().enumerate().skip(next) {
                     emit(&mut rows, li, &mut next_edit);
-                    push_line(&mut rows, LineRow { file: fi, kind: l.kind, old: l.old_no, new: l.new_no, text: Text::Owned(l.text.clone()), changed: changed(li), moved_from: false }, &mut placed);
+                    push_line(
+                        &mut rows,
+                        LineRow {
+                            file: fi,
+                            kind: l.kind,
+                            old: l.old_no,
+                            new: l.new_no,
+                            text: Text::Owned(l.text.clone()),
+                            changed: changed(li),
+                            moved_from: false,
+                        },
+                        &mut placed,
+                    );
                 }
                 emit(&mut rows, usize::MAX, &mut next_edit);
-                next_new = if h.new_count == 0 { h.new_start + 1 } else { h.new_start + h.new_count };
-                let next_old = if h.old_count == 0 { h.old_start + 1 } else { h.old_start + h.old_count };
+                next_new = if h.new_count == 0 {
+                    h.new_start + 1
+                } else {
+                    h.new_start + h.new_count
+                };
+                let next_old = if h.old_count == 0 {
+                    h.old_start + 1
+                } else {
+                    h.old_start + h.old_count
+                };
                 trailing_offset = next_old as i64 - next_new as i64;
             }
             // Trailing unchanged lines.
@@ -908,7 +1257,20 @@ impl CodeView {
                 let total = t.line_count() as u32;
                 if !f.diff.hunks.is_empty() && next_new <= total && not_added {
                     let gi = f.diff.hunks.len();
-                    self.push_gap(&mut rows, fi, &path, gi, next_new, trailing_offset, total - next_new + 1, SharedString::default(), false, Some(t), &mut push_line, &mut placed);
+                    self.push_gap(
+                        &mut rows,
+                        fi,
+                        &path,
+                        gi,
+                        next_new,
+                        trailing_offset,
+                        total - next_new + 1,
+                        SharedString::default(),
+                        false,
+                        Some(t),
+                        &mut push_line,
+                        &mut placed,
+                    );
                 }
             }
             // Threads whose line is not visible.
@@ -918,7 +1280,12 @@ impl CodeView {
                 let open = self.open_groups.contains(&key);
                 rows.push(Row::ThreadGroup {
                     file: fi,
-                    label: format!("{} thread{} on lines not shown", unplaced.len(), if unplaced.len() == 1 { "" } else { "s" }).into(),
+                    label: format!(
+                        "{} thread{} on lines not shown",
+                        unplaced.len(),
+                        if unplaced.len() == 1 { "" } else { "s" }
+                    )
+                    .into(),
                     ids: unplaced.clone(),
                     key,
                 });
@@ -948,16 +1315,41 @@ impl CodeView {
     ) {
         // The first gap has no hunk above it, the trailing one none below.
         let (above, below) = (gap > 0, section_below);
-        let (top, bottom) = self.expanded_gaps.get(&(path.to_string(), gap)).copied().unwrap_or((0, 0));
+        let (top, bottom) = self
+            .expanded_gaps
+            .get(&(path.to_string(), gap))
+            .copied()
+            .unwrap_or((0, 0));
         let Some(t) = text else {
-            rows.push(Row::Gap { file: fi, gap, old_start: (new_start as i64 + offset).max(1) as u32, new_start, count, section, above, below });
+            rows.push(Row::Gap {
+                file: fi,
+                gap,
+                old_start: (new_start as i64 + offset).max(1) as u32,
+                new_start,
+                count,
+                section,
+                above,
+                below,
+            });
             return;
         };
         let top = top.min(count);
         let bottom = bottom.min(count - top);
         let mut line = |rows: &mut Vec<Row>, n: u32, placed: &mut HashSet<String>| {
             let old = (n as i64 + offset).max(1) as u32;
-            push_line(rows, LineRow { file: fi, kind: LineKind::Context, old: Some(old), new: Some(n), text: Text::File(t.clone(), n), changed: None, moved_from: false }, placed);
+            push_line(
+                rows,
+                LineRow {
+                    file: fi,
+                    kind: LineKind::Context,
+                    old: Some(old),
+                    new: Some(n),
+                    text: Text::File(t.clone(), n),
+                    changed: None,
+                    moved_from: false,
+                },
+                placed,
+            );
         };
         for n in new_start..new_start + top {
             line(rows, n, placed);
@@ -966,7 +1358,16 @@ impl CodeView {
         let rest = new_start + top;
         // Opened all the way, the code is continuous and needs no heading.
         if hidden > 0 {
-            rows.push(Row::Gap { file: fi, gap, old_start: (rest as i64 + offset).max(1) as u32, new_start: rest, count: hidden, section, above, below });
+            rows.push(Row::Gap {
+                file: fi,
+                gap,
+                old_start: (rest as i64 + offset).max(1) as u32,
+                new_start: rest,
+                count: hidden,
+                section,
+                above,
+                below,
+            });
         }
         for n in rest + hidden..new_start + count {
             line(rows, n, placed);
@@ -974,16 +1375,33 @@ impl CodeView {
     }
 
     fn build_file(&mut self, abs: &std::path::Path, cx: &mut Context<Self>) -> Vec<Row> {
-        let Some(app_entity) = self.app.upgrade() else { return vec![] };
+        let Some(app_entity) = self.app.upgrade() else {
+            return vec![];
+        };
         let text = app_entity.update(cx, |app, cx| app.file_text(abs, cx));
         let app = app_entity.read(cx);
-        let Some(text) = text else { return vec![Row::Notice("Could not read this file.".into())] };
+        let Some(text) = text else {
+            return vec![Row::Notice("Could not read this file.".into())];
+        };
         self.file_text = Some(text.clone());
         self.file_rel = app.rel_path(abs);
         let rel = self.file_rel.clone();
         let full = app.full.clone();
-        let changed = rel.as_ref().and_then(|r| full.as_ref().and_then(|d| d.files.iter().find(|f| f.diff.new_path == *r)));
-        let added: HashSet<u32> = changed.map(|f| f.diff.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind == LineKind::Added).filter_map(|l| l.new_no).collect()).unwrap_or_default();
+        let changed = rel.as_ref().and_then(|r| {
+            full.as_ref()
+                .and_then(|d| d.files.iter().find(|f| f.diff.new_path == *r))
+        });
+        let added: HashSet<u32> = changed
+            .map(|f| {
+                f.diff
+                    .hunks
+                    .iter()
+                    .flat_map(|h| &h.lines)
+                    .filter(|l| l.kind == LineKind::Added)
+                    .filter_map(|l| l.new_no)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut on_line: HashMap<u32, Vec<String>> = HashMap::new();
         if let (Some(r), true) = (&rel, changed.is_some()) {
             for d in app.discussions().iter().filter(|d| !d.outdated) {
@@ -1003,8 +1421,20 @@ impl CodeView {
         let mut rows = Vec::with_capacity(text.line_count() + 1);
         rows.push(Row::FileTop);
         for n in 1..=text.line_count() as u32 {
-            let kind = if added.contains(&n) { LineKind::Added } else { LineKind::Context };
-            rows.push(Row::Line(LineRow { file: usize::MAX, kind, old: None, new: Some(n), text: Text::File(text.clone(), n), changed: None, moved_from: false }));
+            let kind = if added.contains(&n) {
+                LineKind::Added
+            } else {
+                LineKind::Context
+            };
+            rows.push(Row::Line(LineRow {
+                file: usize::MAX,
+                kind,
+                old: None,
+                new: Some(n),
+                text: Text::File(text.clone(), n),
+                changed: None,
+                moved_from: false,
+            }));
             if let Some(ids) = on_line.get(&n) {
                 rows.extend(ids.iter().cloned().map(Row::Thread));
             }
@@ -1023,10 +1453,15 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let ix = self.rows.iter().position(|r| matches!(r, Row::Line(l) if l.new == Some(line) && l.kind != LineKind::Removed));
+        let ix = self.rows.iter().position(
+            |r| matches!(r, Row::Line(l) if l.new == Some(line) && l.kind != LineKind::Removed),
+        );
         if let Some(ix) = ix {
             // Leave some context above the target line.
-            self.list.scroll_to(ListOffset { item_ix: ix.saturating_sub(8), offset_in_item: px(0.) });
+            self.list.scroll_to(ListOffset {
+                item_ix: ix.saturating_sub(8),
+                offset_in_item: px(0.),
+            });
             self.flash = Some(ix);
             self.cursor = Some((ix, _col.unwrap_or(0)));
         }
@@ -1041,19 +1476,41 @@ impl CodeView {
         }
         let Some(app) = self.app(cx) else { return };
         let Some(diff) = app.diff() else { return };
-        let Some(fi) = diff.files.iter().position(|f| f.path() == path) else { return };
-        if let Some(ix) = self.rows.iter().position(|r| matches!(r, Row::FileHeader(f) if *f == fi)) {
-            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        let Some(fi) = diff.files.iter().position(|f| f.path() == path) else {
+            return;
+        };
+        if let Some(ix) = self
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::FileHeader(f) if *f == fi))
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
         }
         cx.notify();
     }
 
     pub fn jump_file(&mut self, dir: i32, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix;
-        let headers: Vec<usize> = self.rows.iter().enumerate().filter(|(_, r)| matches!(r, Row::FileHeader(_))).map(|(i, _)| i).collect();
-        let target = if dir > 0 { headers.iter().find(|&&i| i > top) } else { headers.iter().rev().find(|&&i| i < top) };
+        let headers: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Row::FileHeader(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let target = if dir > 0 {
+            headers.iter().find(|&&i| i > top)
+        } else {
+            headers.iter().rev().find(|&&i| i < top)
+        };
         if let Some(&ix) = target {
-            self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+            self.list.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
             cx.notify();
         }
     }
@@ -1063,8 +1520,15 @@ impl CodeView {
     fn line_path(&self, lr: &LineRow, cx: &App) -> Option<(PathBuf, String)> {
         let app = self.app(cx)?;
         if lr.file == usize::MAX {
-            let ViewKind::File(abs) = &self.kind else { return None };
-            return Some((abs.clone(), self.file_rel.clone().unwrap_or_else(|| abs.to_string_lossy().into_owned())));
+            let ViewKind::File(abs) = &self.kind else {
+                return None;
+            };
+            return Some((
+                abs.clone(),
+                self.file_rel
+                    .clone()
+                    .unwrap_or_else(|| abs.to_string_lossy().into_owned()),
+            ));
         }
         let f = app.diff()?.files.get(lr.file)?;
         let wt = app.worktree()?;
@@ -1074,12 +1538,21 @@ impl CodeView {
     /// The symbol at the text cursor, used by the go to definition and find usages keys.
     pub fn selected_word(&self) -> Option<String> {
         let (row, ix) = self.cursor?;
-        let Row::Line(l) = self.rows.get(row)? else { return None };
+        let Row::Line(l) = self.rows.get(row)? else {
+            return None;
+        };
         word_at(l.text.as_str(), ix).map(|(_, w)| w)
     }
 
-    fn symbol_target(&self, row: usize, ix: usize, cx: &App) -> Option<(PathBuf, u32, usize, String)> {
-        let Row::Line(l) = self.rows.get(row)? else { return None };
+    fn symbol_target(
+        &self,
+        row: usize,
+        ix: usize,
+        cx: &App,
+    ) -> Option<(PathBuf, u32, usize, String)> {
+        let Row::Line(l) = self.rows.get(row)? else {
+            return None;
+        };
         if l.kind == LineKind::Removed {
             return None; // the worktree holds the new version only
         }
@@ -1088,20 +1561,46 @@ impl CodeView {
         Some((abs, l.new?, range.start, word))
     }
 
-    pub fn definition_at(&mut self, row: usize, ix: usize, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((abs, line, col, word)) = self.symbol_target(row, ix, cx) else { return };
-        let _ = self.app.update(cx, |app, cx| app.go_to_definition(abs, line, col, word, new_tab, window, cx));
+    pub fn definition_at(
+        &mut self,
+        row: usize,
+        ix: usize,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((abs, line, col, word)) = self.symbol_target(row, ix, cx) else {
+            return;
+        };
+        let _ = self.app.update(cx, |app, cx| {
+            app.go_to_definition(abs, line, col, word, new_tab, window, cx)
+        });
     }
 
-    pub fn definition_at_cursor(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn definition_at_cursor(
+        &mut self,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((row, ix)) = self.cursor {
             self.definition_at(row, ix, new_tab, window, cx);
         }
     }
 
-    pub fn usages_at(&mut self, row: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((abs, line, col, word)) = self.symbol_target(row, ix, cx) else { return };
-        let _ = self.app.update(cx, |app, cx| app.find_usages(abs, line, col, word, window, cx));
+    pub fn usages_at(
+        &mut self,
+        row: usize,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((abs, line, col, word)) = self.symbol_target(row, ix, cx) else {
+            return;
+        };
+        let _ = self.app.update(cx, |app, cx| {
+            app.find_usages(abs, line, col, word, window, cx)
+        });
     }
 
     pub fn usages_at_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1110,11 +1609,19 @@ impl CodeView {
         }
     }
 
-    fn on_text_hover(&mut self, row: usize, ix: Option<usize>, modifiers: Modifiers, cx: &mut Context<Self>) {
+    fn on_text_hover(
+        &mut self,
+        row: usize,
+        ix: Option<usize>,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
         self.hovered = ix.map(|i| (row, i));
         let word = if modifiers.secondary(cx) {
             ix.and_then(|i| match self.rows.get(row) {
-                Some(Row::Line(l)) if l.kind != LineKind::Removed => word_at(l.text.as_str(), i).map(|(r, _)| (row, r)),
+                Some(Row::Line(l)) if l.kind != LineKind::Removed => {
+                    word_at(l.text.as_str(), i).map(|(r, _)| (row, r))
+                }
                 _ => None,
             })
         } else {
@@ -1126,8 +1633,16 @@ impl CodeView {
         }
     }
 
-    fn on_text_mouse_down(&mut self, row: usize, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((r, ix)) = self.hovered.filter(|(r, _)| *r == row) else { return };
+    fn on_text_mouse_down(
+        &mut self,
+        row: usize,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((r, ix)) = self.hovered.filter(|(r, _)| *r == row) else {
+            return;
+        };
         self.menu = None;
         match ev.button {
             MouseButton::Left if ev.modifiers.secondary(cx) => {
@@ -1146,7 +1661,11 @@ impl CodeView {
                     Some(Row::Line(l)) => word_at(l.text.as_str(), ix),
                     _ => None,
                 };
-                self.menu = Some(ContextMenu { position: ev.position, row: r, word });
+                self.menu = Some(ContextMenu {
+                    position: ev.position,
+                    row: r,
+                    word,
+                });
                 cx.notify();
             }
             _ => {
@@ -1157,18 +1676,41 @@ impl CodeView {
         }
     }
 
-    pub fn open_composer_at(&mut self, row: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Row::Line(l)) = self.rows.get(row).cloned() else { return };
-        let Some((_, rel)) = self.line_path(&l, cx) else { return };
+    pub fn open_composer_at(
+        &mut self,
+        row: usize,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Row::Line(l)) = self.rows.get(row).cloned() else {
+            return;
+        };
+        let Some((_, rel)) = self.line_path(&l, cx) else {
+            return;
+        };
         let path = if l.kind == LineKind::Removed && l.file != usize::MAX {
-            self.app(cx).and_then(|a| a.diff().and_then(|d| d.files.get(l.file)).map(|f| f.diff.new_path.clone())).unwrap_or(rel)
+            self.app(cx)
+                .and_then(|a| {
+                    a.diff()
+                        .and_then(|d| d.files.get(l.file))
+                        .map(|f| f.diff.new_path.clone())
+                })
+                .unwrap_or(rel)
         } else {
             rel
         };
         // Shift-click extends an open new-thread composer into a range.
         if extend {
             if let Some(c) = &mut self.composer {
-                if let ComposerTarget::NewThread { path: p, old, new, start, .. } = &mut c.target {
+                if let ComposerTarget::NewThread {
+                    path: p,
+                    old,
+                    new,
+                    start,
+                    ..
+                } = &mut c.target
+                {
                     if *p == path {
                         let first = start.unwrap_or((*old, *new));
                         *start = Some(first);
@@ -1182,17 +1724,37 @@ impl CodeView {
         }
         let old = l.old.filter(|_| l.kind != LineKind::Added);
         let new = l.new.filter(|_| l.kind != LineKind::Removed);
-        let direct = matches!(self.kind, ViewKind::Changes) && self.app(cx).is_some_and(|a| a.mode == DiffMode::All);
-        let can = self.app(cx).is_some_and(|a| a.anchor_for(&path, old, new, None, direct).is_some());
+        let direct = matches!(self.kind, ViewKind::Changes)
+            && self.app(cx).is_some_and(|a| a.mode == DiffMode::All);
+        let can = self
+            .app(cx)
+            .is_some_and(|a| a.anchor_for(&path, old, new, None, direct).is_some());
         if !can {
-            let _ = self.app.update(cx, |app, cx| app.notify_info("This line can't be commented on (it is not part of the merge request's diff).", cx));
+            let _ = self.app.update(cx, |app, cx| {
+                app.notify_info(
+                    "This line can't be commented on (it is not part of the merge request's diff).",
+                    cx,
+                )
+            });
             return;
         }
         let selected = match &l.text {
             t => t.as_str().to_string(),
         };
         self.drop_closing_composer();
-        self.composer = Some(Composer::new(ComposerTarget::NewThread { path, old, new, start: None, direct, line_text: selected }, None, window, cx));
+        self.composer = Some(Composer::new(
+            ComposerTarget::NewThread {
+                path,
+                old,
+                new,
+                start: None,
+                direct,
+                line_text: selected,
+            },
+            None,
+            window,
+            cx,
+        ));
         self.grow_open(GrowKey::Composer, None, cx);
         self.rebuild(cx);
     }
@@ -1200,16 +1762,36 @@ impl CodeView {
     pub fn open_reply(&mut self, disc: String, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_closing_composer();
         let from = self.row_height(&GrowKey::Thread(disc.clone()));
-        self.composer = Some(Composer::new(ComposerTarget::Reply(disc.clone()), None, window, cx));
+        self.composer = Some(Composer::new(
+            ComposerTarget::Reply(disc.clone()),
+            None,
+            window,
+            cx,
+        ));
         self.grow_open(GrowKey::Thread(disc), from, cx);
         self.list.remeasure();
         cx.notify();
     }
 
-    pub fn open_edit(&mut self, disc: String, note: String, body: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_edit(
+        &mut self,
+        disc: String,
+        note: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.drop_closing_composer();
         let from = self.row_height(&GrowKey::Thread(disc.clone()));
-        self.composer = Some(Composer::new(ComposerTarget::Edit { disc: disc.clone(), note }, Some(body), window, cx));
+        self.composer = Some(Composer::new(
+            ComposerTarget::Edit {
+                disc: disc.clone(),
+                note,
+            },
+            Some(body),
+            window,
+            cx,
+        ));
         self.grow_open(GrowKey::Thread(disc), from, cx);
         self.list.remeasure();
         cx.notify();
@@ -1227,7 +1809,8 @@ impl CodeView {
 
     /// Close the comment box at once, as when its comment has been posted.
     pub fn close_composer(&mut self, cx: &mut Context<Self>) {
-        self.grows.retain(|g| !matches!(g.end, GrowEnd::DropComposer));
+        self.grows
+            .retain(|g| !matches!(g.end, GrowEnd::DropComposer));
         self.composer_from = None;
         self.composer = None;
         self.rebuild(cx);
@@ -1235,16 +1818,25 @@ impl CodeView {
 
     /// Cancel the comment box: its row shrinks back to what it was, then the box goes.
     pub fn cancel_composer(&mut self, cx: &mut Context<Self>) {
-        let Some((key, before)) = self.composer_from.take() else { return self.close_composer(cx) };
-        let Some(from) = self.current_height(&key) else { return self.close_composer(cx) };
+        let Some((key, before)) = self.composer_from.take() else {
+            return self.close_composer(cx);
+        };
+        let Some(from) = self.current_height(&key) else {
+            return self.close_composer(cx);
+        };
         self.start_grow(key, from, Some(before), GrowEnd::DropComposer, cx);
         cx.notify();
     }
 
     /// A box still shrinking away goes at once when another one opens.
     fn drop_closing_composer(&mut self) {
-        if self.grows.iter().any(|g| matches!(g.end, GrowEnd::DropComposer)) {
-            self.grows.retain(|g| !matches!(g.end, GrowEnd::DropComposer));
+        if self
+            .grows
+            .iter()
+            .any(|g| matches!(g.end, GrowEnd::DropComposer))
+        {
+            self.grows
+                .retain(|g| !matches!(g.end, GrowEnd::DropComposer));
             self.composer = None;
         }
         self.composer_from = None;
@@ -1262,10 +1854,26 @@ impl CodeView {
     }
 
     /// Animate `key`'s row from `from`, in place of any animation it is in.
-    fn start_grow(&mut self, key: GrowKey, from: Pixels, to: Option<Pixels>, end: GrowEnd, cx: &App) {
+    fn start_grow(
+        &mut self,
+        key: GrowKey,
+        from: Pixels,
+        to: Option<Pixels>,
+        end: GrowEnd,
+        cx: &App,
+    ) {
         self.grows.retain(|g| g.key != key);
         let tween = Tween::new(motion::now(cx), SLIDE, Ease::InOut);
-        self.grows.push(Grow { key, from, to, tween, natural: Default::default(), end, shown: from, frames: Frames::default() });
+        self.grows.push(Grow {
+            key,
+            from,
+            to,
+            tween,
+            natural: Default::default(),
+            end,
+            shown: from,
+            frames: Frames::default(),
+        });
     }
 
     fn animates(&self, cx: &App) -> bool {
@@ -1282,17 +1890,30 @@ impl CodeView {
 
     /// The row's height on screen now, if it is on screen.
     fn row_height(&self, key: &GrowKey) -> Option<Pixels> {
-        self.list.bounds_for_item(self.row_of(key)?).map(|b| b.size.height)
+        self.list
+            .bounds_for_item(self.row_of(key)?)
+            .map(|b| b.size.height)
     }
 
     /// The row's height mid-animation, or on screen.
     fn current_height(&self, key: &GrowKey) -> Option<Pixels> {
-        self.grows.iter().find(|g| g.key == *key).map(|g| g.shown).or_else(|| self.row_height(key))
+        self.grows
+            .iter()
+            .find(|g| g.key == *key)
+            .map(|g| g.shown)
+            .or_else(|| self.row_height(key))
     }
 
     pub fn toggle_group(&mut self, key: String, cx: &mut Context<Self>) {
-        let thread = key.strip_prefix("thread:").filter(|_| self.animates(cx)).map(|id| GrowKey::Thread(id.to_string()));
-        let shutting = self.grows.iter().find(|g| matches!(&g.end, GrowEnd::CloseGroup(k) if *k == key)).map(|g| g.shown);
+        let thread = key
+            .strip_prefix("thread:")
+            .filter(|_| self.animates(cx))
+            .map(|id| GrowKey::Thread(id.to_string()));
+        let shutting = self
+            .grows
+            .iter()
+            .find(|g| matches!(&g.end, GrowEnd::CloseGroup(k) if *k == key))
+            .map(|g| g.shown);
         if let Some(gk) = thread {
             if let Some(from) = shutting {
                 // Open it again from where it is.
@@ -1364,27 +1985,44 @@ impl CodeView {
         if let Some(w) = self.selected_word() {
             input.update(cx, |i, cx| i.set_value(w, window, cx));
         }
-        let sub = cx.subscribe_in(&input, window, |v, _, ev: &InputEvent, window, cx| match ev {
-            // Enter can report a change too, without one: that must not go back to the first match.
-            InputEvent::Change => {
-                if v.find.as_ref().is_some_and(|f| *f.input.read(cx).value() != *f.query) {
-                    v.recompute_find(cx);
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |v, _, ev: &InputEvent, window, cx| match ev {
+                // Enter can report a change too, without one: that must not go back to the first match.
+                InputEvent::Change => {
+                    if v.find
+                        .as_ref()
+                        .is_some_and(|f| *f.input.read(cx).value() != *f.query)
+                    {
+                        v.recompute_find(cx);
+                    }
                 }
-            }
-            // With keys such as Vim's `n` for the next match, Enter goes to the first and leaves
-            // the text field, where they would only type.
-            InputEvent::PressEnter { shift: false, .. } if super::keys::types_in_text_fields(&FindNext, cx) => {
-                v.find_step(0, cx);
-                let app = v.app.clone();
-                window.defer(cx, move |window, cx| {
-                    let _ = app.update(cx, |app, cx| app.focus_handle().focus(window, cx));
-                });
-            }
-            InputEvent::PressEnter { shift, .. } => v.find_step(if *shift { -1 } else { 1 }, cx),
-            _ => {}
-        });
+                // With keys such as Vim's `n` for the next match, Enter goes to the first and leaves
+                // the text field, where they would only type.
+                InputEvent::PressEnter { shift: false, .. }
+                    if super::keys::types_in_text_fields(&FindNext, cx) =>
+                {
+                    v.find_step(0, cx);
+                    let app = v.app.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ = app.update(cx, |app, cx| app.focus_handle().focus(window, cx));
+                    });
+                }
+                InputEvent::PressEnter { shift, .. } => {
+                    v.find_step(if *shift { -1 } else { 1 }, cx)
+                }
+                _ => {}
+            },
+        );
         input.update(cx, |i, cx| i.focus(window, cx));
-        self.find = Some(FindState { input, matches: vec![], current: 0, _sub: sub, query: String::new() });
+        self.find = Some(FindState {
+            input,
+            matches: vec![],
+            current: 0,
+            _sub: sub,
+            query: String::new(),
+        });
         self.recompute_find(cx);
     }
 
@@ -1421,7 +2059,11 @@ impl CodeView {
             }
         }
         let top = self.list.logical_scroll_top().item_ix;
-        find.current = find.matches.iter().position(|(r, _)| *r >= top).unwrap_or(0);
+        find.current = find
+            .matches
+            .iter()
+            .position(|(r, _)| *r >= top)
+            .unwrap_or(0);
         cx.notify();
     }
 
@@ -1434,7 +2076,10 @@ impl CodeView {
         let n = find.matches.len() as i32;
         find.current = ((find.current as i32 + dir).rem_euclid(n)) as usize;
         let row = find.matches[find.current].0;
-        self.list.scroll_to(ListOffset { item_ix: row.saturating_sub(6), offset_in_item: px(0.) });
+        self.list.scroll_to(ListOffset {
+            item_ix: row.saturating_sub(6),
+            offset_in_item: px(0.),
+        });
         cx.notify();
     }
 
@@ -1443,11 +2088,18 @@ impl CodeView {
     fn render_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let sliding = self.slides.iter().find(|s| s.range.contains(&ix)).map(|s| {
             let k = ix - s.range.start;
-            (s.hangs(k), k, s.shown.get(k).copied().unwrap_or_default(), s.comes_in(k).then(|| s.heights.clone()))
+            (
+                s.hangs(k),
+                k,
+                s.shown.get(k).copied().unwrap_or_default(),
+                s.comes_in(k).then(|| s.heights.clone()),
+            )
         });
         let row = self.render_row_content(ix, window, cx);
         let row = self.wrap_grow(ix, row);
-        let Some((hangs, k, shown, heights)) = sliding else { return row };
+        let Some((hangs, k, shown, heights)) = sliding else {
+            return row;
+        };
         clip_row(row, shown, hangs, move |full| {
             if let Some(heights) = &heights {
                 heights.borrow_mut()[k] = full;
@@ -1462,24 +2114,49 @@ impl CodeView {
             Some(Row::Composer) => GrowKey::Composer,
             _ => return row,
         };
-        let Some(g) = self.grows.iter().find(|g| g.key == key) else { return row };
+        let Some(g) = self.grows.iter().find(|g| g.key == key) else {
+            return row;
+        };
         let natural = g.natural.clone();
         clip_row(row, g.shown, false, move |full| natural.set(Some(full)))
     }
 
     /// Whether a resolved thread is shrinking shut, so still drawn open.
     pub fn is_shutting(&self, id: &str) -> bool {
-        self.grows.iter().any(|g| matches!(&g.end, GrowEnd::CloseGroup(k) if k.strip_prefix("thread:") == Some(id)))
+        self.grows.iter().any(
+            |g| matches!(&g.end, GrowEnd::CloseGroup(k) if k.strip_prefix("thread:") == Some(id)),
+        )
     }
 
-    fn render_row_content(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
+    fn render_row_content(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self.rows.get(ix).cloned() else {
+            return div().into_any_element();
+        };
         match row {
             Row::Line(l) => self.render_line(ix, &l, cx),
             Row::FileHeader(fi) => self.render_file_header(fi, cx),
             Row::FileTop => self.render_file_top(cx),
-            Row::Gap { file, gap, count, section, above, below, .. } => self.render_gap(file, gap, count, section, above, below, cx),
-            Row::Fold { file, hunk, start, count, label } => self.render_fold(ix, file, hunk, start, count, label, cx),
+            Row::Gap {
+                file,
+                gap,
+                count,
+                section,
+                above,
+                below,
+                ..
+            } => self.render_gap(file, gap, count, section, above, below, cx),
+            Row::Fold {
+                file,
+                hunk,
+                start,
+                count,
+                label,
+            } => self.render_fold(ix, file, hunk, start, count, label, cx),
             Row::Thread(id) => threads::render_thread(self, &id, window, cx),
             Row::Composer => threads::render_composer(self, window, cx),
             Row::ThreadGroup { label, key, .. } => {
@@ -1505,7 +2182,13 @@ impl CodeView {
             }
             Row::Notice(text) => {
                 let p = palette(cx);
-                div().pl(px(110.)).py_2().text_size(UI_SIZE).text_color(p.muted).child(text).into_any_element()
+                div()
+                    .pl(px(110.))
+                    .py_2()
+                    .text_size(UI_SIZE)
+                    .text_color(p.muted)
+                    .child(text)
+                    .into_any_element()
             }
             Row::Overview => threads::render_overview(self, window, cx),
         }
@@ -1522,36 +2205,83 @@ impl CodeView {
         if let Some(app) = app {
             let hl = if l.file == usize::MAX {
                 match &self.kind {
-                    ViewKind::File(abs) => app.highlights_for("fs", &crate::util::slashes(abs)).and_then(|h| l.new.and_then(|n| h.get(n as usize - 1).cloned())),
+                    ViewKind::File(abs) => app
+                        .highlights_for("fs", &crate::util::slashes(abs))
+                        .and_then(|h| l.new.and_then(|n| h.get(n as usize - 1).cloned())),
                     _ => None,
                 }
             } else {
                 app.diff().and_then(|d| {
                     let f = d.files.get(l.file)?;
-                    let (rev, path, n) = if l.kind == LineKind::Removed { (&d.from, &f.diff.old_path, l.old?) } else { (&d.to, &f.diff.new_path, l.new?) };
+                    let (rev, path, n) = if l.kind == LineKind::Removed {
+                        (&d.from, &f.diff.old_path, l.old?)
+                    } else {
+                        (&d.to, &f.diff.new_path, l.new?)
+                    };
                     app.highlights_for(rev, path)?.get(n as usize - 1).cloned()
                 })
             };
             if let Some(hl) = hl {
-                highlights = hl.into_iter().filter(|(r, _)| r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)).collect();
+                highlights = hl
+                    .into_iter()
+                    .filter(|(r, _)| {
+                        r.end <= text.len()
+                            && text.is_char_boundary(r.start)
+                            && text.is_char_boundary(r.end)
+                    })
+                    .collect();
             }
         }
         // The changed words, find matches and the cmd-hover underline are layered on top, in this order.
         if let Some(changed) = &l.changed {
-            let style = HighlightStyle { background_color: Some(if l.kind == LineKind::Removed { p.del_word } else { p.add_word }), ..Default::default() };
-            highlights = layer(highlights, changed.iter().map(|r| (r.clone(), style)).collect());
+            let style = HighlightStyle {
+                background_color: Some(if l.kind == LineKind::Removed {
+                    p.del_word
+                } else {
+                    p.add_word
+                }),
+                ..Default::default()
+            };
+            highlights = layer(
+                highlights,
+                changed.iter().map(|r| (r.clone(), style)).collect(),
+            );
         }
         if let Some(ms) = self.match_index.get(&ix) {
-            let current = self.find.as_ref().and_then(|f| f.matches.get(f.current)).cloned();
+            let current = self
+                .find
+                .as_ref()
+                .and_then(|f| f.matches.get(f.current))
+                .cloned();
             let style = |r: &Range<usize>| {
-                let is_current = current.as_ref().is_some_and(|(cr, rr)| *cr == ix && rr == r);
-                HighlightStyle { background_color: Some(if is_current { p.search_current } else { p.search }), ..Default::default() }
+                let is_current = current
+                    .as_ref()
+                    .is_some_and(|(cr, rr)| *cr == ix && rr == r);
+                HighlightStyle {
+                    background_color: Some(if is_current {
+                        p.search_current
+                    } else {
+                        p.search
+                    }),
+                    ..Default::default()
+                }
             };
-            highlights = layer(highlights, ms.iter().map(|r| (r.clone(), style(r))).collect());
+            highlights = layer(
+                highlights,
+                ms.iter().map(|r| (r.clone(), style(r))).collect(),
+            );
         }
         if let Some((row, r)) = &self.cmd_word {
             if *row == ix {
-                let style = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(p.accent), wavy: false }), color: Some(p.accent), ..Default::default() };
+                let style = HighlightStyle {
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(p.accent),
+                        wavy: false,
+                    }),
+                    color: Some(p.accent),
+                    ..Default::default()
+                };
                 highlights = layer(highlights, vec![(r.clone(), style)]);
             }
         }
@@ -1565,13 +2295,22 @@ impl CodeView {
         let is_file_view = l.file == usize::MAX;
         let view = cx.entity().downgrade();
         let styled = StyledText::new(text).with_highlights(highlights);
-        let interactive = InteractiveText::new(("code", ix), styled).on_hover(move |i, ev, _, cx| {
-            let _ = view.update(cx, |v, cx| v.on_text_hover(ix, i, ev.modifiers, cx));
-        });
+        let interactive =
+            InteractiveText::new(("code", ix), styled).on_hover(move |i, ev, _, cx| {
+                let _ = view.update(cx, |v, cx| v.on_text_hover(ix, i, ev.modifiers, cx));
+            });
         let moved_from = l.moved_from;
         // Wide enough for four digits at the default size, with room to spare.
         let gutter = code_size(cx) * 3.2;
-        let num = |n: Option<u32>| div().w(gutter).flex_none().text_right().pr_2().text_color(p.gutter).child(n.map(|n| n.to_string()).unwrap_or_default());
+        let num = |n: Option<u32>| {
+            div()
+                .w(gutter)
+                .flex_none()
+                .text_right()
+                .pr_2()
+                .text_color(p.gutter)
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
 
         h_flex()
             .id(("line", ix))
@@ -1584,7 +2323,9 @@ impl CodeView {
             .when_some(bg, |d, bg| d.bg(bg))
             .when(flash, |d| d.bg(p.highlight))
             // A line from the file the block moved out of: its number in that file, tinted.
-            .when(!is_file_view, |d| d.child(num(l.old).when(moved_from, |d| d.text_color(p.accent))))
+            .when(!is_file_view, |d| {
+                d.child(num(l.old).when(moved_from, |d| d.text_color(p.accent)))
+            })
             .child(num(l.new))
             .child(
                 div()
@@ -1595,24 +2336,35 @@ impl CodeView {
                     .flex()
                     .justify_center()
                     .relative()
-                    .child(div().text_color(sign_color).when(!moved_from, |d| d.group_hover("line", |s| s.invisible())).child(if is_file_view && l.kind == LineKind::Context { " " } else { sign }))
-                    .when(!moved_from, |d| d.child(
+                    .child(
                         div()
-                            .absolute()
-                            .top(px(2.))
-                            .size(px(16.))
-                            .rounded_sm()
-                            .bg(p.accent)
-                            .text_color(cx.theme().primary_foreground)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(UI_SIZE)
-                            .invisible()
-                            .group_hover("line", |s| s.visible())
-                            .cursor_pointer()
-                            .child("+"),
-                    ))
+                            .text_color(sign_color)
+                            .when(!moved_from, |d| d.group_hover("line", |s| s.invisible()))
+                            .child(if is_file_view && l.kind == LineKind::Context {
+                                " "
+                            } else {
+                                sign
+                            }),
+                    )
+                    .when(!moved_from, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(2.))
+                                .size(px(16.))
+                                .rounded_sm()
+                                .bg(p.accent)
+                                .text_color(cx.theme().primary_foreground)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(UI_SIZE)
+                                .invisible()
+                                .group_hover("line", |s| s.visible())
+                                .cursor_pointer()
+                                .child("+"),
+                        )
+                    })
                     .when(!moved_from, |d| {
                         d.on_mouse_down(
                             MouseButton::Left,
@@ -1628,19 +2380,40 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .pr_4()
-                    .when(self.cmd_word.as_ref().is_some_and(|(r, _)| *r == ix), |d| d.cursor_pointer())
+                    .when(self.cmd_word.as_ref().is_some_and(|(r, _)| *r == ix), |d| {
+                        d.cursor_pointer()
+                    })
                     .child(interactive)
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev, window, cx| v.on_text_mouse_down(ix, ev, window, cx)))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |v, ev, window, cx| v.on_text_mouse_down(ix, ev, window, cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev, window, cx| v.on_text_mouse_down(ix, ev, window, cx))),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |v, ev, window, cx| {
+                            v.on_text_mouse_down(ix, ev, window, cx)
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |v, ev, window, cx| {
+                            v.on_text_mouse_down(ix, ev, window, cx)
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |v, ev, window, cx| {
+                            v.on_text_mouse_down(ix, ev, window, cx)
+                        }),
+                    ),
             )
             .into_any_element()
     }
 
     fn render_file_header(&mut self, fi: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let Some(app) = self.app(cx) else { return div().into_any_element() };
-        let Some(f) = app.diff().and_then(|d| d.files.get(fi)) else { return div().into_any_element() };
+        let Some(app) = self.app(cx) else {
+            return div().into_any_element();
+        };
+        let Some(f) = app.diff().and_then(|d| d.files.get(fi)) else {
+            return div().into_any_element();
+        };
         let path = f.path().to_string();
         let collapsed = self.is_collapsed(f, app);
         let viewed = app.is_viewed(&path, &f.fingerprint);
@@ -1657,9 +2430,19 @@ impl CodeView {
             crate::diff_model::FileStatus::Renamed => ("R", p.accent),
             crate::diff_model::FileStatus::Modified => ("M", p.pending),
         };
-        let renamed_from = (f.diff.status == crate::diff_model::FileStatus::Renamed).then(|| f.diff.old_path.clone());
+        let renamed_from = (f.diff.status == crate::diff_model::FileStatus::Renamed)
+            .then(|| f.diff.old_path.clone());
         let (adds, dels) = (f.diff.additions(), f.diff.deletions());
-        let threads = app.discussions().iter().filter(|d| d.anchor.as_ref().is_some_and(|a| a.new_path == f.diff.new_path) && !d.resolved).count();
+        let threads = app
+            .discussions()
+            .iter()
+            .filter(|d| {
+                d.anchor
+                    .as_ref()
+                    .is_some_and(|a| a.new_path == f.diff.new_path)
+                    && !d.resolved
+            })
+            .count();
         let abs = app.worktree().map(|w| w.join(&f.diff.new_path));
         let p2 = path.clone();
         let p3 = path.clone();
@@ -1683,13 +2466,26 @@ impl CodeView {
                     .border_color(p.border)
                     .text_size(UI_SIZE)
                     .cursor_pointer()
-                    .on_click(cx.listener(move |v, _, _, cx| v.toggle_collapsed(&p2, !collapsed, cx)))
+                    .on_click(
+                        cx.listener(move |v, _, _, cx| v.toggle_collapsed(&p2, !collapsed, cx)),
+                    )
                     .child(super::icons::chevron(!collapsed, p.muted))
-                    .child(div().text_color(scolor).font_weight(FontWeight::SEMIBOLD).child(status))
+                    .child(
+                        div()
+                            .text_color(scolor)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(status),
+                    )
                     .child(div().child(path.clone()))
-                    .children(renamed_from.map(|o| div().text_color(p.muted).child(format!("← {o}"))))
-                    .when(category != Category::Core, |d| d.child(super::app::tag(&noise_tag, p.muted, cx)))
-                    .when(threads > 0, |d| d.child(div().text_color(p.muted).child(format!("💬 {threads}"))))
+                    .children(
+                        renamed_from.map(|o| div().text_color(p.muted).child(format!("← {o}"))),
+                    )
+                    .when(category != Category::Core, |d| {
+                        d.child(super::app::tag(&noise_tag, p.muted, cx))
+                    })
+                    .when(threads > 0, |d| {
+                        d.child(div().text_color(p.muted).child(format!("💬 {threads}")))
+                    })
                     .child(div().flex_1())
                     .child(div().text_color(p.add_fg).child(format!("+{adds}")))
                     .child(div().text_color(p.del_fg).child(format!("−{dels}")))
@@ -1703,7 +2499,9 @@ impl CodeView {
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 cx.stop_propagation();
                                 let abs = abs.clone();
-                                v.with_app_later(window, cx, move |app, window, cx| app.open_file(abs, None, None, false, None, None, window, cx));
+                                v.with_app_later(window, cx, move |app, window, cx| {
+                                    app.open_file(abs, None, None, false, None, None, window, cx)
+                                });
                             }))
                     }))
                     .child(
@@ -1719,7 +2517,11 @@ impl CodeView {
                             .h(px(20.))
                             .rounded_sm()
                             .border_1()
-                            .border_color(if viewed { p.add_fg.opacity(0.5) } else { p.border })
+                            .border_color(if viewed {
+                                p.add_fg.opacity(0.5)
+                            } else {
+                                p.border
+                            })
                             .text_size(LABEL_SIZE)
                             .text_color(if viewed { p.add_fg } else { p.muted })
                             .cursor_pointer()
@@ -1733,7 +2535,11 @@ impl CodeView {
                                     .justify_center()
                                     .rounded(px(3.))
                                     .border_1()
-                                    .when(viewed, |d| d.bg(p.add_fg).border_color(p.add_fg).child(super::icons::icon(super::icons::CHECK, p.bg, px(10.))))
+                                    .when(viewed, |d| {
+                                        d.bg(p.add_fg).border_color(p.add_fg).child(
+                                            super::icons::icon(super::icons::CHECK, p.bg, px(10.)),
+                                        )
+                                    })
                                     .when(!viewed, |d| d.border_color(p.muted)),
                             )
                             .child("Viewed")
@@ -1750,16 +2556,22 @@ impl CodeView {
 
     fn render_file_top(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let ViewKind::File(abs) = &self.kind else { return div().into_any_element() };
+        let ViewKind::File(abs) = &self.kind else {
+            return div().into_any_element();
+        };
         let app = self.app(cx);
         let rel = self.file_rel.clone();
-        let changed = rel.as_deref().is_some_and(|r| app.is_some_and(|a| a.is_changed_file(r)));
+        let changed = rel
+            .as_deref()
+            .is_some_and(|r| app.is_some_and(|a| a.is_changed_file(r)));
         let label = match (&rel, changed) {
             (Some(_), true) => "changed in this MR",
             (Some(_), false) => "not changed in this MR",
             (None, _) => "outside the repository (read-only)",
         };
-        let shown = rel.clone().unwrap_or_else(|| super::app::shorten_external(abs));
+        let shown = rel
+            .clone()
+            .unwrap_or_else(|| super::app::shorten_external(abs));
         let rel2 = rel.clone();
         h_flex()
             .w_full()
@@ -1771,7 +2583,11 @@ impl CodeView {
             .border_color(p.border)
             .text_size(UI_SIZE)
             .child(div().child(shown))
-            .child(div().text_color(if changed { p.pending } else { p.muted }).child(label))
+            .child(
+                div()
+                    .text_color(if changed { p.pending } else { p.muted })
+                    .child(label),
+            )
             .child(div().flex_1())
             .when(changed, |d| {
                 d.child(
@@ -1780,7 +2596,9 @@ impl CodeView {
                         .debug_selector(|| "show-in-changes".into())
                         .on_click(cx.listener(move |v, _, window, cx| {
                             if let Some(r) = rel2.clone() {
-                                v.with_app_later(window, cx, move |app, window, cx| app.reveal_in_changes(&r, window, cx));
+                                v.with_app_later(window, cx, move |app, window, cx| {
+                                    app.reveal_in_changes(&r, window, cx)
+                                });
                             }
                         })),
                 )
@@ -1788,12 +2606,32 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn render_gap(&mut self, file: usize, gap: usize, count: u32, section: SharedString, above: bool, below: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_gap(
+        &mut self,
+        file: usize,
+        gap: usize,
+        count: u32,
+        section: SharedString,
+        above: bool,
+        below: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette(cx);
-        let path = self.app(cx).and_then(|a| a.diff().and_then(|d| d.files.get(file)).map(|f| f.path().to_string())).unwrap_or_default();
+        let path = self
+            .app(cx)
+            .and_then(|a| {
+                a.diff()
+                    .and_then(|d| d.files.get(file))
+                    .map(|f| f.path().to_string())
+            })
+            .unwrap_or_default();
         // Like GitHub: arrows in the gutter open GAP_STEP lines from the hunk on that side; the
         // count opens all of them. A short gap has only the count.
-        let link = |name: &'static str, label: String, tip: &'static str, how: Expand, cx: &mut Context<Self>| {
+        let link = |name: &'static str,
+                    label: String,
+                    tip: &'static str,
+                    how: Expand,
+                    cx: &mut Context<Self>| {
             let path = path.clone();
             let selector = format!("gap-{name}:{path}:{gap}");
             div()
@@ -1802,7 +2640,9 @@ impl CodeView {
                 .cursor_pointer()
                 .text_color(p.accent)
                 .hover(|s| s.opacity(0.8))
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                })
                 .child(label)
                 .on_click(cx.listener(move |v, _, _, cx| v.expand_gap(path.clone(), gap, how, cx)))
         };
@@ -1822,20 +2662,65 @@ impl CodeView {
                     .justify_end()
                     .gap_2()
                     .pr_2()
-                    .when(stepped && above, |d| d.child(link("down", "↓".into(), "Show 20 more lines", Expand::Down, cx)))
-                    .when(stepped && below, |d| d.child(link("up", "↑".into(), "Show 20 more lines", Expand::Up, cx)))
+                    .when(stepped && above, |d| {
+                        d.child(link(
+                            "down",
+                            "↓".into(),
+                            "Show 20 more lines",
+                            Expand::Down,
+                            cx,
+                        ))
+                    })
+                    .when(stepped && below, |d| {
+                        d.child(link("up", "↑".into(), "Show 20 more lines", Expand::Up, cx))
+                    })
                     .when(count > 0 && !stepped, |d| d.child("⋯")),
             )
-            .when(count > 0, |d| d.child(link("all", format!("{count} unchanged line{}", if count == 1 { "" } else { "s" }), "Show them all", Expand::All, cx)))
+            .when(count > 0, |d| {
+                d.child(link(
+                    "all",
+                    format!(
+                        "{count} unchanged line{}",
+                        if count == 1 { "" } else { "s" }
+                    ),
+                    "Show them all",
+                    Expand::All,
+                    cx,
+                ))
+            })
             // The enclosing scope is code.
-            .when(!section.is_empty(), |d| d.child(div().font_family(cx.theme().mono_font_family.clone()).text_size(code_size(cx)).text_color(p.subtle).child(section)))
+            .when(!section.is_empty(), |d| {
+                d.child(
+                    div()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(code_size(cx))
+                        .text_color(p.subtle)
+                        .child(section),
+                )
+            })
             .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_fold(&mut self, ix: usize, file: usize, hunk: usize, start: usize, count: usize, label: SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn render_fold(
+        &mut self,
+        ix: usize,
+        file: usize,
+        hunk: usize,
+        start: usize,
+        count: usize,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette(cx);
-        let path = self.app(cx).and_then(|a| a.diff().and_then(|d| d.files.get(file)).map(|f| f.path().to_string())).unwrap_or_default();
+        let path = self
+            .app(cx)
+            .and_then(|a| {
+                a.diff()
+                    .and_then(|d| d.files.get(file))
+                    .map(|f| f.path().to_string())
+            })
+            .unwrap_or_default();
         let sel = format!("fold:{path}:{hunk}:{start}");
         h_flex()
             .id(("fold", ix))
@@ -1848,9 +2733,30 @@ impl CodeView {
             .text_color(p.muted)
             .cursor_pointer()
             .hover(|s| s.text_color(p.fg))
-            .child(h_flex().w(px(80.)).flex_none().justify_end().pr_2().child(super::icons::icon(super::icons::CHEVRON_RIGHT, p.muted, px(12.))))
-            .child(div().text_color(p.accent).child(format!("{count} line{} hidden", if count == 1 { "" } else { "s" })))
-            .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+            .child(
+                h_flex()
+                    .w(px(80.))
+                    .flex_none()
+                    .justify_end()
+                    .pr_2()
+                    .child(super::icons::icon(
+                        super::icons::CHEVRON_RIGHT,
+                        p.muted,
+                        px(12.),
+                    )),
+            )
+            .child(div().text_color(p.accent).child(format!(
+                "{count} line{} hidden",
+                if count == 1 { "" } else { "s" }
+            )))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
             .on_click(cx.listener(move |v, _, _, cx| v.expand_fold(path.clone(), hunk, start, cx)))
             .into_any_element()
     }
@@ -1874,17 +2780,37 @@ impl CodeView {
                 .rounded_md()
                 .shadow_md()
                 .child(div().flex_1().child(Input::new(&find.input).small()))
-                .child(div().text_size(LABEL_SIZE).text_color(p.muted).child(format!("{pos}/{count}")))
                 .child(
-                    div().id("find-prev").px_1().cursor_pointer().child("↑").on_click(cx.listener(|v, _, _, cx| v.find_step(-1, cx))),
+                    div()
+                        .text_size(LABEL_SIZE)
+                        .text_color(p.muted)
+                        .child(format!("{pos}/{count}")),
                 )
                 .child(
-                    div().id("find-next").px_1().cursor_pointer().child("↓").on_click(cx.listener(|v, _, _, cx| v.find_step(1, cx))),
+                    div()
+                        .id("find-prev")
+                        .px_1()
+                        .cursor_pointer()
+                        .child("↑")
+                        .on_click(cx.listener(|v, _, _, cx| v.find_step(-1, cx))),
                 )
                 .child(
-                    div().id("find-close").px_1().cursor_pointer().child("×").on_click(cx.listener(|v, _, _, cx| {
-                        v.dismiss(cx);
-                    })),
+                    div()
+                        .id("find-next")
+                        .px_1()
+                        .cursor_pointer()
+                        .child("↓")
+                        .on_click(cx.listener(|v, _, _, cx| v.find_step(1, cx))),
+                )
+                .child(
+                    div()
+                        .id("find-close")
+                        .px_1()
+                        .cursor_pointer()
+                        .child("×")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.dismiss(cx);
+                        })),
                 )
                 .into_any_element(),
         )
@@ -1896,68 +2822,106 @@ impl CodeView {
         let row = menu.row;
         let word = menu.word.clone();
         let ix = word.as_ref().map(|(r, _)| r.start).unwrap_or(0);
-        let with_key = |label: &str, action: &dyn Action| super::keys::label(action, cx).map_or_else(|| label.to_string(), |key| format!("{label}   {key}"));
-        let (definition, usages) = (with_key("Go to definition", &super::GoToDefinition), with_key("Find usages", &super::FindUsages));
-        let item = |id: &'static str, label: String| {
-            div().id(id).px_3().py_1().rounded_sm().cursor_pointer().hover(|s| s.bg(p.hover)).child(label)
+        let with_key = |label: &str, action: &dyn Action| {
+            super::keys::label(action, cx)
+                .map_or_else(|| label.to_string(), |key| format!("{label}   {key}"))
         };
-        let can_nav = word.is_some() && matches!(self.rows.get(row), Some(Row::Line(l)) if l.kind != LineKind::Removed);
+        let (definition, usages) = (
+            with_key("Go to definition", &super::GoToDefinition),
+            with_key("Find usages", &super::FindUsages),
+        );
+        let item = |id: &'static str, label: String| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .child(label)
+        };
+        let can_nav = word.is_some()
+            && matches!(self.rows.get(row), Some(Row::Line(l)) if l.kind != LineKind::Removed);
         let w = word.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
         let w2 = w.clone();
-        let menu_el = v_flex()
-            .min_w(px(220.))
-            .p_1()
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(p.border)
-            .rounded_md()
-            .shadow_lg()
-            .text_size(UI_SIZE)
-            .when(can_nav, |d| {
-                d.child(item("m-def", definition).on_click(cx.listener(move |v, _, window, cx| {
-                    v.menu = None;
-                    v.definition_at(row, ix, false, window, cx);
-                })))
-                .child(item("m-def-tab", "Open definition in new tab".into()).on_click(cx.listener(move |v, _, window, cx| {
-                    v.menu = None;
-                    v.definition_at(row, ix, true, window, cx);
-                })))
-                .child(item("m-usages", usages).on_click(cx.listener(move |v, _, window, cx| {
-                    v.menu = None;
-                    v.usages_at(row, ix, window, cx);
-                })))
-            })
-            .when(!w.is_empty(), |d| {
-                d.child(item("m-search", format!("Search “{w}” in repo")).on_click(cx.listener(move |v, _, window, cx| {
-                    v.menu = None;
-                    let w = w2.clone();
-                    let _ = v.app.update(cx, |app, cx| {
-                        app.panel_open = true;
-                        app.panel.update(cx, |p, cx| p.start_search(Some(w), true, window, cx));
+        let menu_el =
+            v_flex()
+                .min_w(px(220.))
+                .p_1()
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(p.border)
+                .rounded_md()
+                .shadow_lg()
+                .text_size(UI_SIZE)
+                .when(can_nav, |d| {
+                    d.child(item("m-def", definition).on_click(cx.listener(
+                        move |v, _, window, cx| {
+                            v.menu = None;
+                            v.definition_at(row, ix, false, window, cx);
+                        },
+                    )))
+                    .child(
+                        item("m-def-tab", "Open definition in new tab".into()).on_click(
+                            cx.listener(move |v, _, window, cx| {
+                                v.menu = None;
+                                v.definition_at(row, ix, true, window, cx);
+                            }),
+                        ),
+                    )
+                    .child(item("m-usages", usages).on_click(cx.listener(
+                        move |v, _, window, cx| {
+                            v.menu = None;
+                            v.usages_at(row, ix, window, cx);
+                        },
+                    )))
+                })
+                .when(!w.is_empty(), |d| {
+                    d.child(item("m-search", format!("Search “{w}” in repo")).on_click(
+                        cx.listener(move |v, _, window, cx| {
+                            v.menu = None;
+                            let w = w2.clone();
+                            let _ = v.app.update(cx, |app, cx| {
+                                app.panel_open = true;
+                                app.panel
+                                    .update(cx, |p, cx| p.start_search(Some(w), true, window, cx));
+                                cx.notify();
+                            });
+                        }),
+                    ))
+                })
+                .child(
+                    item("m-comment", "Add comment on this line".into()).on_click(cx.listener(
+                        move |v, _, window, cx| {
+                            v.menu = None;
+                            v.open_composer_at(row, false, window, cx);
+                        },
+                    )),
+                )
+                .child(item("m-copy", "Copy line".into()).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        v.menu = None;
+                        if let Some(Row::Line(l)) = v.rows.get(row) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                l.text.as_str().to_string(),
+                            ));
+                        }
                         cx.notify();
-                    });
-                })))
-            })
-            .child(item("m-comment", "Add comment on this line".into()).on_click(cx.listener(move |v, _, window, cx| {
-                v.menu = None;
-                v.open_composer_at(row, false, window, cx);
-            })))
-            .child(item("m-copy", "Copy line".into()).on_click(cx.listener(move |v, _, _, cx| {
-                v.menu = None;
-                if let Some(Row::Line(l)) = v.rows.get(row) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(l.text.as_str().to_string()));
-                }
-                cx.notify();
-            })));
+                    },
+                )));
         Some(
             deferred(
                 anchored()
                     .position(menu.position)
                     .snap_to_window_with_margin(px(8.))
-                    .child(div().on_mouse_down_out(cx.listener(|v, _, _, cx| {
-                        v.menu = None;
-                        cx.notify();
-                    })).child(menu_el)),
+                    .child(
+                        div()
+                            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                                v.menu = None;
+                                cx.notify();
+                            }))
+                            .child(menu_el),
+                    ),
             )
             .with_priority(2)
             .into_any_element(),
@@ -1967,7 +2931,10 @@ impl CodeView {
 
 /// Put `top` over `base`, splitting ranges where they overlap. Both are in order and don't
 /// overlap among themselves, and so is the result.
-fn layer(base: Vec<(Range<usize>, HighlightStyle)>, top: Vec<(Range<usize>, HighlightStyle)>) -> Vec<(Range<usize>, HighlightStyle)> {
+fn layer(
+    base: Vec<(Range<usize>, HighlightStyle)>,
+    top: Vec<(Range<usize>, HighlightStyle)>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
     if top.is_empty() {
         return base;
     }
@@ -1979,9 +2946,18 @@ fn layer(base: Vec<(Range<usize>, HighlightStyle)>, top: Vec<(Range<usize>, High
         while base.next_if(|(r, _)| r.end <= at).is_some() {}
         while top.next_if(|(r, _)| r.end <= at).is_some() {}
         let (b, t) = (base.peek(), top.peek());
-        let Some(start) = b.iter().chain(&t).map(|(r, _)| r.start.max(at)).min() else { return out };
-        let end = b.iter().chain(&t).map(|(r, _)| if r.start > start { r.start } else { r.end }).min().unwrap_or(start);
-        let over = |x: Option<&(Range<usize>, HighlightStyle)>| x.filter(|(r, _)| r.start <= start).map(|(_, s)| *s);
+        let Some(start) = b.iter().chain(&t).map(|(r, _)| r.start.max(at)).min() else {
+            return out;
+        };
+        let end = b
+            .iter()
+            .chain(&t)
+            .map(|(r, _)| if r.start > start { r.start } else { r.end })
+            .min()
+            .unwrap_or(start);
+        let over = |x: Option<&(Range<usize>, HighlightStyle)>| {
+            x.filter(|(r, _)| r.start <= start).map(|(_, s)| *s)
+        };
         let style = match (over(b), over(t)) {
             (Some(b), Some(t)) => b.highlight(t),
             (b, t) => b.or(t).unwrap_or_default(),
@@ -2021,7 +2997,8 @@ impl Render for CodeView {
             .bg(p.bg)
             .child(
                 list(self.list.clone(), move |ix, window, cx| {
-                    view.update(cx, |v, cx| v.render_row(ix, window, cx)).unwrap_or_else(|_| div().into_any_element())
+                    view.update(cx, |v, cx| v.render_row(ix, window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
                 })
                 .size_full(),
             )
@@ -2044,7 +3021,17 @@ impl CodeView {
             g.step(now);
             g.frames.tick(now);
             if g.tween.done(now) {
-                g.frames.report(if matches!(g.end, GrowEnd::Keep) { "grow" } else { "shrink" }, &g.tween, now, window, cx);
+                g.frames.report(
+                    if matches!(g.end, GrowEnd::Keep) {
+                        "grow"
+                    } else {
+                        "shrink"
+                    },
+                    &g.tween,
+                    now,
+                    window,
+                    cx,
+                );
                 done.push(i);
             }
         }
@@ -2071,7 +3058,12 @@ impl CodeView {
         if rebuild {
             self.rebuild(cx);
         }
-        for ix in self.grows.iter().filter_map(|g| self.row_of(&g.key)).collect::<Vec<_>>() {
+        for ix in self
+            .grows
+            .iter()
+            .filter_map(|g| self.row_of(&g.key))
+            .collect::<Vec<_>>()
+        {
             self.list.remeasure_items(ix..ix + 1);
         }
         if !self.grows.is_empty() {
@@ -2089,7 +3081,13 @@ impl CodeView {
         for s in &mut self.slides {
             s.frames.tick(now);
             if s.tween.done(now) {
-                s.frames.report(&format!("{} rows for {}", s.range.len() - s.out.len(), s.out.len()), &s.tween, now, window, cx);
+                s.frames.report(
+                    &format!("{} rows for {}", s.range.len() - s.out.len(), s.out.len()),
+                    &s.tween,
+                    now,
+                    window,
+                    cx,
+                );
                 finished = true;
             } else {
                 s.layout(now);
@@ -2110,24 +3108,46 @@ impl CodeView {
 
 /// Whether the current noise level hides `f`: collapsed in Changes, gone from the sidebar.
 pub fn hides(f: &ChangedFile, app: &ReviewApp) -> bool {
-    may_hide_as_noise(f, app) && f.class.category.hidden_from().is_some_and(|l| l <= app.noise)
+    may_hide_as_noise(f, app)
+        && f.class
+            .category
+            .hidden_from()
+            .is_some_and(|l| l <= app.noise)
 }
 
 /// Whether `f` is noise that Hide noise may take away: never the whole change (when no file
 /// needs reading), and never a file someone is discussing.
 pub fn may_hide_as_noise(f: &ChangedFile, app: &ReviewApp) -> bool {
-    f.class.category != Category::Core && app.diff().is_some_and(|d| d.has_core) && !has_open_threads(f, app)
+    f.class.category != Category::Core
+        && app.diff().is_some_and(|d| d.has_core)
+        && !has_open_threads(f, app)
 }
 
 fn has_open_threads(f: &ChangedFile, app: &ReviewApp) -> bool {
-    app.discussions().iter().any(|d| !d.resolved && !d.is_system() && d.anchor.as_ref().is_some_and(|a| a.new_path == f.diff.new_path || a.old_path == f.diff.old_path))
+    app.discussions().iter().any(|d| {
+        !d.resolved
+            && !d.is_system()
+            && d.anchor
+                .as_ref()
+                .is_some_and(|a| a.new_path == f.diff.new_path || a.old_path == f.diff.old_path)
+    })
 }
 
 /// "imports, moved from src/client.rs" for a folded run.
-fn fold_label(run: &classify::FoldRun, lines: &[crate::diff_model::DiffLine], reasons: &[Option<Reason>], f: &ChangedFile, diff: &crate::session::DiffSet) -> String {
+fn fold_label(
+    run: &classify::FoldRun,
+    lines: &[crate::diff_model::DiffLine],
+    reasons: &[Option<Reason>],
+    f: &ChangedFile,
+    diff: &crate::session::DiffSet,
+) -> String {
     let removed = lines.iter().filter(|l| l.kind == LineKind::Removed).count();
     let added = lines.iter().filter(|l| l.kind == LineKind::Added).count();
-    let edited = lines.iter().zip(reasons).filter(|(l, r)| matches!(r, Some(Reason::MovedEdited { .. })) && !l.text.trim().is_empty()).count();
+    let edited = lines
+        .iter()
+        .zip(reasons)
+        .filter(|(l, r)| matches!(r, Some(Reason::MovedEdited { .. })) && !l.text.trim().is_empty())
+        .count();
     run.reasons
         .iter()
         .map(|r| match r {
@@ -2142,7 +3162,11 @@ fn fold_label(run: &classify::FoldRun, lines: &[crate::diff_model::DiffLine], re
                 [(a, b), rest @ ..] => format!("renames {a} → {b} +{}", rest.len()),
             },
             Reason::Moved { file } | Reason::MovedEdited { file } => {
-                let other = diff.files.get(*file as usize).map(|o| o.path()).unwrap_or("another file");
+                let other = diff
+                    .files
+                    .get(*file as usize)
+                    .map(|o| o.path())
+                    .unwrap_or("another file");
                 let moved = if other == f.path() {
                     "moved within this file".to_string()
                 } else if removed >= added {
@@ -2152,7 +3176,10 @@ fn fold_label(run: &classify::FoldRun, lines: &[crate::diff_model::DiffLine], re
                 };
                 match edited {
                     0 => moved,
-                    n => format!("{moved}, {n} line{} edited there", if n == 1 { "" } else { "s" }),
+                    n => format!(
+                        "{moved}, {n} line{} edited there",
+                        if n == 1 { "" } else { "s" }
+                    ),
                 }
             }
             Reason::Comment => "comments".to_string(),
@@ -2174,18 +3201,28 @@ mod tests {
             .map(|c| match c {
                 '.' => None,
                 'A'..='Z' => Some(SameRow::Thread(c.to_string())),
-                _ => Some(SameRow::Line { file: 0, old: None, new: Some(c as u32), moved_from: false }),
+                _ => Some(SameRow::Line {
+                    file: 0,
+                    old: None,
+                    new: Some(c as u32),
+                    moved_from: false,
+                }),
             })
             .collect()
     }
 
     fn changes(old: &str, new: &str) -> Vec<(String, String)> {
         let new_rows: Vec<SameRow> = rows(new).into_iter().flatten().collect();
-        changed_rows(&rows(old), &new_rows).into_iter().map(|(o, n)| (old[o].to_string(), new[n].to_string())).collect()
+        changed_rows(&rows(old), &new_rows)
+            .into_iter()
+            .map(|(o, n)| (old[o].to_string(), new[n].to_string()))
+            .collect()
     }
 
     fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
-        p.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        p.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     #[test]
@@ -2194,26 +3231,50 @@ mod tests {
         assert_eq!(changes("abc", "axyc"), pairs(&[("b", "xy")]));
         assert_eq!(changes("ac", "abc"), pairs(&[("", "b")]));
         assert_eq!(changes("abcd", "ad"), pairs(&[("bc", "")]));
-        assert_eq!(changes("abcde", "xbcdyz"), pairs(&[("a", "x"), ("e", "yz")]));
-        assert_eq!(changes("a..d", "abcd"), pairs(&[("..", "bc")]), "sliding rows are always a stretch");
+        assert_eq!(
+            changes("abcde", "xbcdyz"),
+            pairs(&[("a", "x"), ("e", "yz")])
+        );
+        assert_eq!(
+            changes("a..d", "abcd"),
+            pairs(&[("..", "bc")]),
+            "sliding rows are always a stretch"
+        );
     }
 
     #[test]
     fn a_thread_goes_with_the_line_above_it() {
-        assert_eq!(changes("aTb", "aTxb"), pairs(&[("", "x")]), "it stays under its line");
-        assert_eq!(changes("abcT", "aTbc"), pairs(&[("", "T"), ("T", "")]), "moved up, it takes nothing with it");
+        assert_eq!(
+            changes("aTb", "aTxb"),
+            pairs(&[("", "x")]),
+            "it stays under its line"
+        );
+        assert_eq!(
+            changes("abcT", "aTbc"),
+            pairs(&[("", "T"), ("T", "")]),
+            "moved up, it takes nothing with it"
+        );
     }
 
     #[test]
     fn layers_split_where_they_overlap() {
-        let text = |h: f32| HighlightStyle { color: Some(hsla(h, 1., 0.5, 1.)), ..Default::default() };
-        let back = |h: f32| HighlightStyle { background_color: Some(hsla(h, 1., 0.5, 1.)), ..Default::default() };
+        let text = |h: f32| HighlightStyle {
+            color: Some(hsla(h, 1., 0.5, 1.)),
+            ..Default::default()
+        };
+        let back = |h: f32| HighlightStyle {
+            background_color: Some(hsla(h, 1., 0.5, 1.)),
+            ..Default::default()
+        };
         let both = |t: f32, b: f32| text(t).highlight(back(b));
         let base = vec![(0..4, text(0.1)), (4..6, text(0.2)), (10..12, text(0.3))];
         assert_eq!(layer(base.clone(), vec![]), base);
         assert_eq!(layer(vec![], vec![(1..3, back(0.5))]), [(1..3, back(0.5))]);
         assert_eq!(
-            layer(base, vec![(2..5, back(0.5)), (8..11, back(0.6)), (14..15, back(0.7))]),
+            layer(
+                base,
+                vec![(2..5, back(0.5)), (8..11, back(0.6)), (14..15, back(0.7))]
+            ),
             [
                 (0..2, text(0.1)),
                 (2..4, both(0.1, 0.5)),
@@ -2225,7 +3286,11 @@ mod tests {
                 (14..15, back(0.7)),
             ]
         );
-        assert_eq!(layer(vec![(0..6, back(0.5))], vec![(2..4, back(0.6))]), [(0..2, back(0.5)), (2..4, back(0.6)), (4..6, back(0.5))], "the top one wins");
+        assert_eq!(
+            layer(vec![(0..6, back(0.5))], vec![(2..4, back(0.6))]),
+            [(0..2, back(0.5)), (2..4, back(0.6)), (4..6, back(0.5))],
+            "the top one wins"
+        );
     }
 
     #[test]

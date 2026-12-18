@@ -8,17 +8,26 @@ fn label(review: &Review, action: &dyn gpui::Action) -> Option<String> {
 }
 
 fn notifications(review: &mut Review) -> usize {
-    review.cx.update(|window, cx| window.notifications(cx).len())
+    review
+        .cx
+        .update(|window, cx| window.notifications(cx).len())
 }
 
 #[test]
 fn the_jetbrains_layout_moves_the_shortcuts_and_their_labels() {
     let repo = feature_repo();
     let mut review = Review::open_with_keys(&repo, "main", "feature", "layout = 'jetbrains'");
-    let (sidebar, files, definition) = if cfg!(target_os = "macos") { ("cmd-1", "cmd-shift-o", "⌘B") } else { ("alt-1", "ctrl-shift-n", "Ctrl+B") };
+    let (sidebar, files, definition) = if cfg!(target_os = "macos") {
+        ("cmd-1", "cmd-shift-o", "⌘B")
+    } else {
+        ("alt-1", "ctrl-shift-n", "Ctrl+B")
+    };
 
     review.keys("secondary-b");
-    assert!(review.read(|app| app.sidebar_open), "it goes to the definition there");
+    assert!(
+        review.read(|app| app.sidebar_open),
+        "it goes to the definition there"
+    );
     review.keys(sidebar);
     assert!(!review.read(|app| app.sidebar_open));
     review.keys("secondary-p");
@@ -33,7 +42,11 @@ fn the_jetbrains_layout_moves_the_shortcuts_and_their_labels() {
 fn the_jetbrains_layout_compares_the_next_file_with_its_keys() {
     let repo = long_files_repo();
     let mut review = Review::open_with_keys(&repo, "main", "feature", "layout = 'jetbrains'");
-    let (next, previous) = if cfg!(target_os = "macos") { ("ctrl-shift-right", "ctrl-shift-left") } else { ("alt-shift-right", "alt-shift-left") };
+    let (next, previous) = if cfg!(target_os = "macos") {
+        ("ctrl-shift-right", "ctrl-shift-left")
+    } else {
+        ("alt-shift-right", "alt-shift-left")
+    };
     review.keys(next);
     review.keys(next);
     assert_eq!(scrolled(&review).0, review.header_row("b.txt"));
@@ -44,10 +57,18 @@ fn the_jetbrains_layout_compares_the_next_file_with_its_keys() {
 #[test]
 fn own_shortcuts_can_be_plain_keys_and_sequences() {
     let repo = feature_repo();
-    let mut review = Review::open_with_keys(&repo, "main", "feature", "[keys]\ntoggle-sidebar = 'g s'\ntoggle-panel = 'p'\nfind-usages = []\ngo-to-file = 'o'");
+    let mut review = Review::open_with_keys(
+        &repo,
+        "main",
+        "feature",
+        "[keys]\ntoggle-sidebar = 'g s'\ntoggle-panel = 'p'\nfind-usages = []\ngo-to-file = 'o'",
+    );
 
     review.keys("secondary-b");
-    assert!(review.read(|app| app.sidebar_open), "the layout's key no longer toggles it");
+    assert!(
+        review.read(|app| app.sidebar_open),
+        "the layout's key no longer toggles it"
+    );
     review.keys("g s");
     assert!(!review.read(|app| app.sidebar_open));
     assert_eq!(label(&review, &FindUsages), None);
@@ -61,17 +82,28 @@ fn own_shortcuts_can_be_plain_keys_and_sequences() {
     assert_eq!(review.cx.read(|cx| typed.read(cx).query(cx)), "pgs");
     review.keys("escape");
     review.keys("p");
-    assert!(review.read(|app| app.panel_open), "and work again once it closed");
+    assert!(
+        review.read(|app| app.panel_open),
+        "and work again once it closed"
+    );
 }
 
 #[test]
 fn a_mistake_in_the_file_is_shown_and_the_rest_works() {
     let repo = feature_repo();
-    let mut review = Review::open_with_keys(&repo, "main", "feature", "[keys]\nsearch = 'cmd-nope'\ntoggle-sidebar = 'f9'");
+    let mut review = Review::open_with_keys(
+        &repo,
+        "main",
+        "feature",
+        "[keys]\nsearch = 'cmd-nope'\ntoggle-sidebar = 'f9'",
+    );
     assert_eq!(notifications(&mut review), 1);
     review.keys("f9");
     assert!(!review.read(|app| app.sidebar_open));
-    assert!(label(&review, &SearchRepo).is_some(), "search keeps the layout's key");
+    assert!(
+        label(&review, &SearchRepo).is_some(),
+        "search keeps the layout's key"
+    );
 }
 
 fn file(review: &Review) -> String {
@@ -89,7 +121,10 @@ fn record(review: &mut Review, button: &str, keys: &str) {
     assert!(review.bounds("key-recorder").is_some());
     review.keys(keys);
     review.advance(1100);
-    assert!(review.bounds("key-recorder").is_none(), "the recording ended");
+    assert!(
+        review.bounds("key-recorder").is_none(),
+        "the recording ended"
+    );
 }
 
 #[test]
@@ -103,13 +138,32 @@ fn settings_change_shortcuts_at_once_and_save_them() {
     // While recording, keys don't run what they are for.
     record(&mut review, "key:find-usages:0", "secondary-b");
     assert!(review.read(|app| app.sidebar_open));
-    assert!(review.bounds("settings-note").is_some(), "it says what the keys did before");
-    assert!(review.bounds("key:toggle-sidebar:0").is_none(), "the sidebar lost them");
+    assert!(
+        review.bounds("settings-note").is_some(),
+        "it says what the keys did before"
+    );
+    assert!(
+        review.bounds("key:toggle-sidebar:0").is_none(),
+        "the sidebar lost them"
+    );
     record(&mut review, "key-add:toggle-sidebar", "g s");
-    assert_eq!(file(&review), format!("[keys]\nfind-usages = \"{}-b\"\ntoggle-sidebar = \"g s\"\n", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" }));
+    assert_eq!(
+        file(&review),
+        format!(
+            "[keys]\nfind-usages = \"{}-b\"\ntoggle-sidebar = \"g s\"\n",
+            if cfg!(target_os = "macos") {
+                "cmd"
+            } else {
+                "ctrl"
+            }
+        )
+    );
 
     review.keys("g s");
-    assert!(review.read(|app| app.sidebar_open), "plain keys wait for the settings to close");
+    assert!(
+        review.read(|app| app.sidebar_open),
+        "plain keys wait for the settings to close"
+    );
     review.keys("escape");
     assert!(review.bounds("settings").is_none());
     review.keys("g s");
@@ -117,7 +171,10 @@ fn settings_change_shortcuts_at_once_and_save_them() {
 
     let mut review = review.reopen(&repo, "main", "feature");
     review.keys("g s");
-    assert!(!review.read(|app| app.sidebar_open), "they are still there the next time");
+    assert!(
+        !review.read(|app| app.sidebar_open),
+        "they are still there the next time"
+    );
 
     open_shortcuts(&mut review);
     review.click("key-reset:find-usages");
@@ -135,7 +192,11 @@ fn settings_switch_the_layout_and_remove_shortcuts() {
     open_shortcuts(&mut review);
     review.click("layout-jetbrains");
     assert_eq!(file(&review), "layout = \"jetbrains\"\n");
-    let jetbrains = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl+B" };
+    let jetbrains = if cfg!(target_os = "macos") {
+        "⌘B"
+    } else {
+        "Ctrl+B"
+    };
     assert_eq!(label(&review, &GoToDefinition).as_deref(), Some(jetbrains));
 
     review.hover("key:go-to-definition:0", 10);
@@ -172,7 +233,11 @@ fn settings_leave_a_broken_file_alone() {
 fn edits_to_the_file_apply_when_the_window_gets_the_focus() {
     let repo = feature_repo();
     let mut review = Review::open_with_keys(&repo, "main", "feature", "");
-    std::fs::write(review.data.path().join("config/keys.toml"), "[keys]\ntoggle-sidebar = 'f9'").unwrap();
+    std::fs::write(
+        review.data.path().join("config/keys.toml"),
+        "[keys]\ntoggle-sidebar = 'f9'",
+    )
+    .unwrap();
     review.cx.deactivate_window();
     review.cx.update(|window, _| window.activate_window());
     review.settle();
@@ -182,7 +247,12 @@ fn edits_to_the_file_apply_when_the_window_gets_the_focus() {
 
 /// How far down the diff is scrolled.
 fn scrolled(review: &Review) -> (usize, f32) {
-    review.read_view(|v| (v.scroll_top().item_ix, f32::from(v.scroll_top().offset_in_item)))
+    review.read_view(|v| {
+        (
+            v.scroll_top().item_ix,
+            f32::from(v.scroll_top().offset_in_item),
+        )
+    })
 }
 
 #[test]
@@ -248,7 +318,11 @@ fn the_vim_layout_searches_with_slash_and_n() {
     assert_eq!(current(&review), 2);
     review.keys("shift-n");
     assert_eq!(current(&review), 1);
-    assert_eq!(review.read_view(|v| v.find_matches()).unwrap().0, count, "n was not typed");
+    assert_eq!(
+        review.read_view(|v| v.find_matches()).unwrap().0,
+        count,
+        "n was not typed"
+    );
     review.keys("escape");
     assert!(review.read_view(|v| v.find_matches()).is_none());
 }
@@ -274,7 +348,12 @@ fn scrolling_in_a_dialog_leaves_the_diff_behind_it_alone() {
     open_shortcuts(&mut review);
     let row = review.bounds("key:go-to-definition:0").unwrap();
     review.scroll_over("settings-section", 60.);
-    assert!(review.bounds("key:go-to-definition:0").is_none_or(|b| b.top() < row.top()), "the settings scroll");
+    assert!(
+        review
+            .bounds("key:go-to-definition:0")
+            .is_none_or(|b| b.top() < row.top()),
+        "the settings scroll"
+    );
     assert_eq!(scrolled(&review), top);
     // Nor once they are at their end.
     review.scroll_over("settings-section", 2000.);

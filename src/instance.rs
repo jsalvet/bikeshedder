@@ -6,7 +6,9 @@ use std::path::PathBuf;
 /// Where the window for the review `key` can be reached.
 pub fn address(key: &str) -> PathBuf {
     let extension = if cfg!(unix) { "sock" } else { "port" };
-    crate::util::data_dir().join("sockets").join(format!("{}.{extension}", crate::util::short_hash(key)))
+    crate::util::data_dir()
+        .join("sockets")
+        .join(format!("{}.{extension}", crate::util::short_hash(key)))
 }
 
 #[cfg(unix)]
@@ -19,7 +21,9 @@ mod channel {
 
     /// Whether a window listens at `address`; if so, it comes to the front.
     pub fn focus(address: &Path) -> bool {
-        UnixStream::connect(address).map(|mut s| s.write_all(b"focus\n")).is_ok()
+        UnixStream::connect(address)
+            .map(|mut s| s.write_all(b"focus\n"))
+            .is_ok()
     }
 
     impl Listener {
@@ -61,11 +65,20 @@ mod loopback {
 
     /// Whether a window listens at `address`; if so, it comes to the front.
     pub fn focus(address: &Path) -> bool {
-        let Ok(text) = std::fs::read_to_string(address) else { return false };
-        let Some((port, token)) = text.split_once(' ') else { return false };
-        let Ok(port) = port.parse::<u16>() else { return false };
+        let Ok(text) = std::fs::read_to_string(address) else {
+            return false;
+        };
+        let Some((port, token)) = text.split_once(' ') else {
+            return false;
+        };
+        let Ok(port) = port.parse::<u16>() else {
+            return false;
+        };
         let ask = || {
-            let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), TIMEOUT)?;
+            let mut stream = TcpStream::connect_timeout(
+                &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                TIMEOUT,
+            )?;
             writeln!(stream, "{token}")?;
             read_line(&stream)
         };
@@ -82,8 +95,14 @@ mod loopback {
     impl Listener {
         pub fn bind(address: &Path) -> std::io::Result<Self> {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-            let token = format!("{:016x}", std::hash::RandomState::new().build_hasher().finish());
-            std::fs::write(address, format!("{} {token}", listener.local_addr()?.port()))?;
+            let token = format!(
+                "{:016x}",
+                std::hash::RandomState::new().build_hasher().finish()
+            );
+            std::fs::write(
+                address,
+                format!("{} {token}", listener.local_addr()?.port()),
+            )?;
             Ok(Self { listener, token })
         }
 
@@ -124,7 +143,12 @@ mod tests {
         let listener = loopback::Listener::bind(&address).unwrap();
         let (tx, rx) = channel();
         std::thread::spawn(move || listener.listen(|| tx.send(()).unwrap()));
-        let port = std::fs::read_to_string(&address).unwrap().split(' ').next().unwrap().to_string();
+        let port = std::fs::read_to_string(&address)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string();
         std::fs::write(&stale, format!("{port} 0")).unwrap();
         assert!(!loopback::focus(&stale));
         assert!(rx.try_recv().is_err());

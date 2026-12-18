@@ -39,7 +39,11 @@ impl Store {
             (None, Some(false)) => Level::Off,
             _ => Level::default(),
         };
-        let last = self.last_noise_level.map(|i| Level::from_index(i as usize)).filter(|l| *l != Level::Off).unwrap_or_default();
+        let last = self
+            .last_noise_level
+            .map(|i| Level::from_index(i as usize))
+            .filter(|l| *l != Level::Off)
+            .unwrap_or_default();
         (level, last)
     }
 }

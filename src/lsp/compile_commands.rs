@@ -9,7 +9,12 @@ use std::path::{Component, Path, PathBuf};
 const NAME: &str = "compile_commands.json";
 
 fn committed(project: &Project) -> bool {
-    project.files.iter().any(|f| matches!(f.rsplit('/').next(), Some(NAME | "compile_flags.txt" | ".clangd")))
+    project.files.iter().any(|f| {
+        matches!(
+            f.rsplit('/').next(),
+            Some(NAME | "compile_flags.txt" | ".clangd")
+        )
+    })
 }
 
 pub fn exist(project: &Project) -> bool {
@@ -25,12 +30,17 @@ pub fn args(project: &Project) -> Result<Vec<String>, String> {
     let failed = |e: String| format!("could not use {}: {e}", source.display());
     let text = std::fs::read(&source).map_err(|e| failed(e.to_string()))?;
     let mut commands: Value = serde_json::from_slice(&text).map_err(|e| failed(e.to_string()))?;
-    let entries = commands.as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
+    let entries = commands
+        .as_array_mut()
+        .map(Vec::as_mut_slice)
+        .unwrap_or_default();
     let clone = as_written(entries, &project.main).unwrap_or_else(|| project.main.clone());
     for entry in entries {
         relocate_entry(entry, &clone, &project.root);
     }
-    let dir = crate::util::data_dir().join("compile-commands").join(crate::util::short_hash(&project.root.to_string_lossy()));
+    let dir = crate::util::data_dir()
+        .join("compile-commands")
+        .join(crate::util::short_hash(&project.root.to_string_lossy()));
     std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
     std::fs::write(dir.join(NAME), commands.to_string()).map_err(|e| failed(e.to_string()))?;
     Ok(vec![format!("--compile-commands-dir={}", dir.display())])
@@ -38,8 +48,15 @@ pub fn args(project: &Project) -> Result<Vec<String>, String> {
 
 /// The newest one in `clone` or a folder right inside it, such as `build/`.
 fn find(clone: &Path) -> Option<PathBuf> {
-    let dirs = std::fs::read_dir(clone).into_iter().flatten().flatten().map(|e| e.path());
-    let found = std::iter::once(clone.to_path_buf()).chain(dirs).map(|d| d.join(NAME)).filter(|p| p.is_file());
+    let dirs = std::fs::read_dir(clone)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path());
+    let found = std::iter::once(clone.to_path_buf())
+        .chain(dirs)
+        .map(|d| d.join(NAME))
+        .filter(|p| p.is_file());
     found.max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
 
@@ -48,8 +65,17 @@ fn as_written(entries: &[Value], clone: &Path) -> Option<PathBuf> {
     let real = clone.canonicalize().ok()?;
     entries.iter().find_map(|e| {
         let file = normalize(&Path::new(e["directory"].as_str()?).join(e["file"].as_str()?));
-        let inner = file.canonicalize().ok()?.strip_prefix(&real).ok()?.to_path_buf();
-        file.ends_with(&inner).then(|| file.ancestors().nth(inner.components().count()).map(Path::to_path_buf))?
+        let inner = file
+            .canonicalize()
+            .ok()?
+            .strip_prefix(&real)
+            .ok()?
+            .to_path_buf();
+        file.ends_with(&inner).then(|| {
+            file.ancestors()
+                .nth(inner.components().count())
+                .map(Path::to_path_buf)
+        })?
     })
 }
 
@@ -57,8 +83,16 @@ fn relocate_entry(entry: &mut Value, from: &Path, to: &Path) {
     // A relative file is relative to the build folder, which stays where it is.
     let file = entry["file"].as_str().unwrap_or_default().to_string();
     if let (Some(dir), true) = (entry["directory"].as_str(), Path::new(&file).is_relative()) {
-        let full = normalize(&Path::new(dir).join(&file)).to_string_lossy().into_owned();
-        for arg in entry.get_mut("arguments").and_then(Value::as_array_mut).into_iter().flatten().filter(|a| **a == *file) {
+        let full = normalize(&Path::new(dir).join(&file))
+            .to_string_lossy()
+            .into_owned();
+        for arg in entry
+            .get_mut("arguments")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .filter(|a| **a == *file)
+        {
             *arg = full.clone().into();
         }
         entry["file"] = full.into();
@@ -73,7 +107,12 @@ fn relocate_entry(entry: &mut Value, from: &Path, to: &Path) {
             relocate(v);
         }
     }
-    entry.get_mut("arguments").and_then(Value::as_array_mut).into_iter().flatten().for_each(relocate);
+    entry
+        .get_mut("arguments")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .for_each(relocate);
 }
 
 /// Points paths in `text` that are inside `from` at the same place in `to`, if there is such a
@@ -83,7 +122,9 @@ fn relocate(text: &str, from: &Path, to: &Path) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(at) = alike(rest).find(&from) {
         let (before, path) = rest.split_at(at);
-        let end = path[from.len()..].find([' ', '"', '\'', ';']).map_or(path.len(), |i| i + from.len());
+        let end = path[from.len()..]
+            .find([' ', '"', '\'', ';'])
+            .map_or(path.len(), |i| i + from.len());
         let inner = &path[from.len()..end];
         out.push_str(before);
         let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
@@ -101,7 +142,11 @@ fn relocate(text: &str, from: &Path, to: &Path) -> String {
 /// `text` so that spellings of the same path compare equal, at the same length: builds on Windows
 /// write `C:\a`, `C:/a` and `c:/a`.
 fn alike(text: &str) -> String {
-    if cfg!(windows) { text.replace('\\', "/").to_ascii_lowercase() } else { text.to_string() }
+    if cfg!(windows) {
+        text.replace('\\', "/").to_ascii_lowercase()
+    } else {
+        text.to_string()
+    }
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -124,22 +169,43 @@ mod tests {
     fn entries_point_at_the_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let (main, wt) = (dir.path().join("main"), dir.path().join("wt"));
-        for d in [main.join("build/gen"), main.join("src"), main.join("include"), wt.join("src"), wt.join("include")] {
+        for d in [
+            main.join("build/gen"),
+            main.join("src"),
+            main.join("include"),
+            wt.join("src"),
+            wt.join("include"),
+        ] {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::write(wt.join("src/a.cpp"), "").unwrap();
         let (m, w) = (crate::util::slashes(&main), crate::util::slashes(&wt));
-        let slashes = |e: Value| if cfg!(windows) { serde_json::from_str(&e.to_string().replace(r"\\", "/")).unwrap() } else { e };
+        let slashes = |e: Value| {
+            if cfg!(windows) {
+                serde_json::from_str(&e.to_string().replace(r"\\", "/")).unwrap()
+            } else {
+                e
+            }
+        };
 
         let mut e = json!({ "directory": format!("{m}/build"), "file": format!("{m}/src/a.cpp"), "command": format!("c++ -I{m}/include -I{m}/build/gen -c {m}/src/a.cpp") });
         relocate_entry(&mut e, &main, &wt);
-        assert_eq!(slashes(e), json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "command": format!("c++ -I{w}/include -I{m}/build/gen -c {w}/src/a.cpp") }));
+        assert_eq!(
+            slashes(e),
+            json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "command": format!("c++ -I{w}/include -I{m}/build/gen -c {w}/src/a.cpp") })
+        );
 
         let mut e = json!({ "directory": format!("{m}/build"), "file": "../src/a.cpp", "arguments": ["c++", "-c", "../src/a.cpp"] });
         relocate_entry(&mut e, &main, &wt);
-        assert_eq!(slashes(e), json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "arguments": ["c++", "-c", format!("{w}/src/a.cpp")] }));
+        assert_eq!(
+            slashes(e),
+            json!({ "directory": format!("{m}/build"), "file": format!("{w}/src/a.cpp"), "arguments": ["c++", "-c", format!("{w}/src/a.cpp")] })
+        );
         // Not a path inside the clone, only one that starts alike.
-        assert_eq!(relocate(&format!("{m}-old/src"), &main, &wt), format!("{m}-old/src"));
+        assert_eq!(
+            relocate(&format!("{m}-old/src"), &main, &wt),
+            format!("{m}-old/src")
+        );
     }
 
     #[test]

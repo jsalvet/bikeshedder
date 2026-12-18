@@ -19,15 +19,32 @@ pub struct GitLab {
 impl GitLab {
     pub fn new(target: Target) -> Self {
         let project_enc = urlencoding::encode(&target.project).into_owned();
-        Self { target, project_enc, me: OnceLock::new(), generated: Mutex::new(vec![]), supports_request_changes: OnceLock::new(), pipeline: Mutex::new(None) }
+        Self {
+            target,
+            project_enc,
+            me: OnceLock::new(),
+            generated: Mutex::new(vec![]),
+            supports_request_changes: OnceLock::new(),
+            pipeline: Mutex::new(None),
+        }
     }
 
     fn mr_path(&self, rest: &str) -> String {
-        format!("projects/{}/merge_requests/{}{}", self.project_enc, self.target.number, rest)
+        format!(
+            "projects/{}/merge_requests/{}{}",
+            self.project_enc, self.target.number, rest
+        )
     }
 
     fn api(&self, method: &str, endpoint: &str, body: Option<&Value>) -> Result<Value> {
-        let mut args = vec!["api", "--hostname", &self.target.host, "--method", method, endpoint];
+        let mut args = vec![
+            "api",
+            "--hostname",
+            &self.target.host,
+            "--method",
+            method,
+            endpoint,
+        ];
         let input;
         if body.is_some() {
             args.extend(["--input", "-"]);
@@ -52,7 +69,15 @@ impl GitLab {
         let endpoint = format!("{endpoint}{sep}per_page=100");
         let out = run_bytes(
             "glab",
-            ["api", "--hostname", &self.target.host, "--paginate", "--output", "ndjson", &endpoint],
+            [
+                "api",
+                "--hostname",
+                &self.target.host,
+                "--paginate",
+                "--output",
+                "ndjson",
+                &endpoint,
+            ],
             None,
             None,
         )?;
@@ -70,7 +95,16 @@ impl GitLab {
     fn fetch(&self, full: bool) -> Result<Snapshot> {
         // Every request is independent and most of their time is `glab` start-up and the
         // round trip, so they all run at once.
-        let (me, mr, approvals_res, versions_res, discussions_res, drafts_res, diffs_res, version_res) = std::thread::scope(|sc| {
+        let (
+            me,
+            mr,
+            approvals_res,
+            versions_res,
+            discussions_res,
+            drafts_res,
+            diffs_res,
+            version_res,
+        ) = std::thread::scope(|sc| {
             let me = sc.spawn(|| self.me());
             let mr = sc.spawn(|| self.get(&self.mr_path("")));
             let approvals = sc.spawn(|| self.get(&self.mr_path("/approvals")));
@@ -78,8 +112,21 @@ impl GitLab {
             let discussions = sc.spawn(|| self.get_all(&self.mr_path("/discussions")));
             let drafts = sc.spawn(|| self.get_all(&self.mr_path("/draft_notes")));
             let diffs = full.then(|| sc.spawn(|| self.get_all(&self.mr_path("/diffs"))));
-            let version = self.supports_request_changes.get().is_none().then(|| sc.spawn(|| self.get("version")));
-            (join(me), join(mr), join(approvals), join(versions), join(discussions), join(drafts), diffs.map(join), version.map(join))
+            let version = self
+                .supports_request_changes
+                .get()
+                .is_none()
+                .then(|| sc.spawn(|| self.get("version")));
+            (
+                join(me),
+                join(mr),
+                join(approvals),
+                join(versions),
+                join(discussions),
+                join(drafts),
+                diffs.map(join),
+                version.map(join),
+            )
         });
         let me = me?;
         let mr = mr?;
@@ -93,7 +140,11 @@ impl GitLab {
         let approved_by = approvals
             .get("approved_by")
             .and_then(Value::as_array)
-            .map(|a| a.iter().map(|x| user(x.get("user").unwrap_or(&Value::Null))).collect())
+            .map(|a| {
+                a.iter()
+                    .map(|x| user(x.get("user").unwrap_or(&Value::Null)))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let versions = versions_res?
@@ -110,21 +161,41 @@ impl GitLab {
         let mut my_last_review = None;
         let mut discussions = Vec::new();
         for d in discussions_res? {
-            let notes: Vec<Note> = d.get("notes").and_then(Value::as_array).map(|a| a.iter().map(note).collect()).unwrap_or_default();
+            let notes: Vec<Note> = d
+                .get("notes")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(note).collect())
+                .unwrap_or_default();
             for n in &notes {
                 if n.system && n.author.username == me.username && is_review_note(&n.body) {
                     my_last_review = my_last_review.max(Some(n.created_at));
                 }
             }
-            let first = d.get("notes").and_then(|n| n.get(0)).cloned().unwrap_or(Value::Null);
-            let resolvable = first.get("resolvable").and_then(Value::as_bool).unwrap_or(false);
+            let first = d
+                .get("notes")
+                .and_then(|n| n.get(0))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let resolvable = first
+                .get("resolvable")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let resolved = d
                 .get("notes")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter(|n| n.get("resolvable").and_then(Value::as_bool).unwrap_or(false)).all(|n| n.get("resolved").and_then(Value::as_bool).unwrap_or(false)))
+                .map(|a| {
+                    a.iter()
+                        .filter(|n| {
+                            n.get("resolvable")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
+                        })
+                        .all(|n| n.get("resolved").and_then(Value::as_bool).unwrap_or(false))
+                })
                 .unwrap_or(false);
             let anchor = first.get("position").and_then(anchor);
-            let outdated = anchor.as_ref().is_some_and(|a| a.head_sha != head_sha) && first.get("type").and_then(Value::as_str) == Some("DiffNote");
+            let outdated = anchor.as_ref().is_some_and(|a| a.head_sha != head_sha)
+                && first.get("type").and_then(Value::as_str) == Some("DiffNote");
             discussions.push(Discussion {
                 id: s(&d, "id"),
                 notes,
@@ -148,8 +219,12 @@ impl GitLab {
                     pending: true,
                     suggestion_ids: vec![],
                 };
-                let reply_to = dr.get("discussion_id").and_then(Value::as_str).filter(|s| !s.is_empty());
-                if let Some(d) = reply_to.and_then(|id| discussions.iter_mut().find(|d| d.id == id)) {
+                let reply_to = dr
+                    .get("discussion_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                if let Some(d) = reply_to.and_then(|id| discussions.iter_mut().find(|d| d.id == id))
+                {
                     d.notes.push(n);
                 } else {
                     discussions.push(Discussion {
@@ -171,7 +246,11 @@ impl GitLab {
                 let g: Vec<String> = res
                     .map(|ds| {
                         ds.iter()
-                            .filter(|d| d.get("generated_file").and_then(Value::as_bool).unwrap_or(false))
+                            .filter(|d| {
+                                d.get("generated_file")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false)
+                            })
                             .map(|d| s(d, "new_path"))
                             .collect()
                     })
@@ -182,7 +261,11 @@ impl GitLab {
             None => self.generated.lock().unwrap().clone(),
         };
 
-        let pipeline_status = mr.get("head_pipeline").and_then(|p| p.get("status")).and_then(Value::as_str).map(str::to_string);
+        let pipeline_status = mr
+            .get("head_pipeline")
+            .and_then(|p| p.get("status"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
         *self.pipeline.lock().unwrap() = pipeline_status.clone();
         let supports_request_changes = match version_res {
             Some(res) => {
@@ -281,8 +364,19 @@ fn user(v: &Value) -> User {
         || username.ends_with("_bot")
         || username.contains("_bot_")
         || username.starts_with("project_") && username.contains("bot");
-    let id = v.get("id").and_then(Value::as_u64).map(|i| i.to_string()).unwrap_or_default();
-    User { name: s(v, "name"), username, bot, id, avatar_url: s(v, "avatar_url"), web_url: s(v, "web_url") }
+    let id = v
+        .get("id")
+        .and_then(Value::as_u64)
+        .map(|i| i.to_string())
+        .unwrap_or_default();
+    User {
+        name: s(v, "name"),
+        username,
+        bot,
+        id,
+        avatar_url: s(v, "avatar_url"),
+        web_url: s(v, "web_url"),
+    }
 }
 
 /// A profile from `users/:id`, `users/:id/status` and the project membership (absent for
@@ -294,7 +388,10 @@ fn profile(u: &Value, status: Option<&Value>, member: Option<&Value>) -> Profile
         (j, o) => j.or(o),
     };
     let local_time = text(u, "local_time").map(|t| format!("{t} local time"));
-    let details = [job, text(u, "pronouns"), text(u, "location"), local_time].into_iter().flatten().collect();
+    let details = [job, text(u, "pronouns"), text(u, "location"), local_time]
+        .into_iter()
+        .flatten()
+        .collect();
     let status = status.and_then(|st| {
         let busy = s(st, "availability") == "busy";
         match (busy, text(st, "message")) {
@@ -303,17 +400,20 @@ fn profile(u: &Value, status: Option<&Value>, member: Option<&Value>) -> Profile
             (false, m) => m,
         }
     });
-    let role = member.and_then(|m| m.get("access_level")).and_then(Value::as_u64).and_then(|level| {
-        Some(match level {
-            50.. => "Owner",
-            40.. => "Maintainer",
-            30.. => "Developer",
-            20.. => "Reporter",
-            15.. => "Planner",
-            10.. => "Guest",
-            _ => return None,
-        })
-    });
+    let role = member
+        .and_then(|m| m.get("access_level"))
+        .and_then(Value::as_u64)
+        .and_then(|level| {
+            Some(match level {
+                50.. => "Owner",
+                40.. => "Maintainer",
+                30.. => "Developer",
+                20.. => "Reporter",
+                15.. => "Planner",
+                10.. => "Guest",
+                _ => return None,
+            })
+        });
     Profile {
         name: text(u, "name"),
         role: role.map(String::from),
@@ -325,10 +425,17 @@ fn profile(u: &Value, status: Option<&Value>, member: Option<&Value>) -> Profile
 }
 
 fn anchor(p: &Value) -> Option<Anchor> {
-    if p.is_null() || p.get("position_type").and_then(Value::as_str).is_some_and(|t| t != "text") {
+    if p.is_null()
+        || p.get("position_type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t != "text")
+    {
         return None;
     }
-    let start = p.get("line_range").and_then(|r| r.get("start")).map(|st| (line_no(st, "old_line"), line_no(st, "new_line")));
+    let start = p
+        .get("line_range")
+        .and_then(|r| r.get("start"))
+        .map(|st| (line_no(st, "old_line"), line_no(st, "new_line")));
     Some(Anchor {
         old_path: s(p, "old_path"),
         new_path: s(p, "new_path"),
@@ -366,7 +473,13 @@ fn note(v: &Value) -> Note {
 /// a review with comments only.
 fn is_review_note(body: &str) -> bool {
     let body = body.to_ascii_lowercase();
-    ["approved this merge request", "requested changes", "left review comments"].iter().any(|n| body.starts_with(n))
+    [
+        "approved this merge request",
+        "requested changes",
+        "left review comments",
+    ]
+    .iter()
+    .any(|n| body.starts_with(n))
 }
 
 impl Forge for GitLab {
@@ -395,11 +508,27 @@ impl Forge for GitLab {
     /// marker is that status while running and "done" otherwise, so a finished pipeline
     /// changes the marker once and then rests.
     fn change_marker(&self) -> Result<Option<String>> {
-        let running = self.pipeline.lock().unwrap().as_deref().is_some_and(ci_in_progress);
+        let running = self
+            .pipeline
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(ci_in_progress);
         let endpoint = self.mr_path("/notes?order_by=updated_at&sort=desc&per_page=1");
         let (notes, mr) = std::thread::scope(|sc| {
             let mr = running.then(|| sc.spawn(|| self.get(&self.mr_path(""))));
-            let notes = run_bytes("glab", ["api", "--hostname", &self.target.host, "--include", &endpoint], None, None);
+            let notes = run_bytes(
+                "glab",
+                [
+                    "api",
+                    "--hostname",
+                    &self.target.host,
+                    "--include",
+                    &endpoint,
+                ],
+                None,
+                None,
+            );
             (notes, mr.map(join))
         });
         let mut marker = note_marker(&notes?).context("unexpected response from the notes API")?;
@@ -407,7 +536,9 @@ impl Forge for GitLab {
             Some(mr) => {
                 let status = mr?["head_pipeline"]["status"].as_str().map(str::to_string);
                 *self.pipeline.lock().unwrap() = status.clone();
-                status.filter(|s| ci_in_progress(s)).unwrap_or_else(|| "done".into())
+                status
+                    .filter(|s| ci_in_progress(s))
+                    .unwrap_or_else(|| "done".into())
             }
             None => "done".into(),
         };
@@ -427,41 +558,77 @@ impl Forge for GitLab {
             return Ok(());
         }
         if let Some(id) = &c.reply_to {
-            self.api("POST", &self.mr_path(&format!("/discussions/{id}/notes")), Some(&json!({ "body": c.body })))?;
+            self.api(
+                "POST",
+                &self.mr_path(&format!("/discussions/{id}/notes")),
+                Some(&json!({ "body": c.body })),
+            )?;
         } else if let Some(a) = &c.anchor {
-            self.api("POST", &self.mr_path("/discussions"), Some(&json!({ "body": c.body, "position": Self::position_json(a) })))?;
+            self.api(
+                "POST",
+                &self.mr_path("/discussions"),
+                Some(&json!({ "body": c.body, "position": Self::position_json(a) })),
+            )?;
         } else {
-            self.api("POST", &self.mr_path("/notes"), Some(&json!({ "body": c.body })))?;
+            self.api(
+                "POST",
+                &self.mr_path("/notes"),
+                Some(&json!({ "body": c.body })),
+            )?;
         }
         Ok(())
     }
 
     fn edit_note(&self, d: &Discussion, n: &Note, body: &str) -> Result<()> {
         if n.pending {
-            self.api("PUT", &self.mr_path(&format!("/draft_notes/{}", n.id)), Some(&json!({ "note": body })))?;
+            self.api(
+                "PUT",
+                &self.mr_path(&format!("/draft_notes/{}", n.id)),
+                Some(&json!({ "note": body })),
+            )?;
         } else {
-            self.api("PUT", &self.mr_path(&format!("/discussions/{}/notes/{}", d.id, n.id)), Some(&json!({ "body": body })))?;
+            self.api(
+                "PUT",
+                &self.mr_path(&format!("/discussions/{}/notes/{}", d.id, n.id)),
+                Some(&json!({ "body": body })),
+            )?;
         }
         Ok(())
     }
 
     fn delete_note(&self, d: &Discussion, n: &Note) -> Result<()> {
         if n.pending {
-            self.api("DELETE", &self.mr_path(&format!("/draft_notes/{}", n.id)), None)?;
+            self.api(
+                "DELETE",
+                &self.mr_path(&format!("/draft_notes/{}", n.id)),
+                None,
+            )?;
         } else {
-            self.api("DELETE", &self.mr_path(&format!("/discussions/{}/notes/{}", d.id, n.id)), None)?;
+            self.api(
+                "DELETE",
+                &self.mr_path(&format!("/discussions/{}/notes/{}", d.id, n.id)),
+                None,
+            )?;
         }
         Ok(())
     }
 
     fn set_resolved(&self, d: &Discussion, resolved: bool) -> Result<()> {
-        self.api("PUT", &self.mr_path(&format!("/discussions/{}", d.id)), Some(&json!({ "resolved": resolved })))?;
+        self.api(
+            "PUT",
+            &self.mr_path(&format!("/discussions/{}", d.id)),
+            Some(&json!({ "resolved": resolved })),
+        )?;
         Ok(())
     }
 
     fn submit_review(&self, outcome: ReviewOutcome, summary: &str, head_sha: &str) -> Result<()> {
         if outcome == ReviewOutcome::Approve {
-            self.api("POST", &self.mr_path("/approve"), Some(&json!({ "sha": head_sha })))?;
+            self.api(
+                "POST",
+                &self.mr_path("/approve"),
+                Some(&json!({ "sha": head_sha })),
+            )?;
         }
         let mut body = json!({});
         if !summary.trim().is_empty() {
@@ -472,13 +639,22 @@ impl Forge for GitLab {
             ReviewOutcome::Approve => body["reviewer_state"] = json!("approved"),
             ReviewOutcome::Comment => body["reviewer_state"] = json!("reviewed"),
         }
-        match self.api("POST", &self.mr_path("/draft_notes/bulk_publish"), Some(&body)) {
+        match self.api(
+            "POST",
+            &self.mr_path("/draft_notes/bulk_publish"),
+            Some(&body),
+        ) {
             Ok(_) => Ok(()),
             Err(e) => {
                 // Older instances reject the extra fields: publish drafts, then post the summary.
-                self.api("POST", &self.mr_path("/draft_notes/bulk_publish"), None).map_err(|_| e)?;
+                self.api("POST", &self.mr_path("/draft_notes/bulk_publish"), None)
+                    .map_err(|_| e)?;
                 if !summary.trim().is_empty() {
-                    self.api("POST", &self.mr_path("/notes"), Some(&json!({ "body": summary })))?;
+                    self.api(
+                        "POST",
+                        &self.mr_path("/notes"),
+                        Some(&json!({ "body": summary })),
+                    )?;
                 }
                 Ok(())
             }
@@ -486,11 +662,13 @@ impl Forge for GitLab {
     }
 
     fn unapprove(&self) -> Result<()> {
-        self.api("POST", &self.mr_path("/unapprove"), None).map(|_| ())
+        self.api("POST", &self.mr_path("/unapprove"), None)
+            .map(|_| ())
     }
 
     fn apply_suggestion(&self, id: u64) -> Result<()> {
-        self.api("PUT", &format!("suggestions/{id}/apply"), Some(&json!({}))).map(|_| ())
+        self.api("PUT", &format!("suggestions/{id}/apply"), Some(&json!({})))
+            .map(|_| ())
     }
 
     fn author_profile(&self, author: &User) -> Result<Profile> {
@@ -501,7 +679,8 @@ impl Forge for GitLab {
         let (u, status, member) = std::thread::scope(|sc| {
             let u = sc.spawn(|| self.get(&format!("users/{id}")));
             let status = sc.spawn(|| self.get(&format!("users/{id}/status")));
-            let member = sc.spawn(|| self.get(&format!("projects/{}/members/all/{id}", self.project_enc)));
+            let member =
+                sc.spawn(|| self.get(&format!("projects/{}/members/all/{id}", self.project_enc)));
             (join(u), join(status), join(member))
         });
         Ok(profile(&u?, status.ok().as_ref(), member.ok().as_ref()))
@@ -513,7 +692,12 @@ impl Forge for GitLab {
             // the API exposes them via projects/:id/uploads/:secret/:filename (GitLab 17.4+).
             Some((_, path)) if !path.starts_with("-/system/") => {
                 let endpoint = format!("projects/{}/uploads/{}", self.project_enc, path);
-                run_bytes("glab", ["api", "--hostname", &self.target.host, &endpoint], None, None)
+                run_bytes(
+                    "glab",
+                    ["api", "--hostname", &self.target.host, &endpoint],
+                    None,
+                    None,
+                )
             }
             // Avatars (`/uploads/-/system/…`, Gravatar) have no API route. A private instance
             // serves them only to a signed-in browser, and callers fall back to initials.
@@ -527,7 +711,13 @@ impl Forge for GitLab {
 
     fn clone_url(&self) -> Result<String> {
         let p = self.get(&format!("projects/{}", self.project_enc))?;
-        Ok(s(&p, "ssh_url_to_repo")).and_then(|u| if u.is_empty() { Ok(s(&p, "http_url_to_repo")) } else { Ok(u) })
+        Ok(s(&p, "ssh_url_to_repo")).and_then(|u| {
+            if u.is_empty() {
+                Ok(s(&p, "http_url_to_repo"))
+            } else {
+                Ok(u)
+            }
+        })
     }
 
     fn mr_state(&self) -> Result<String> {
@@ -539,14 +729,27 @@ impl Forge for GitLab {
 /// (headers, blank line, JSON array).
 fn note_marker(out: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(out);
-    let split = text.find("\r\n\r\n").map(|i| i + 4).or_else(|| text.find("\n\n").map(|i| i + 2))?;
+    let split = text
+        .find("\r\n\r\n")
+        .map(|i| i + 4)
+        .or_else(|| text.find("\n\n").map(|i| i + 2))?;
     let (head, body) = text.split_at(split);
     let total = head.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("x-total").then(|| v.trim().to_string())
+        k.trim()
+            .eq_ignore_ascii_case("x-total")
+            .then(|| v.trim().to_string())
     });
     let notes: Vec<Value> = serde_json::from_str(body.trim()).ok()?;
-    let (id, updated) = notes.first().map(|n| (n.get("id").map(|i| i.to_string()).unwrap_or_default(), s(n, "updated_at"))).unwrap_or_default();
+    let (id, updated) = notes
+        .first()
+        .map(|n| {
+            (
+                n.get("id").map(|i| i.to_string()).unwrap_or_default(),
+                s(n, "updated_at"),
+            )
+        })
+        .unwrap_or_default();
     Some(format!("{}:{id}:{updated}", total.unwrap_or_default()))
 }
 
@@ -572,12 +775,18 @@ mod marker_tests {
     #[test]
     fn marker_combines_count_and_latest_note() {
         let out = b"HTTP/1.1 200 OK\r\nX-Total: 116\r\nEtag: W/\"x\"\r\n\r\n[{\"id\":989225,\"updated_at\":\"2026-12-14T17:24:51.000Z\"}]";
-        assert_eq!(note_marker(out).as_deref(), Some("116:989225:2026-12-14T17:24:51.000Z"));
+        assert_eq!(
+            note_marker(out).as_deref(),
+            Some("116:989225:2026-12-14T17:24:51.000Z")
+        );
     }
 
     #[test]
     fn marker_of_an_mr_without_notes() {
-        assert_eq!(note_marker(b"HTTP/1.1 200 OK\nx-total: 0\n\n[]").as_deref(), Some("0::"));
+        assert_eq!(
+            note_marker(b"HTTP/1.1 200 OK\nx-total: 0\n\n[]").as_deref(),
+            Some("0::")
+        );
     }
 
     #[test]
@@ -606,7 +815,17 @@ mod profile_tests {
 
     #[test]
     fn outsiders_and_empty_profiles_have_no_role_or_details() {
-        let p = profile(&json!({"name": "Bob"}), Some(&json!({"availability": null, "message": null})), None);
-        assert_eq!(p, Profile { name: Some("Bob".into()), ..Default::default() });
+        let p = profile(
+            &json!({"name": "Bob"}),
+            Some(&json!({"availability": null, "message": null})),
+            None,
+        );
+        assert_eq!(
+            p,
+            Profile {
+                name: Some("Bob".into()),
+                ..Default::default()
+            }
+        );
     }
 }

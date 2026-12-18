@@ -59,12 +59,18 @@ pub fn parse_arg(s: &str) -> Result<Arg> {
 /// Parse a GitLab MR or GitHub PR URL.
 pub fn parse_url(s: &str) -> Result<Target> {
     let url = url::Url::parse(s).map_err(|e| anyhow!("not an MR number or URL: {s} ({e})"))?;
-    let host = url.host_str().ok_or_else(|| anyhow!("URL has no host"))?.to_string();
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow!("URL has no host"))?
+        .to_string();
     let host = match url.port() {
         Some(p) => format!("{host}:{p}"),
         None => host,
     };
-    let segs: Vec<&str> = url.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let segs: Vec<&str> = url
+        .path_segments()
+        .map(|s| s.filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
 
     // GitLab: <project path...>/-/merge_requests/<iid>[/...]
     if let Some(dash) = segs.iter().position(|s| *s == "-") {
@@ -76,13 +82,25 @@ pub fn parse_url(s: &str) -> Result<Target> {
             if dash == 0 {
                 bail!("missing project path in URL");
             }
-            return Ok(Target { kind: ForgeKind::GitLab, host, project: segs[..dash].join("/"), number });
+            return Ok(Target {
+                kind: ForgeKind::GitLab,
+                host,
+                project: segs[..dash].join("/"),
+                number,
+            });
         }
     }
     // GitHub: <owner>/<repo>/pull/<n>[/...]
     if segs.len() >= 4 && segs[2] == "pull" {
-        let number = segs[3].parse().map_err(|_| anyhow!("missing pull request number in URL"))?;
-        return Ok(Target { kind: ForgeKind::GitHub, host, project: format!("{}/{}", segs[0], segs[1]), number });
+        let number = segs[3]
+            .parse()
+            .map_err(|_| anyhow!("missing pull request number in URL"))?;
+        return Ok(Target {
+            kind: ForgeKind::GitHub,
+            host,
+            project: format!("{}/{}", segs[0], segs[1]),
+            number,
+        });
     }
     bail!("unrecognised MR/PR URL: {s}")
 }
@@ -108,7 +126,10 @@ pub fn parse_remote(remote: &str) -> Option<(String, String)> {
     } else {
         return None;
     };
-    let path = path.trim_end_matches('/').trim_end_matches(".git").to_string();
+    let path = path
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .to_string();
     if path.is_empty() {
         return None;
     }
@@ -130,7 +151,8 @@ mod tests {
 
     #[test]
     fn gitlab_url() {
-        let t = parse_url("https://gitlab.example.com/group/sub/proj/-/merge_requests/1234/diffs").unwrap();
+        let t = parse_url("https://gitlab.example.com/group/sub/proj/-/merge_requests/1234/diffs")
+            .unwrap();
         assert_eq!(t.kind, ForgeKind::GitLab);
         assert_eq!(t.host, "gitlab.example.com");
         assert_eq!(t.project, "group/sub/proj");

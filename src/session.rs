@@ -30,14 +30,26 @@ impl TextFile {
         Self { text, line_starts }
     }
     pub fn line_count(&self) -> usize {
-        if self.text.is_empty() { 0 } else { self.line_starts.len() }
+        if self.text.is_empty() {
+            0
+        } else {
+            self.line_starts.len()
+        }
     }
     /// Byte range of 1-based line `n`, without the newline.
     pub fn line_range(&self, n: u32) -> Option<std::ops::Range<usize>> {
         let ix = (n as usize).checked_sub(1)?;
         let start = *self.line_starts.get(ix)?;
-        let end = self.line_starts.get(ix + 1).map(|e| e - 1).unwrap_or(self.text.len());
-        let end = if end > start && self.text.as_bytes()[end - 1] == b'\r' { end - 1 } else { end };
+        let end = self
+            .line_starts
+            .get(ix + 1)
+            .map(|e| e - 1)
+            .unwrap_or(self.text.len());
+        let end = if end > start && self.text.as_bytes()[end - 1] == b'\r' {
+            end - 1
+        } else {
+            end
+        };
         Some(start..end.max(start))
     }
     pub fn line(&self, n: u32) -> Option<&str> {
@@ -115,7 +127,10 @@ pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<P
             return Ok(p.clone());
         }
     }
-    let dest = util::data_dir().join("clones").join(target.host.replace(':', "_")).join(&target.project);
+    let dest = util::data_dir()
+        .join("clones")
+        .join(target.host.replace(':', "_"))
+        .join(&target.project);
     if dest.join(".git").exists() || dest.join("HEAD").exists() {
         return Ok(dest);
     }
@@ -127,7 +142,10 @@ pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<P
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     if answer.trim().eq_ignore_ascii_case("n") {
-        bail!("no local clone; run `bs` from inside a clone of {}", target.project);
+        bail!(
+            "no local clone; run `bs` from inside a clone of {}",
+            target.project
+        );
     }
     let url = forge.clone_url()?;
     eprintln!("Cloning {url} …");
@@ -149,28 +167,58 @@ pub fn worktree_path(target: &Target) -> PathBuf {
 /// Fetch the MR head before its details are known, so the fetch overlaps the API calls.
 /// It usually brings the merge base too, letting `prepare_repo` skip its own fetch.
 pub fn prefetch_head(main: &Path, target: &Target) -> Result<()> {
-    let remote = git::remote_for(main, &target.host, &target.project).context("no matching git remote")?;
-    git::fetch(main, &remote, &[&format!("+{}:refs/review/{}/head", target.head_ref(), target.number)])
+    let remote =
+        git::remote_for(main, &target.host, &target.project).context("no matching git remote")?;
+    git::fetch(
+        main,
+        &remote,
+        &[&format!(
+            "+{}:refs/review/{}/head",
+            target.head_ref(),
+            target.number
+        )],
+    )
 }
 
 /// Fetch the MR head and target branch, and check out the worktree. `prefetched`: whether
 /// `prefetch_head` succeeded; then the fetch is skipped when the commits are already here.
-pub fn prepare_repo(main: &Path, target: &Target, snap: &mut Snapshot, local: bool, prefetched: bool) -> Result<Repo> {
+pub fn prepare_repo(
+    main: &Path,
+    target: &Target,
+    snap: &mut Snapshot,
+    local: bool,
+    prefetched: bool,
+) -> Result<Repo> {
     if local {
         let worktree = worktree_path(target);
         git::ensure_worktree(main, &worktree, &snap.info.head_sha)?;
-        return Ok(Repo { main: main.to_path_buf(), remote: ".".into(), worktree });
+        return Ok(Repo {
+            main: main.to_path_buf(),
+            remote: ".".into(),
+            worktree,
+        });
     }
-    let remote = git::remote_for(main, &target.host, &target.project)
-        .with_context(|| format!("no git remote in {} points at {}", main.display(), target.project))?;
+    let remote = git::remote_for(main, &target.host, &target.project).with_context(|| {
+        format!(
+            "no git remote in {} points at {}",
+            main.display(),
+            target.project
+        )
+    })?;
     let n = target.number;
     let head_spec = format!("+{}:refs/review/{n}/head", snap.info.head_ref);
-    let target_spec = format!("+refs/heads/{}:refs/review/{n}/target", snap.info.target_branch);
+    let target_spec = format!(
+        "+refs/heads/{}:refs/review/{n}/target",
+        snap.info.target_branch
+    );
     // GitLab's base is the merge base, an ancestor of the head; GitHub's is the target tip,
     // which the clone may lack until the target branch is fetched.
-    let have_all = prefetched && git::has_commit(main, &snap.info.head_sha) && git::has_commit(main, &snap.info.base_sha);
+    let have_all = prefetched
+        && git::has_commit(main, &snap.info.head_sha)
+        && git::has_commit(main, &snap.info.base_sha);
     if !have_all {
-        git::fetch(main, &remote, &[&head_spec, &target_spec]).or_else(|_| git::fetch(main, &remote, &[&head_spec]))?;
+        git::fetch(main, &remote, &[&head_spec, &target_spec])
+            .or_else(|_| git::fetch(main, &remote, &[&head_spec]))?;
     }
     git::ensure_commit(main, &remote, &snap.info.head_sha)?;
     if git::ensure_commit(main, &remote, &snap.info.base_sha).is_err() {
@@ -181,11 +229,20 @@ pub fn prepare_repo(main: &Path, target: &Target, snap: &mut Snapshot, local: bo
     }
     let worktree = worktree_path(target);
     git::ensure_worktree(main, &worktree, &snap.info.head_sha)?;
-    Ok(Repo { main: main.to_path_buf(), remote, worktree })
+    Ok(Repo {
+        main: main.to_path_buf(),
+        remote,
+        worktree,
+    })
 }
 
 /// Build the set of changed files between two commits, with contents for highlighting.
-pub fn build_diff(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> Result<DiffSet> {
+pub fn build_diff(
+    repo: &Repo,
+    from: &str,
+    to: &str,
+    forge_generated: &[String],
+) -> Result<DiffSet> {
     git::ensure_commit(&repo.main, &repo.remote, from)?;
     git::ensure_commit(&repo.main, &repo.remote, to)?;
     diff_trees(repo, from, to, forge_generated)
@@ -202,7 +259,9 @@ pub fn build_since(repo: &Repo, snap: &Snapshot, reviewed: &str) -> Result<DiffS
         match git::tree_on_base(&repo.main, reviewed, base) {
             Ok(tree) => return diff_trees(repo, &tree, head, &snap.generated),
             // Too old a Git, or no common history: show more rather than nothing.
-            Err(e) => log::warn!("comparing with the reviewed version as it was, target branch changes included: {e:#}"),
+            Err(e) => log::warn!(
+                "comparing with the reviewed version as it was, target branch changes included: {e:#}"
+            ),
         }
     }
     diff_trees(repo, reviewed, head, &snap.generated)
@@ -235,10 +294,16 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
         let (mut old_text, mut new_text) = (None, None);
         if !d.binary {
             if d.status != FileStatus::Added {
-                old_text = blob_iter.next().flatten().map(|b| Arc::new(TextFile::new(&b)));
+                old_text = blob_iter
+                    .next()
+                    .flatten()
+                    .map(|b| Arc::new(TextFile::new(&b)));
             }
             if d.status != FileStatus::Deleted {
-                new_text = blob_iter.next().flatten().map(|b| Arc::new(TextFile::new(&b)));
+                new_text = blob_iter
+                    .next()
+                    .flatten()
+                    .map(|b| Arc::new(TextFile::new(&b)));
             }
         }
         let path = d.path().to_string();
@@ -248,21 +313,44 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
         let generated = attr.get(i).copied().flatten().unwrap_or_else(|| {
             forge_generated.iter().any(|p| *p == path)
                 || generated::is_generated_path(&path)
-                || new_text.as_ref().or(old_text.as_ref()).is_some_and(|t| generated::has_generated_marker(t.text.as_bytes()))
+                || new_text
+                    .as_ref()
+                    .or(old_text.as_ref())
+                    .is_some_and(|t| generated::has_generated_marker(t.text.as_bytes()))
         });
         let fingerprint = d
             .new_blob
             .clone()
             .or_else(|| d.old_blob.clone().map(|b| format!("deleted:{b}")))
-            .unwrap_or_else(|| util::short_hash(&format!("{:?}", d.hunks.iter().map(|h| h.lines.len()).collect::<Vec<_>>())));
-        files.push(ChangedFile { diff: d, generated, class: Default::default(), words: Default::default(), old_text, new_text, fingerprint });
+            .unwrap_or_else(|| {
+                util::short_hash(&format!(
+                    "{:?}",
+                    d.hunks.iter().map(|h| h.lines.len()).collect::<Vec<_>>()
+                ))
+            });
+        files.push(ChangedFile {
+            diff: d,
+            generated,
+            class: Default::default(),
+            words: Default::default(),
+            old_text,
+            new_text,
+            fingerprint,
+        });
     }
     let classes = {
         let inputs: Vec<classify::Input> = files
             .iter()
-            .map(|f| classify::Input { diff: &f.diff, old: f.old_text.as_deref().map(|t| &*t.text), new: f.new_text.as_deref().map(|t| &*t.text), generated: f.generated })
+            .map(|f| classify::Input {
+                diff: &f.diff,
+                old: f.old_text.as_deref().map(|t| &*t.text),
+                new: f.new_text.as_deref().map(|t| &*t.text),
+                generated: f.generated,
+            })
             .collect();
-        classify::classify(&inputs, &|names| git::grep_words(&repo.worktree, None, names))
+        classify::classify(&inputs, &|names| {
+            git::grep_words(&repo.worktree, None, names)
+        })
     };
     for (f, c) in files.iter_mut().zip(classes) {
         f.class = c;
@@ -270,16 +358,33 @@ fn diff_trees(repo: &Repo, from: &str, to: &str, forge_generated: &[String]) -> 
     for i in 0..files.len() {
         files[i].words = changed_words(&files, &files[i]);
     }
-    let has_core = files.iter().any(|f| f.class.category == classify::Category::Core);
-    Ok(DiffSet { from: from.to_string(), to: to.to_string(), files, has_core })
+    let has_core = files
+        .iter()
+        .any(|f| f.class.category == classify::Category::Core);
+    Ok(DiffSet {
+        from: from.to_string(),
+        to: to.to_string(),
+        files,
+        has_core,
+    })
 }
 
 /// The changed words of `file`, also in the lines that came from others of `files` with edits.
 fn changed_words(files: &[ChangedFile], file: &ChangedFile) -> words::FileWords {
     words::FileWords {
-        hunks: file.diff.hunks.iter().map(|h| words::in_hunk(&h.lines)).collect(),
+        hunks: file
+            .diff
+            .hunks
+            .iter()
+            .map(|h| words::in_hunk(&h.lines))
+            .collect(),
         moved: (file.class.moved_edits.iter())
-            .map(|e| words::between(&files[e.from_file].diff.hunks[e.from_hunk].lines[e.lines.clone()], &file.diff.hunks[e.hunk].lines[e.became.clone()]))
+            .map(|e| {
+                words::between(
+                    &files[e.from_file].diff.hunks[e.from_hunk].lines[e.lines.clone()],
+                    &file.diff.hunks[e.hunk].lines[e.became.clone()],
+                )
+            })
             .collect(),
     }
 }
@@ -291,14 +396,22 @@ pub fn review_baseline(snap: &Snapshot, target: &Target) -> Option<String> {
         candidates.push((t, sha));
     } else if let Some(t) = snap.my_last_review {
         // GitLab: the version that was current at that time.
-        if let Some(v) = snap.versions.iter().filter(|v| v.created_at <= t).max_by_key(|v| v.created_at) {
+        if let Some(v) = snap
+            .versions
+            .iter()
+            .filter(|v| v.created_at <= t)
+            .max_by_key(|v| v.created_at)
+        {
             candidates.push((t, v.head_sha.clone()));
         }
     }
     if let Some((sha, t)) = Store::mr(&target.key()).reviewed {
         candidates.push((t, sha));
     }
-    candidates.into_iter().max_by_key(|(t, _)| *t).map(|(_, sha)| sha)
+    candidates
+        .into_iter()
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, sha)| sha)
 }
 
 #[cfg(test)]

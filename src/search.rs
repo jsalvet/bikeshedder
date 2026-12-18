@@ -29,8 +29,15 @@ pub struct FileMatches {
 
 pub const MAX_MATCHES: usize = 5000;
 
-pub fn build_matcher(query: &str, opts: &SearchOptions) -> anyhow::Result<grep_regex::RegexMatcher> {
-    let pattern = if opts.regex { query.to_string() } else { regex_syntax_escape(query) };
+pub fn build_matcher(
+    query: &str,
+    opts: &SearchOptions,
+) -> anyhow::Result<grep_regex::RegexMatcher> {
+    let pattern = if opts.regex {
+        query.to_string()
+    } else {
+        regex_syntax_escape(query)
+    };
     Ok(RegexMatcherBuilder::new()
         .case_insensitive(!opts.case_sensitive)
         .word(opts.whole_word)
@@ -77,7 +84,10 @@ pub fn search(
             if cancel.load(Ordering::Relaxed) || count.load(Ordering::Relaxed) >= MAX_MATCHES {
                 return;
             }
-            let mut searcher = SearcherBuilder::new().binary_detection(BinaryDetection::quit(0)).line_number(true).build();
+            let mut searcher = SearcherBuilder::new()
+                .binary_detection(BinaryDetection::quit(0))
+                .line_number(true)
+                .build();
             let mut matches = Vec::new();
             let _ = searcher.search_path(
                 &matcher,
@@ -90,7 +100,11 @@ pub fn search(
                         ranges.push(m.start()..m.end());
                         ranges.len() < 50
                     });
-                    matches.push(LineMatch { line: line_no as u32, text, ranges });
+                    matches.push(LineMatch {
+                        line: line_no as u32,
+                        text,
+                        ranges,
+                    });
                     Ok(matches.len() < 500)
                 }),
             );
@@ -115,7 +129,10 @@ pub fn search(
         return Ok(());
     }
 
-    let walker = ignore::WalkBuilder::new(root).hidden(false).filter_entry(|e| e.file_name() != ".git").build_parallel();
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build_parallel();
     walker.run(|| {
         let search_one = search_one.clone();
         let cancel = cancel.clone();
@@ -137,7 +154,9 @@ pub fn search(
 /// Find matches inside a single in-memory string (for find-in-view).
 pub fn find_in_text(text: &str, query: &str, opts: &SearchOptions) -> Vec<Range<usize>> {
     use grep_matcher::Matcher;
-    let Ok(m) = build_matcher(query, opts) else { return vec![] };
+    let Ok(m) = build_matcher(query, opts) else {
+        return vec![];
+    };
     let mut out = Vec::new();
     let _ = m.find_iter(text.as_bytes(), |mm| {
         out.push(mm.start()..mm.end());
@@ -159,7 +178,15 @@ mod tests {
         std::fs::write(dir.join("b.txt"), "nothing here\n").unwrap();
         let found = Arc::new(Mutex::new(Vec::new()));
         let f2 = found.clone();
-        search(&dir, "payout", &SearchOptions::default(), None, Arc::new(AtomicBool::new(false)), Arc::new(move |m| f2.lock().unwrap().push(m))).unwrap();
+        search(
+            &dir,
+            "payout",
+            &SearchOptions::default(),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(move |m| f2.lock().unwrap().push(m)),
+        )
+        .unwrap();
         let found = found.lock().unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].matches.len(), 2);
@@ -170,7 +197,14 @@ mod tests {
 
     #[test]
     fn whole_word_and_case() {
-        let opts = SearchOptions { case_sensitive: true, whole_word: true, regex: false };
-        assert_eq!(find_in_text("Payout payouts Payout_x Payout", "Payout", &opts), vec![0..6, 24..30]);
+        let opts = SearchOptions {
+            case_sensitive: true,
+            whole_word: true,
+            regex: false,
+        };
+        assert_eq!(
+            find_in_text("Payout payouts Payout_x Payout", "Payout", &opts),
+            vec![0..6, 24..30]
+        );
     }
 }

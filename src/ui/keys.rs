@@ -23,7 +23,10 @@ struct Keys {
 }
 
 const fn both(keys: &'static [&'static str]) -> Keys {
-    Keys { mac: keys, linux: keys }
+    Keys {
+        mac: keys,
+        linux: keys,
+    }
 }
 
 const fn per_os(mac: &'static [&'static str], linux: &'static [&'static str]) -> Keys {
@@ -66,19 +69,37 @@ const COMMANDS: &[Command] = &[
         about: "Go back",
         action: || Box::new(GoBack),
         // As in the platform's browsers and in VS Code. In a text field, ⌘← moves the cursor instead.
-        vscode: per_os(&["cmd-left", "cmd-[", "ctrl--"], &["alt-left", "ctrl-[", "ctrl-alt--", "ctrl--"]),
+        vscode: per_os(
+            &["cmd-left", "cmd-[", "ctrl--"],
+            &["alt-left", "ctrl-[", "ctrl-alt--", "ctrl--"],
+        ),
         // GNOME takes Ctrl+Alt+← for itself.
-        jetbrains: Some(per_os(&["cmd-[", "cmd-alt-left"], &["ctrl-alt-left", "alt-left"])),
-        vim: Some(per_os(&["ctrl-o", "cmd-left", "cmd-["], &["ctrl-o", "alt-left"])),
+        jetbrains: Some(per_os(
+            &["cmd-[", "cmd-alt-left"],
+            &["ctrl-alt-left", "alt-left"],
+        )),
+        vim: Some(per_os(
+            &["ctrl-o", "cmd-left", "cmd-["],
+            &["ctrl-o", "alt-left"],
+        )),
     },
     Command {
         name: "go-forward",
         about: "Go forward",
         action: || Box::new(GoForward),
         // Linux reports the character that Shift makes, without Shift: `ctrl-_`.
-        vscode: per_os(&["cmd-right", "cmd-]", "ctrl-shift--", "ctrl-_"], &["alt-right", "ctrl-]", "ctrl-shift--", "ctrl-_"]),
-        jetbrains: Some(per_os(&["cmd-]", "cmd-alt-right"], &["ctrl-alt-right", "alt-right"])),
-        vim: Some(per_os(&["ctrl-i", "cmd-right", "cmd-]"], &["ctrl-i", "alt-right"])),
+        vscode: per_os(
+            &["cmd-right", "cmd-]", "ctrl-shift--", "ctrl-_"],
+            &["alt-right", "ctrl-]", "ctrl-shift--", "ctrl-_"],
+        ),
+        jetbrains: Some(per_os(
+            &["cmd-]", "cmd-alt-right"],
+            &["ctrl-alt-right", "alt-right"],
+        )),
+        vim: Some(per_os(
+            &["ctrl-i", "cmd-right", "cmd-]"],
+            &["ctrl-i", "alt-right"],
+        )),
     },
     Command {
         name: "next-file",
@@ -86,7 +107,10 @@ const COMMANDS: &[Command] = &[
         action: || Box::new(NextFile),
         vscode: both(&["alt-down"]),
         // "Compare Next File" in the diff viewer.
-        jetbrains: Some(per_os(&["ctrl-shift-right", "alt-down"], &["alt-shift-right", "alt-down"])),
+        jetbrains: Some(per_os(
+            &["ctrl-shift-right", "alt-down"],
+            &["alt-shift-right", "alt-down"],
+        )),
         vim: Some(both(&["] f", "alt-down"])),
     },
     Command {
@@ -94,7 +118,10 @@ const COMMANDS: &[Command] = &[
         about: "Previous changed file",
         action: || Box::new(PrevFile),
         vscode: both(&["alt-up"]),
-        jetbrains: Some(per_os(&["ctrl-shift-left", "alt-up"], &["alt-shift-left", "alt-up"])),
+        jetbrains: Some(per_os(
+            &["ctrl-shift-left", "alt-up"],
+            &["alt-shift-left", "alt-up"],
+        )),
         vim: Some(both(&["[ f", "alt-up"])),
     },
     Command {
@@ -135,7 +162,10 @@ const COMMANDS: &[Command] = &[
         action: || Box::new(FindPrevious),
         vscode: per_os(&["cmd-shift-g", "shift-f3"], &["shift-f3"]),
         jetbrains: None,
-        vim: Some(per_os(&["shift-n", "cmd-shift-g"], &["shift-n", "shift-f3"])),
+        vim: Some(per_os(
+            &["shift-n", "cmd-shift-g"],
+            &["shift-n", "shift-f3"],
+        )),
     },
     Command {
         name: "search",
@@ -255,7 +285,10 @@ const COMMANDS: &[Command] = &[
         action: || Box::new(ScrollToTop),
         vscode: per_os(&["cmd-up", "home"], &["ctrl-home", "home"]),
         jetbrains: None,
-        vim: Some(per_os(&["g g", "cmd-up", "home"], &["g g", "ctrl-home", "home"])),
+        vim: Some(per_os(
+            &["g g", "cmd-up", "home"],
+            &["g g", "ctrl-home", "home"],
+        )),
     },
     Command {
         name: "scroll-to-bottom",
@@ -263,7 +296,10 @@ const COMMANDS: &[Command] = &[
         action: || Box::new(ScrollToBottom),
         vscode: per_os(&["cmd-down", "end"], &["ctrl-end", "end"]),
         jetbrains: None,
-        vim: Some(per_os(&["shift-g", "cmd-down", "end"], &["shift-g", "ctrl-end", "end"])),
+        vim: Some(per_os(
+            &["shift-g", "cmd-down", "end"],
+            &["shift-g", "ctrl-end", "end"],
+        )),
     },
     Command {
         name: "dismiss",
@@ -325,8 +361,14 @@ impl Layout {
             Layout::Vim => command.vim.as_ref(),
         };
         let keys = keys.unwrap_or(&command.vscode);
-        let keys = if os == OperatingSystem::Mac { keys.mac } else { keys.linux };
-        keys.iter().map(|k| Shortcut::parse(k, os).expect("a valid built-in shortcut")).collect()
+        let keys = if os == OperatingSystem::Mac {
+            keys.mac
+        } else {
+            keys.linux
+        };
+        keys.iter()
+            .map(|k| Shortcut::parse(k, os).expect("a valid built-in shortcut"))
+            .collect()
     }
 }
 
@@ -336,17 +378,31 @@ pub struct Shortcut(Vec<Keystroke>);
 
 impl Shortcut {
     fn parse(source: &str, os: OperatingSystem) -> Result<Self, String> {
-        let keys: Option<Vec<Keystroke>> =
-            source.split_whitespace().map(|s| Keystroke::parse_with_os(s, os).ok().filter(|k| k.key_char.is_none() && is_key(&k.key))).collect();
+        let keys: Option<Vec<Keystroke>> = source
+            .split_whitespace()
+            .map(|s| {
+                Keystroke::parse_with_os(s, os)
+                    .ok()
+                    .filter(|k| k.key_char.is_none() && is_key(&k.key))
+            })
+            .collect();
         match keys {
             Some(keys) if !keys.is_empty() => Ok(Self(keys)),
-            _ => Err(format!("“{source}” is not a shortcut. Write it like “cmd-shift-f”, “alt-down” or “g d”")),
+            _ => Err(format!(
+                "“{source}” is not a shortcut. Write it like “cmd-shift-f”, “alt-down” or “g d”"
+            )),
         }
     }
 
     /// The keys as pressed, or `None` if one of them can't be in a shortcut.
     pub fn pressed(keys: &[Keystroke]) -> Option<Self> {
-        let keys: Vec<Keystroke> = keys.iter().map(|k| Keystroke { key_char: None, ..k.clone() }).collect();
+        let keys: Vec<Keystroke> = keys
+            .iter()
+            .map(|k| Keystroke {
+                key_char: None,
+                ..k.clone()
+            })
+            .collect();
         let shortcut = Self(keys);
         // It has to survive being written to the file.
         (Self::parse(&shortcut.source(HOST), HOST).as_ref() == Ok(&shortcut)).then_some(shortcut)
@@ -354,12 +410,20 @@ impl Shortcut {
 
     /// As `keys.toml` spells it.
     fn source(&self, os: OperatingSystem) -> String {
-        self.0.iter().map(|k| k.unparse(os)).collect::<Vec<_>>().join(" ")
+        self.0
+            .iter()
+            .map(|k| k.unparse(os))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// As the platform writes it: `⌘⇧F` on macOS, `Ctrl+Shift+F` elsewhere.
     pub fn label(&self, os: OperatingSystem) -> String {
-        self.0.iter().map(|k| keystroke_label(k, os)).collect::<Vec<_>>().join(" ")
+        self.0
+            .iter()
+            .map(|k| keystroke_label(k, os))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Whether a text field has its own use for the first key: it types something or edits the text.
@@ -377,13 +441,30 @@ impl Shortcut {
 }
 
 fn is_function_key(key: &str) -> bool {
-    key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=35).contains(&n))
+    key.strip_prefix('f')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=35).contains(&n))
 }
 
 /// Whether `key` names a key, so a misspelled one is reported instead of never matching.
 fn is_key(key: &str) -> bool {
-    const NAMED: &[&str] =
-        &["enter", "tab", "space", "backspace", "delete", "escape", "insert", "left", "right", "up", "down", "home", "end", "pageup", "pagedown"];
+    const NAMED: &[&str] = &[
+        "enter",
+        "tab",
+        "space",
+        "backspace",
+        "delete",
+        "escape",
+        "insert",
+        "left",
+        "right",
+        "up",
+        "down",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+    ];
     key.chars().count() == 1 || is_function_key(key) || NAMED.contains(&key)
 }
 
@@ -391,9 +472,21 @@ fn keystroke_label(k: &Keystroke, os: OperatingSystem) -> String {
     let mac = os == OperatingSystem::Mac;
     let m = &k.modifiers;
     let mut label = String::new();
-    for (held, on_mac, elsewhere) in
-        [(m.function, "fn ", "Fn+"), (m.platform, "⌘", if os == OperatingSystem::Windows { "Win+" } else { "Super+" }), (m.control, "⌃", "Ctrl+"), (m.alt, "⌥", "Alt+"), (m.shift, "⇧", "Shift+")]
-    {
+    for (held, on_mac, elsewhere) in [
+        (m.function, "fn ", "Fn+"),
+        (
+            m.platform,
+            "⌘",
+            if os == OperatingSystem::Windows {
+                "Win+"
+            } else {
+                "Super+"
+            },
+        ),
+        (m.control, "⌃", "Ctrl+"),
+        (m.alt, "⌥", "Alt+"),
+        (m.shift, "⇧", "Shift+"),
+    ] {
         if held {
             label.push_str(if mac { on_mac } else { elsewhere });
         }
@@ -456,10 +549,15 @@ impl Keymap {
         });
         let layout = match file.remove("layout") {
             None => Layout::default(),
-            Some(v) => Layout::ALL.into_iter().find(|l| v.as_str() == Some(l.name())).unwrap_or_else(|| {
-                problems.push(format!("unknown layout {v}. Use \"vscode\", \"jetbrains\" or \"vim\""));
-                Layout::default()
-            }),
+            Some(v) => Layout::ALL
+                .into_iter()
+                .find(|l| v.as_str() == Some(l.name()))
+                .unwrap_or_else(|| {
+                    problems.push(format!(
+                        "unknown layout {v}. Use \"vscode\", \"jetbrains\" or \"vim\""
+                    ));
+                    Layout::default()
+                }),
         };
         let mut set = match file.remove("keys") {
             None => Table::new(),
@@ -469,7 +567,10 @@ impl Keymap {
                 Table::new()
             }
         };
-        problems.extend(file.keys().map(|k| format!("unknown setting “{k}”. Shortcuts go under [keys]")));
+        problems.extend(
+            file.keys()
+                .map(|k| format!("unknown setting “{k}”. Shortcuts go under [keys]")),
+        );
 
         let mut taken: Vec<(Shortcut, &str)> = vec![];
         let custom: Vec<Option<Vec<Shortcut>>> = COMMANDS
@@ -485,7 +586,11 @@ impl Keymap {
                 keys.retain(|k| match taken.iter().find(|(t, _)| t == k) {
                     Some((_, first)) => {
                         if *first != c.name {
-                            problems.push(format!("“{}” is set for both {first} and {}. It runs {first}", k.source(os), c.name));
+                            problems.push(format!(
+                                "“{}” is set for both {first} and {}. It runs {first}",
+                                k.source(os),
+                                c.name
+                            ));
                         }
                         false
                     }
@@ -497,7 +602,10 @@ impl Keymap {
                 Some(keys)
             })
             .collect();
-        problems.extend(set.keys().map(|k| format!("unknown action “{k}”. Run bs --keys for the list")));
+        problems.extend(
+            set.keys()
+                .map(|k| format!("unknown action “{k}”. Run bs --keys for the list")),
+        );
 
         let keys = COMMANDS
             .iter()
@@ -505,10 +613,23 @@ impl Keymap {
             .map(|(c, custom)| match custom {
                 Some(keys) => (keys, true),
                 // A key the user gave to another action no longer runs this one.
-                None => (layout.keys(c, os).into_iter().filter(|k| !taken.iter().any(|(t, _)| t == k)).collect(), false),
+                None => (
+                    layout
+                        .keys(c, os)
+                        .into_iter()
+                        .filter(|k| !taken.iter().any(|(t, _)| t == k))
+                        .collect(),
+                    false,
+                ),
             })
             .collect();
-        Self { text: text.into(), os, layout, keys, problems }
+        Self {
+            text: text.into(),
+            os,
+            layout,
+            keys,
+            problems,
+        }
     }
 
     pub fn os(&self) -> OperatingSystem {
@@ -530,8 +651,15 @@ impl Keymap {
                 } else {
                     context(CONTEXT)
                 };
-                let binding = KeyBinding::load(&key.source(self.os), action, context, false, None, cx).unwrap();
-                if edits_text { &mut outside_text } else { &mut everywhere }.push(binding);
+                let binding =
+                    KeyBinding::load(&key.source(self.os), action, context, false, None, cx)
+                        .unwrap();
+                if edits_text {
+                    &mut outside_text
+                } else {
+                    &mut everywhere
+                }
+                .push(binding);
             }
         }
         (everywhere, outside_text)
@@ -541,11 +669,16 @@ impl Keymap {
     #[cfg(target_os = "macos")]
     fn uses(&self, source: &str) -> bool {
         let key = Keystroke::parse_with_os(source, self.os).unwrap();
-        self.keys.iter().flat_map(|(keys, _)| keys).any(|k| k.0[0] == key)
+        self.keys
+            .iter()
+            .flat_map(|(keys, _)| keys)
+            .any(|k| k.0[0] == key)
     }
 
     fn label(&self, action: &dyn Action) -> Option<String> {
-        let ix = COMMANDS.iter().position(|c| (c.action)().partial_eq(action))?;
+        let ix = COMMANDS
+            .iter()
+            .position(|c| (c.action)().partial_eq(action))?;
         self.keys[ix].0.first().map(|k| k.label(self.os))
     }
 
@@ -563,12 +696,20 @@ impl Keymap {
             self.layout.name()
         );
         for (command, (keys, custom)) in COMMANDS.iter().zip(&self.keys) {
-            let keys: Vec<Value> = keys.iter().map(|k| Value::from(k.source(self.os))).collect();
+            let keys: Vec<Value> = keys
+                .iter()
+                .map(|k| Value::from(k.source(self.os)))
+                .collect();
             let value = match <[Value; 1]>::try_from(keys) {
                 Ok([key]) => key,
                 Err(keys) => Value::Array(keys),
             };
-            out.push_str(&format!("\n# {}\n{}{} = {value}\n", command.about, if *custom { "" } else { "# " }, command.name));
+            out.push_str(&format!(
+                "\n# {}\n{}{} = {value}\n",
+                command.about,
+                if *custom { "" } else { "# " },
+                command.name
+            ));
         }
         out
     }
@@ -636,7 +777,12 @@ pub struct Row {
 
 pub fn rows(cx: &App) -> Vec<Row> {
     let map = cx.global::<Keymap>();
-    let row = |(c, (keys, custom)): (&Command, &(Vec<Shortcut>, bool))| Row { name: c.name, about: c.about, keys: keys.iter().map(|k| k.label(map.os)).collect(), custom: *custom };
+    let row = |(c, (keys, custom)): (&Command, &(Vec<Shortcut>, bool))| Row {
+        name: c.name,
+        about: c.about,
+        keys: keys.iter().map(|k| k.label(map.os)).collect(),
+        custom: *custom,
+    };
     COMMANDS.iter().zip(&map.keys).map(row).collect()
 }
 
@@ -645,14 +791,25 @@ pub fn layout(cx: &App) -> Layout {
 }
 
 pub fn set_layout(layout: Layout, cx: &mut App) -> anyhow::Result<()> {
-    edit(cx, |_, doc| config::set(doc.as_table_mut(), "layout", layout.name().into()))
+    edit(cx, |_, doc| {
+        config::set(doc.as_table_mut(), "layout", layout.name().into())
+    })
 }
 
 /// Give the action in row `ix` a shortcut, in place of its shortcut `at` or as another one.
 /// Returns what the keys did before, if anything.
-pub fn put(ix: usize, at: Option<usize>, shortcut: Shortcut, cx: &mut App) -> anyhow::Result<Option<&'static str>> {
+pub fn put(
+    ix: usize,
+    at: Option<usize>,
+    shortcut: Shortcut,
+    cx: &mut App,
+) -> anyhow::Result<Option<&'static str>> {
     let map = cx.global::<Keymap>();
-    let before = map.keys.iter().enumerate().position(|(i, (keys, _))| i != ix && keys.contains(&shortcut));
+    let before = map
+        .keys
+        .iter()
+        .enumerate()
+        .position(|(i, (keys, _))| i != ix && keys.contains(&shortcut));
     edit(cx, |map, doc| map.put(ix, at, shortcut, doc))?;
     Ok(before.map(|i| COMMANDS[i].about))
 }
@@ -676,7 +833,8 @@ impl Keymap {
         // The layout's shortcuts give way by themselves; the user's own have to be taken away.
         for (i, (keys, custom)) in self.keys.iter().enumerate() {
             if i != ix && *custom && keys.contains(&shortcut) {
-                let rest: Vec<Shortcut> = keys.iter().filter(|k| **k != shortcut).cloned().collect();
+                let rest: Vec<Shortcut> =
+                    keys.iter().filter(|k| **k != shortcut).cloned().collect();
                 self.write(i, &rest, doc);
             }
         }
@@ -686,9 +844,11 @@ impl Keymap {
             None => keys.push(shortcut.clone()),
         }
         let mut seen = vec![];
-        keys.retain(|k| !seen.contains(k) && {
-            seen.push(k.clone());
-            true
+        keys.retain(|k| {
+            !seen.contains(k) && {
+                seen.push(k.clone());
+                true
+            }
         });
         self.write(ix, &keys, doc);
     }
@@ -701,18 +861,38 @@ impl Keymap {
         }
         let value = match keys {
             [key] => key.source(self.os).into(),
-            keys => keys.iter().map(|k| k.source(self.os)).collect::<toml_edit::Array>().into(),
+            keys => keys
+                .iter()
+                .map(|k| k.source(self.os))
+                .collect::<toml_edit::Array>()
+                .into(),
         };
-        config::set(config::table(doc.as_table_mut(), "keys"), command.name, value);
+        config::set(
+            config::table(doc.as_table_mut(), "keys"),
+            command.name,
+            value,
+        );
     }
 }
 
 /// Remove an action from `[keys]`, keeping the comments above it: in a file from `bs --keys`
 /// they hold the actions that are commented out.
 fn unset(doc: &mut DocumentMut, name: &str) {
-    let Some(table) = doc.get_mut("keys").and_then(Item::as_table_like_mut) else { return };
-    let next = table.iter().map(|(k, _)| k.to_string()).skip_while(|k| k != name).nth(1);
-    let prefix = |table: &dyn TableLike, name: &str| table.key(name).and_then(|k| k.leaf_decor().prefix()?.as_str()).unwrap_or_default().to_string();
+    let Some(table) = doc.get_mut("keys").and_then(Item::as_table_like_mut) else {
+        return;
+    };
+    let next = table
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .skip_while(|k| k != name)
+        .nth(1);
+    let prefix = |table: &dyn TableLike, name: &str| {
+        table
+            .key(name)
+            .and_then(|k| k.leaf_decor().prefix()?.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let comments = prefix(table, name);
     table.remove(name);
     if !comments.contains('#') {
@@ -743,7 +923,13 @@ fn edit(cx: &mut App, change: impl FnOnce(&Keymap, &mut DocumentMut)) -> anyhow:
 /// What is wrong in `keys.toml`, as one message.
 pub fn problems(cx: &App) -> Option<String> {
     let problems = &cx.global::<Keymap>().problems;
-    (!problems.is_empty()).then(|| format!("Some shortcuts in {} don’t work.\n{}", config::shorten(&path()), problems.join("\n")))
+    (!problems.is_empty()).then(|| {
+        format!(
+            "Some shortcuts in {} don’t work.\n{}",
+            config::shorten(&path()),
+            problems.join("\n")
+        )
+    })
 }
 
 /// The shortcut of `action` as the platform writes it, unless it has none.
@@ -754,7 +940,9 @@ pub fn label(action: &dyn Action, cx: &App) -> Option<String> {
 /// Whether a shortcut of `action` types in a text field, so it only works outside one.
 pub fn types_in_text_fields(action: &dyn Action, cx: &App) -> bool {
     let map = cx.global::<Keymap>();
-    let ix = COMMANDS.iter().position(|c| (c.action)().partial_eq(action));
+    let ix = COMMANDS
+        .iter()
+        .position(|c| (c.action)().partial_eq(action));
     ix.is_some_and(|ix| map.keys[ix].0.iter().any(|k| k.edits_text(map.os)))
 }
 
@@ -779,7 +967,8 @@ mod tests {
             for layout in Layout::ALL.map(Layout::name) {
                 let map = Keymap::parse(&format!("layout = \"{layout}\""), os);
                 assert_eq!(map.problems, [""; 0]);
-                let mut all: Vec<String> = COMMANDS.iter().flat_map(|c| keys(&map, c.name)).collect();
+                let mut all: Vec<String> =
+                    COMMANDS.iter().flat_map(|c| keys(&map, c.name)).collect();
                 let count = all.len();
                 all.sort();
                 all.dedup();
@@ -793,11 +982,22 @@ mod tests {
     #[test]
     fn keys_that_type_are_bound_apart() {
         let cx = gpui::TestAppContext::single();
-        let map = Keymap::parse("layout = 'vim'\n[keys]\ntoggle-panel = ['p', 'alt-p', 'f9']", Mac);
+        let map = Keymap::parse(
+            "layout = 'vim'\n[keys]\ntoggle-panel = ['p', 'alt-p', 'f9']",
+            Mac,
+        );
         let (everywhere, outside_text) = cx.read(|cx| map.bindings(cx));
         let keys = |bindings: &[KeyBinding], action: &dyn Action| -> Vec<String> {
             let of_action = bindings.iter().filter(|b| b.action().partial_eq(action));
-            of_action.map(|b| b.keystrokes().iter().map(|k| k.unparse(Mac)).collect::<Vec<_>>().join(" ")).collect()
+            of_action
+                .map(|b| {
+                    b.keystrokes()
+                        .iter()
+                        .map(|k| k.unparse(Mac))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect()
         };
         assert_eq!(keys(&everywhere, &TogglePanel), ["f9"]);
         assert_eq!(keys(&outside_text, &TogglePanel), ["p", "alt-p"]);
@@ -817,24 +1017,52 @@ mod tests {
     fn the_layout_picks_the_platforms_keys() {
         assert_eq!(keys(&Keymap::parse("", Mac), "go-to-file"), ["cmd-p"]);
         assert_eq!(keys(&Keymap::parse("", Linux), "go-to-file"), ["ctrl-p"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Mac), "go-to-file"), ["cmd-shift-o"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Linux), "go-to-file"), ["ctrl-shift-n"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'vim'", Linux), "go-back"), ["ctrl-o", "alt-left"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'vim'", Mac), "go-to-file"), ["cmd-p"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Mac), "next-file"), ["ctrl-shift-right", "alt-down"]);
-        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Linux), "refresh"), ["ctrl-f5"]);
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'jetbrains'", Mac), "go-to-file"),
+            ["cmd-shift-o"]
+        );
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'jetbrains'", Linux), "go-to-file"),
+            ["ctrl-shift-n"]
+        );
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'vim'", Linux), "go-back"),
+            ["ctrl-o", "alt-left"]
+        );
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'vim'", Mac), "go-to-file"),
+            ["cmd-p"]
+        );
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'jetbrains'", Mac), "next-file"),
+            ["ctrl-shift-right", "alt-down"]
+        );
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'jetbrains'", Linux), "refresh"),
+            ["ctrl-f5"]
+        );
         // What JetBrains IDEs have no key for stays as it is.
-        assert_eq!(keys(&Keymap::parse("layout = 'jetbrains'", Mac), "toggle-noise"), ["cmd-shift-h"]);
+        assert_eq!(
+            keys(&Keymap::parse("layout = 'jetbrains'", Mac), "toggle-noise"),
+            ["cmd-shift-h"]
+        );
     }
 
     #[test]
     fn own_keys_replace_the_layouts() {
-        let map = Keymap::parse("[keys]\nnext-file = ['j', 'alt-down']\ntoggle-noise = []\nfind-usages = 'secondary-b'", Mac);
+        let map = Keymap::parse(
+            "[keys]\nnext-file = ['j', 'alt-down']\ntoggle-noise = []\nfind-usages = 'secondary-b'",
+            Mac,
+        );
         assert_eq!(map.problems, [""; 0]);
         assert_eq!(keys(&map, "next-file"), ["j", "alt-down"]);
         assert_eq!(keys(&map, "toggle-noise"), [""; 0]);
         assert_eq!(keys(&map, "find-usages"), ["cmd-b"]);
-        assert_eq!(keys(&map, "toggle-sidebar"), [""; 0], "its key now finds usages");
+        assert_eq!(
+            keys(&map, "toggle-sidebar"),
+            [""; 0],
+            "its key now finds usages"
+        );
         assert_eq!(keys(&map, "refresh"), ["cmd-r"]);
     }
 
@@ -845,8 +1073,19 @@ mod tests {
             Linux,
         );
         let problems = map.problems.join("\n");
-        for part in ["\"emacs\"", "“theme”", "find: “ctrl-foo”", "search: 3", "“fly”", "“f5” is set for both refresh and quit", "next-file: “hyper-j”"] {
-            assert!(problems.contains(part), "{part} is missing from:\n{problems}");
+        for part in [
+            "\"emacs\"",
+            "“theme”",
+            "find: “ctrl-foo”",
+            "search: 3",
+            "“fly”",
+            "“f5” is set for both refresh and quit",
+            "next-file: “hyper-j”",
+        ] {
+            assert!(
+                problems.contains(part),
+                "{part} is missing from:\n{problems}"
+            );
         }
         assert_eq!(map.problems.len(), 7, "{problems}");
         assert_eq!(keys(&map, "find"), ["ctrl-f"]);
@@ -863,7 +1102,15 @@ mod tests {
         for s in ["j", "g d", "shift-g", "?", "space", "down", "enter"] {
             assert!(edits(s, Mac) && edits(s, Linux), "{s}");
         }
-        for s in ["cmd-j", "ctrl-j", "f12", "shift-f12", "escape", "alt-down", "alt-f7"] {
+        for s in [
+            "cmd-j",
+            "ctrl-j",
+            "f12",
+            "shift-f12",
+            "escape",
+            "alt-down",
+            "alt-f7",
+        ] {
             assert!(!edits(s, Mac) && !edits(s, Linux), "{s}");
         }
         assert!(edits("alt-j", Mac), "⌥J types a character");
@@ -877,7 +1124,10 @@ mod tests {
         assert_eq!(label("secondary-shift-f", Linux), "Ctrl+Shift+F");
         assert_eq!(label("secondary-shift-enter", Mac), "⌘⇧↩");
         assert_eq!(label("alt-down", Linux), "Alt+↓");
-        assert_eq!(label("secondary-shift-f", OperatingSystem::Windows), "Ctrl+Shift+F");
+        assert_eq!(
+            label("secondary-shift-f", OperatingSystem::Windows),
+            "Ctrl+Shift+F"
+        );
         assert_eq!(label("cmd-f5", OperatingSystem::Windows), "Win+F5");
         assert_eq!(label("ctrl--", Mac), "⌃-");
         assert_eq!(label("g shift-d", Mac), "G ⇧D");
@@ -904,30 +1154,56 @@ mod tests {
     #[test]
     fn changes_keep_the_rest_of_the_file() {
         let text = "# Mine\nlayout = 'vscode' # for now\n\n[keys]\n# Vim\nnext-file = 'j' # down\nrefresh = 'f5'\n";
-        let text = changed(text, |_, doc| config::set(doc.as_table_mut(), "layout", "jetbrains".into()));
-        let text = changed(&text, |map, doc| map.put(row("next-file"), None, shortcut("cmd-j"), doc));
-        let text = changed(&text, |map, doc| map.put(row("find"), Some(0), shortcut("/"), doc));
+        let text = changed(text, |_, doc| {
+            config::set(doc.as_table_mut(), "layout", "jetbrains".into())
+        });
+        let text = changed(&text, |map, doc| {
+            map.put(row("next-file"), None, shortcut("cmd-j"), doc)
+        });
+        let text = changed(&text, |map, doc| {
+            map.put(row("find"), Some(0), shortcut("/"), doc)
+        });
         assert_eq!(
             text,
             "# Mine\nlayout = \"jetbrains\" # for now\n\n[keys]\n# Vim\nnext-file = [\"j\", \"cmd-j\"] # down\nrefresh = 'f5'\nfind = \"/\"\n"
         );
-        assert_eq!(changed("", |map, doc| map.put(row("find"), Some(0), shortcut("/"), doc)), "[keys]\nfind = \"/\"\n");
+        assert_eq!(
+            changed("", |map, doc| map.put(
+                row("find"),
+                Some(0),
+                shortcut("/"),
+                doc
+            )),
+            "[keys]\nfind = \"/\"\n"
+        );
     }
 
     #[test]
     fn keys_move_from_the_action_that_had_them() {
-        let text = changed("[keys]\nrefresh = ['f5', 'f6']", |map, doc| map.put(row("find"), Some(0), shortcut("f5"), doc));
+        let text = changed("[keys]\nrefresh = ['f5', 'f6']", |map, doc| {
+            map.put(row("find"), Some(0), shortcut("f5"), doc)
+        });
         let map = Keymap::parse(&text, Mac);
-        assert_eq!((keys(&map, "refresh"), keys(&map, "find")), (vec!["f6".into()], vec!["f5".into()]));
+        assert_eq!(
+            (keys(&map, "refresh"), keys(&map, "find")),
+            (vec!["f6".into()], vec!["f5".into()])
+        );
         // Given back, both follow the layout again where they can.
-        let text = changed("[keys]\nfind = 'cmd-r'", |map, doc| map.put(row("refresh"), None, shortcut("cmd-r"), doc));
+        let text = changed("[keys]\nfind = 'cmd-r'", |map, doc| {
+            map.put(row("refresh"), None, shortcut("cmd-r"), doc)
+        });
         assert_eq!(text, "[keys]\nfind = []\n");
     }
 
     #[test]
     fn resetting_keeps_the_commented_out_actions() {
         let printed = Keymap::parse("[keys]\nrefresh = 'f5'\nquit = 'f10'", Mac).to_toml();
-        let comments = |text: &str| text.lines().filter(|l| l.starts_with('#')).map(String::from).collect::<Vec<_>>();
+        let comments = |text: &str| {
+            text.lines()
+                .filter(|l| l.starts_with('#'))
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
         let text = changed(&printed, |_, doc| unset(doc, "refresh"));
         assert!(!text.contains("\nrefresh") && text.contains("\nquit"));
         assert_eq!(comments(&text), comments(&printed));
@@ -938,16 +1214,32 @@ mod tests {
 
     #[test]
     fn the_printed_file_reads_back_the_same() {
-        let map = Keymap::parse("layout = 'jetbrains'\n[keys]\nfind = ['/', '\\', '\"']\nquit = []\nnext-file = 'j'", Mac);
+        let map = Keymap::parse(
+            "layout = 'jetbrains'\n[keys]\nfind = ['/', '\\', '\"']\nquit = []\nnext-file = 'j'",
+            Mac,
+        );
         let text = map.to_toml();
         let again = Keymap::parse(&text, Mac);
         assert_eq!(again.problems, [""; 0], "{text}");
         assert_eq!(again.layout, Layout::JetBrains);
         assert_eq!(again.keys, map.keys);
         // Uncommenting every line changes nothing either.
-        let all = text.lines().map(|l| l.strip_prefix("# ").filter(|l| l.contains(" = ")).unwrap_or(l)).collect::<Vec<_>>().join("\n");
+        let all = text
+            .lines()
+            .map(|l| {
+                l.strip_prefix("# ")
+                    .filter(|l| l.contains(" = "))
+                    .unwrap_or(l)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let all = Keymap::parse(&all, Mac);
         assert_eq!(all.problems, [""; 0]);
-        assert!(all.keys.iter().zip(&map.keys).all(|(a, b)| a.0 == b.0 && a.1));
+        assert!(
+            all.keys
+                .iter()
+                .zip(&map.keys)
+                .all(|(a, b)| a.0 == b.0 && a.1)
+        );
     }
 }

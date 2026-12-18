@@ -21,7 +21,10 @@ const LOCAL_HOST: &str = "local";
 
 fn main() {
     // gpui warns about each font that isn't installed, which is how we find out which ones are.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,gpui::text_system=error")).init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,gpui::text_system=error"),
+    )
+    .init();
     if let Err(e) = run() {
         eprintln!("bs: {e:#}");
         std::process::exit(1);
@@ -52,15 +55,38 @@ fn run() -> Result<()> {
     }
     let cwd = std::env::current_dir()?;
     if args[0] == "--local" {
-        let range = args.get(1).ok_or_else(|| anyhow!("usage: bs --local <base>..<head>"))?;
-        let (base, head) = range.split_once("..").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((range.clone(), "HEAD".into()));
-        let head = if head.is_empty() { "HEAD".to_string() } else { head };
+        let range = args
+            .get(1)
+            .ok_or_else(|| anyhow!("usage: bs --local <base>..<head>"))?;
+        let (base, head) = range
+            .split_once("..")
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .unwrap_or((range.clone(), "HEAD".into()));
+        let head = if head.is_empty() {
+            "HEAD".to_string()
+        } else {
+            head
+        };
         let root = git::repo_root(&cwd).ok_or_else(|| anyhow!("not inside a git repository"))?;
         let main = git::common_repo_root(&root).unwrap_or(root);
-        let name = main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
-        let number = u64::from_str_radix(&util::short_hash(&format!("{}:{range}", main.display()))[..6], 16).unwrap_or(0);
-        let target = Target { kind: cli::ForgeKind::GitLab, host: LOCAL_HOST.into(), project: name, number };
-        let forge: std::sync::Arc<dyn forge::Forge> = std::sync::Arc::new(forge::local::LocalForge::new(target.clone(), main.clone(), base, head));
+        let name = main
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "repo".into());
+        let number = u64::from_str_radix(
+            &util::short_hash(&format!("{}:{range}", main.display()))[..6],
+            16,
+        )
+        .unwrap_or(0);
+        let target = Target {
+            kind: cli::ForgeKind::GitLab,
+            host: LOCAL_HOST.into(),
+            project: name,
+            number,
+        };
+        let forge: std::sync::Arc<dyn forge::Forge> = std::sync::Arc::new(
+            forge::local::LocalForge::new(target.clone(), main.clone(), base, head),
+        );
         launch(target, forge, main, None, PathBuf::new());
         return Ok(());
     }
@@ -85,20 +111,28 @@ fn run() -> Result<()> {
 }
 
 fn target_from_repo(cwd: &std::path::Path, number: u64) -> Result<Target> {
-    let root = git::repo_root(cwd).ok_or_else(|| anyhow!("not inside a git repository; pass the MR/PR URL instead"))?;
+    let root = git::repo_root(cwd)
+        .ok_or_else(|| anyhow!("not inside a git repository; pass the MR/PR URL instead"))?;
     let remotes = git::remotes(&root);
     let (host, project) = remotes
         .iter()
         .find_map(|(_, url)| cli::parse_remote(url))
         .ok_or_else(|| anyhow!("no usable git remote in {}", root.display()))?;
-    Ok(Target { kind: cli::kind_for_host(&host), host, project, number })
+    Ok(Target {
+        kind: cli::kind_for_host(&host),
+        host,
+        project,
+        number,
+    })
 }
 
 /// Whether to run without showing anything: the `dev` feature's script runner
 /// (`BIKESHEDDER_SCRIPT`) works offscreen, so its runs stay out of sight unless
 /// `BIKESHEDDER_SHOW=1` asks to watch them.
 fn headless() -> bool {
-    cfg!(feature = "dev") && std::env::var_os("BIKESHEDDER_SCRIPT").is_some() && std::env::var_os("BIKESHEDDER_SHOW").is_none_or(|v| v == "0")
+    cfg!(feature = "dev")
+        && std::env::var_os("BIKESHEDDER_SCRIPT").is_some()
+        && std::env::var_os("BIKESHEDDER_SHOW").is_none_or(|v| v == "0")
 }
 
 /// Give the Dock and the app switcher our icon. A bare binary has no bundle to
@@ -106,14 +140,27 @@ fn headless() -> bool {
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {
     use objc2::{AllocAnyThread, MainThreadMarker};
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
     let data = objc2_foundation::NSData::with_bytes(include_bytes!("../assets/icon.png"));
-    let Some(image) = objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data) else { return };
+    let Some(image) = objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data)
+    else {
+        return;
+    };
     // SAFETY: called on the main thread with a valid image.
-    unsafe { objc2_app_kit::NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    unsafe {
+        objc2_app_kit::NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image))
+    };
 }
 
-fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBuf, listener: Option<instance::Listener>, address: PathBuf) {
+fn launch(
+    target: Target,
+    forge: std::sync::Arc<dyn forge::Forge>,
+    clone: PathBuf,
+    listener: Option<instance::Listener>,
+    address: PathBuf,
+) {
     let headless = headless();
     let mut app = gpui_platform::application().with_assets(bikeshedder::ui::icons::Assets);
     if headless {
@@ -123,14 +170,22 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         bikeshedder::ui::init(cx);
-        let title = format!("{} {} — Bikeshedder", target.project.rsplit('/').next().unwrap_or(&target.project), target.label());
+        let title = format!(
+            "{} {} — Bikeshedder",
+            target.project.rsplit('/').next().unwrap_or(&target.project),
+            target.label()
+        );
         let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Claude-desktop-style chrome: content runs under a transparent title bar, the
             // traffic lights sit in the sidebar's top strip, and the window background is a
             // blur of what's behind it, which the translucent sidebar lets through.
-            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(16.))) }),
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(16.), px(16.))),
+            }),
             show: !headless,
             focus: !headless,
             window_background: WindowBackgroundAppearance::Blurred,
@@ -143,7 +198,8 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
         // handle runs once the open task resolves.
         let open = cx.open_window(opts, move |window, cx| {
             bikeshedder::ui::sync_theme(window, cx);
-            let view = cx.new(|cx| ReviewApp::new(target.clone(), forge.clone(), clone.clone(), window, cx));
+            let view = cx
+                .new(|cx| ReviewApp::new(target.clone(), forge.clone(), clone.clone(), window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
         });
         if !headless {
@@ -163,7 +219,16 @@ fn launch(target: Target, forge: std::sync::Arc<dyn forge::Forge>, clone: PathBu
             #[cfg(feature = "dev")]
             {
                 let _ = cx.update(|cx| {
-                    let app = window.update(cx, |root, _, _| root.view().clone().downcast::<ReviewApp>().ok().map(|e| e.downgrade())).ok().flatten();
+                    let app = window
+                        .update(cx, |root, _, _| {
+                            root.view()
+                                .clone()
+                                .downcast::<ReviewApp>()
+                                .ok()
+                                .map(|e| e.downgrade())
+                        })
+                        .ok()
+                        .flatten();
                     if let Some(app) = app {
                         bikeshedder::ui::dev::run_script(window.into(), app, cx);
                     }
@@ -212,7 +277,9 @@ fn cleanup() -> Result<()> {
     for dir in dirs {
         let rel = util::slashes(dir.strip_prefix(&root).unwrap_or(&dir));
         let mut parts: Vec<&str> = rel.split('/').collect();
-        let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else { continue };
+        let Some(number) = parts.pop().and_then(|n| n.parse::<u64>().ok()) else {
+            continue;
+        };
         if parts.len() < 2 {
             continue;
         }
@@ -223,8 +290,15 @@ fn cleanup() -> Result<()> {
         }
         let host = parts[0].replace('_', ":");
         let project = parts[1..].join("/");
-        let target = Target { kind: cli::kind_for_host(&host), host, project, number };
-        let state = forge::connect(&target).mr_state().with_context(|| format!("checking {}", target.key()));
+        let target = Target {
+            kind: cli::kind_for_host(&host),
+            host,
+            project,
+            number,
+        };
+        let state = forge::connect(&target)
+            .mr_state()
+            .with_context(|| format!("checking {}", target.key()));
         let result = match state {
             Ok(s) if s == "merged" || s == "closed" => git::common_repo_root(&dir)
                 .context("worktree has no repository")
@@ -246,7 +320,10 @@ fn cleanup() -> Result<()> {
         println!("nothing to clean up");
     }
     if !local.is_empty() {
-        println!("kept {} local review worktree(s); remove one with `git worktree remove <path>`:", local.len());
+        println!(
+            "kept {} local review worktree(s); remove one with `git worktree remove <path>`:",
+            local.len()
+        );
         for dir in local {
             println!("  {}", dir.display());
         }
