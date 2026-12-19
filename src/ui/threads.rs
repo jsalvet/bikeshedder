@@ -357,27 +357,24 @@ pub fn render_composer(
                 )
                 .when(!is_edit, |d| {
                     d.child(
-                        action_button("c-now", "Add comment now")
+                        action_button_busy("c-now", "Add comment now", submitting == Some(false))
                             .debug_selector(|| "comment-now".into())
-                            .loading(submitting == Some(false))
                             .disabled(submitting == Some(true))
                             .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
                     )
                     .child(
-                        action_button("c-review", "Add to review")
+                        action_button_busy("c-review", "Add to review", submitting == Some(true))
                             .debug_selector(|| "comment-review".into())
                             .primary()
-                            .loading(submitting == Some(true))
                             .disabled(submitting == Some(false))
                             .on_click(cx.listener(|v, _, window, cx| submit(v, true, window, cx))),
                     )
                 })
                 .when(is_edit, |d| {
                     d.child(
-                        action_button("c-save", "Save")
+                        action_button_busy("c-save", "Save", busy)
                             .debug_selector(|| "comment-save".into())
                             .primary()
-                            .loading(busy)
                             .on_click(cx.listener(|v, _, window, cx| submit(v, false, window, cx))),
                     )
                 }),
@@ -714,15 +711,18 @@ pub fn render_thread(
                         })),
                 )
                 .child(
-                    inline_button(SharedString::from(format!("del-{}", note.id)), "Delete")
-                        .outline()
-                        .loading(deleting)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            let (d, n) = (d2.clone(), n2.clone());
-                            let _ = v
-                                .app_handle()
-                                .update(cx, |app, cx| app.delete_note(d, n, cx));
-                        })),
+                    inline_button_busy(
+                        SharedString::from(format!("del-{}", note.id)),
+                        "Delete",
+                        deleting,
+                    )
+                    .outline()
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        let (d, n) = (d2.clone(), n2.clone());
+                        let _ = v
+                            .app_handle()
+                            .update(cx, |app, cx| app.delete_note(d, n, cx));
+                    })),
                 )
             });
         let body = if editing.as_deref() == Some(note.id.as_str()) {
@@ -774,20 +774,20 @@ pub fn render_thread(
                     let resolved = disc.resolved;
                     let resolving = pending_ops.contains(&PendingOp::Resolve(id.to_string()));
                     d.child(
-                        action_button(
+                        action_button_busy(
                             SharedString::from(format!("resolve-{id}")),
                             if resolved {
                                 "Reopen thread"
                             } else {
                                 "Resolve thread"
                             },
+                            resolving,
                         )
                         .debug_selector({
                             let id = id.to_string();
                             move || format!("resolve:{id}")
                         })
                         .outline()
-                        .loading(resolving)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             let d = d_res.clone();
                             let _ = v

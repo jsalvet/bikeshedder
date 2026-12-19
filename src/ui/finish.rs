@@ -41,6 +41,14 @@ impl FinishReviewModal {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
+        // Already submitting: the button still takes clicks.
+        if self
+            .app
+            .upgrade()
+            .is_some_and(|a| a.read(cx).busy.is_some())
+        {
+            return;
+        }
         let text = self.summary.read(cx).value().to_string();
         let outcome = self.outcome;
         if outcome == ReviewOutcome::Comment && self.pending == 0 && text.trim().is_empty() {
@@ -162,10 +170,9 @@ impl Render for FinishReviewModal {
                             })),
                     )
                     .child(
-                        action_button("f-submit", "Submit review")
+                        action_button_busy("f-submit", "Submit review", busy)
                             .debug_selector(|| "finish-submit".into())
                             .primary()
-                            .loading(busy)
                             .on_click(cx.listener(|m, _, _, cx| m.submit(cx))),
                     ),
             )

@@ -2615,9 +2615,13 @@ impl ReviewApp {
             }
             "comment" => {
                 if let Some(v) = self.active_view() {
-                    let row: usize = arg.parse().unwrap_or(0);
+                    // `comment general`: the general comment box, under the overview.
+                    let row: Option<usize> = arg.parse().ok();
                     window.defer(cx, move |window, cx| {
-                        v.update(cx, |v, cx| v.open_composer_at(row, false, window, cx))
+                        v.update(cx, |v, cx| match row {
+                            Some(row) => v.open_composer_at(row, false, window, cx),
+                            None => v.open_general_comment(window, cx),
+                        })
                     });
                 }
             }
@@ -2631,6 +2635,18 @@ impl ReviewApp {
                     let draft = arg == "draft";
                     window.defer(cx, move |window, cx| {
                         v.update(cx, |v, cx| super::threads::submit(v, draft, window, cx))
+                    });
+                }
+            }
+            // `sending [draft]`: show the comment box as if sending, without sending.
+            "sending" => {
+                if let Some(v) = self.active_view() {
+                    let draft = arg == "draft";
+                    v.update(cx, |v, cx| {
+                        if let Some(c) = &mut v.composer {
+                            c.submitting = Some(draft);
+                        }
+                        cx.notify();
                     });
                 }
             }
