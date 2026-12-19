@@ -2,6 +2,9 @@
 
 use anyhow::{Result, anyhow, bail};
 
+/// Host name `--local` reviews are keyed under (also the first part of their worktree path).
+pub const LOCAL_HOST: &str = "local";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ForgeKind {
     GitLab,
@@ -25,6 +28,10 @@ impl Target {
     pub fn project_key(&self) -> String {
         format!("{}/{}", self.host, self.project)
     }
+    /// Whether it is in the project `project` on `host`, as a remote spells them.
+    pub fn is_in(&self, host: &str, project: &str) -> bool {
+        same_host(&self.host, host) && self.project.eq_ignore_ascii_case(project)
+    }
     /// Ref holding the MR/PR head on the server (works for forks too).
     pub fn head_ref(&self) -> String {
         match self.kind {
@@ -38,6 +45,13 @@ impl Target {
             ForgeKind::GitHub => format!("#{}", self.number),
         }
     }
+}
+
+/// Whether two host names are the same but for the port: a remote's may be for SSH, which says
+/// nothing about the web's.
+pub fn same_host(a: &str, b: &str) -> bool {
+    let name = |host: &str| host.split(':').next().unwrap_or(host).to_lowercase();
+    name(a) == name(b)
 }
 
 /// What the user typed.

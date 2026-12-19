@@ -10,6 +10,8 @@ From the project directory, open a review by number.
 bs 128
 ```
 
+Or run `bs` alone to pick one from a list, starting with those waiting for your review.
+
 [Install](#install) · [Try it locally](#try-it-locally) · [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## Features
@@ -176,6 +178,42 @@ bs --local HEAD~1..HEAD
 
 To review a whole branch, use `bs --local main..my-branch` with your own branch names.
 
+### Pick a review
+
+Run `bs` without arguments to list open pull requests and merge requests, on every GitHub
+and GitLab host you are signed in to.
+
+```sh
+bs
+```
+
+| List | Shows | Shortcut |
+| --- | --- | --- |
+| For review | Those waiting for your review, or that of your GitHub teams | ⌘1 |
+| Mine | Those you opened | ⌘2 |
+| All | Everything in your projects, [those you have cloned](#your-projects) first | ⌘3 |
+
+Type to filter by title, project, number or author, then press Enter or click to open one.
+Inside a clone, its own project comes first. Press ⌘R to look again and Esc to close.
+
+Reviews you have given leave **For review** until someone asks you again. The lists have a
+limit, such as the newest 100 from each host, and say so when there are more.
+
+### Your projects
+
+**All** starts with the projects **on this computer**. Those you belong to but haven’t cloned
+wait under **Not cloned**, which opens with a click. The filter looks in both.
+
+Click **Add folder…** and choose where you keep your code, such as `~/Work`. The app finds the
+clones of GitHub and GitLab projects in it, and later the ones you add there. A project you open
+a review of joins them too.
+
+You find the folders and projects under **Projects** in the [settings](#settings). Take off a
+project there to keep it out of **All**. That never touches your files, and you can put it back.
+
+When you open a review of a project that isn’t cloned, choose the folder of a clone you have or
+let the app make one.
+
 ### Open a shared review
 
 Use its number from inside a clone, or paste a full URL from any directory.
@@ -220,8 +258,9 @@ Reopening a review reuses its worktree and build outputs. On macOS, the worktree
 live under `~/Library/Application Support/bikeshedder/worktrees/`. On Windows, they live under
 `%LOCALAPPDATA%\bikeshedder\worktrees\`.
 
-Run `bs --cleanup` to remove worktrees for merged or closed requests.
-It keeps local reviews and lists their paths.
+To remove those of merged or closed requests, click **Clean up…** under **Disk space** in the
+[settings](#settings), which asks first, or run `bs --cleanup`, which doesn’t. Both keep reviews
+that are open in a window, local reviews and your own clones.
 
 </details>
 
@@ -231,9 +270,11 @@ Press ⌘, or click the sliders at the bottom right. Changes apply at once, also
 other open reviews once you switch to them.
 
 - **General:** a light or dark theme, or the system’s, and the font and size of code.
+- **Projects:** the folders with [your projects](#your-projects), and what was found there.
 - **Keyboard:** [the shortcuts](#change-the-shortcuts).
 - **Language servers:** see which are installed, turn them off for some languages, or name
   the program to run.
+- **Disk space:** how much your reviews take, and a button to remove the finished ones.
 
 Many language servers run the project’s own build scripts, so reviewing a change runs its
 code on your computer. To decide each time for changes from other people’s forks, choose

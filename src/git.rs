@@ -57,11 +57,9 @@ pub fn remotes(repo: &Path) -> Vec<(String, String)> {
 
 /// Find the remote of `repo` that points at `host`/`project`.
 pub fn remote_for(repo: &Path, host: &str, project: &str) -> Option<String> {
-    let host_no_port = host.split(':').next().unwrap_or(host);
     remotes(repo).into_iter().find_map(|(name, url)| {
         let (h, p) = crate::cli::parse_remote(&url)?;
-        let h = h.split(':').next().unwrap_or(&h).to_string();
-        (h.eq_ignore_ascii_case(host_no_port) && p.eq_ignore_ascii_case(project)).then_some(name)
+        (crate::cli::same_host(&h, host) && p.eq_ignore_ascii_case(project)).then_some(name)
     })
 }
 

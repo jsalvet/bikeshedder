@@ -2,17 +2,32 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Store {
-    /// project key (host/path) -> local clone path
+    /// project key (host/path) -> local clone path. These are the user's projects, which the
+    /// settings list (see `projects`).
     #[serde(default)]
     pub clones: HashMap<String, PathBuf>,
+    /// Folders the user keeps clones in. What is cloned there joins the projects.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+    /// Projects the user took off the list, with their clones, so `folders` don't bring them back.
+    #[serde(default)]
+    pub removed: BTreeMap<String, PathBuf>,
+    /// Projects that are on the list, or were taken off it, only because one of `folders` had
+    /// them. Taking the folder away takes them too, and only them.
+    #[serde(default)]
+    pub found: BTreeSet<String>,
     /// MR key -> per-MR state
     #[serde(default)]
     pub mrs: HashMap<String, MrState>,
+    /// The services asked for reviews the last time, so the next time needn't wait for
+    /// `gh` and `glab` to say where the user is signed in.
+    #[serde(default)]
+    pub services: Vec<(crate::cli::ForgeKind, String)>,
     /// Sidebar width in pixels, as last dragged (all windows share it).
     #[serde(default)]
     pub sidebar_width: Option<f32>,
@@ -31,6 +46,16 @@ pub struct Store {
 }
 
 impl Store {
+    /// Put a project on the list, also one that was taken off.
+    pub fn add_clone(&mut self, project: String, clone: PathBuf) {
+        // A clone a folder brought in stays one, also once reviewed.
+        if self.clones.get(&project) != Some(&clone) {
+            self.found.remove(&project);
+        }
+        self.removed.remove(&project);
+        self.clones.insert(project, clone);
+    }
+
     /// The saved noise level and the last one other than Off, with their defaults.
     pub fn noise(&self) -> (crate::classify::Level, crate::classify::Level) {
         use crate::classify::Level;
@@ -58,7 +83,7 @@ pub struct MrState {
     pub reviewed: Option<(String, DateTime<Utc>)>,
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     crate::util::data_dir().join("state.json")
 }
 
