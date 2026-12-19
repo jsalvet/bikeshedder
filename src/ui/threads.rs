@@ -360,6 +360,7 @@ pub fn render_composer(
                     action_button("c-cancel", "Cancel")
                         .debug_selector(|| "comment-cancel".into())
                         .outline()
+                        .disabled(busy)
                         .on_click(cx.listener(|v, _, _, cx| v.cancel_composer(cx))),
                 )
                 .when(!is_edit, |d| {

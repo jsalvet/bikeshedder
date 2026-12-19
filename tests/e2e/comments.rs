@@ -341,27 +341,24 @@ fn begin_submit(review: &mut Review) {
 }
 
 #[test]
-fn cancelling_while_sending_leaves_the_next_box_alone() {
+fn a_box_being_sent_cannot_be_cancelled() {
     let repo = feature_repo();
     let mut review = Review::open(&repo, "main", "feature");
     start_comment(&mut review, "src/lib.rs", 6, "Why 20?");
     begin_submit(&mut review);
-    review.click("comment-cancel");
-    review.finish_animations();
-    // Another box opens before the first one's comment lands.
     let view = review.view();
     review
         .cx
-        .update(|window, cx| view.update(cx, |v, cx| v.open_general_comment(window, cx)));
-    review.settle();
-    assert_eq!(
-        review.read(|app| app.discussions().len()),
-        1,
-        "the cancelled comment was sent all the same"
-    );
+        .update(|_, cx| view.update(cx, |v, cx| v.cancel_composer(cx)));
     assert!(
-        review.read_view(|v| v.composer.as_ref().is_some_and(|c| c.submitting.is_none())),
-        "and the box opened since stays open"
+        review.read_view(|v| v.composer.as_ref().is_some_and(|c| c.submitting.is_some())),
+        "the box stays while its comment is on the way"
+    );
+    review.settle();
+    assert_eq!(review.read(|app| app.discussions().len()), 1);
+    assert!(
+        review.read_view(|v| v.composer.is_none()),
+        "and goes once the comment shows"
     );
 }
 
