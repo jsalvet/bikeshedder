@@ -98,6 +98,18 @@ fn scan() {
         s.clones
             .retain(|_, clone| clone.exists() || !folders.iter().any(|f| clone.starts_with(f)));
         add_new(s, found.clone());
+        let Store {
+            clones, removed, ..
+        } = &*s;
+        let gone: Vec<String> = s
+            .found
+            .iter()
+            .filter(|key| !clones.contains_key(*key) && !removed.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in gone {
+            s.found.remove(&key);
+        }
     };
     let mut store = Store::load();
     let before = store.clones.clone();
@@ -115,6 +127,7 @@ fn add_new(s: &mut Store, found: Vec<(String, PathBuf)>) -> usize {
         let known = s.clones.get(&key);
         if !s.removed.contains_key(&key) && known.is_none_or(|path| !path.exists()) {
             added += known.is_none() as usize;
+            s.found.insert(key.clone());
             s.clones.insert(key, clone);
         }
     }
@@ -142,24 +155,38 @@ pub fn remove(key: &str, cx: &mut App) {
 pub fn restore(key: &str, cx: &mut App) {
     Store::update(|s| {
         if let Some(clone) = s.removed.get(key).cloned() {
+            // As it was: a folder's still goes with the folder.
+            let found = s.found.contains(key);
             s.add_clone(key.into(), clone);
+            if found {
+                s.found.insert(key.into());
+            }
         }
     });
     reload(cx);
 }
 
-/// Stop looking in a folder, and take what is in it off the list. Its clones stay.
+/// Stop looking in a folder, and take what it brought in off the list. Projects that were on the
+/// list anyway stay, and so do all the clones.
 pub fn remove_folder(folder: &Path, cx: &mut App) {
-    Store::update(|s| {
-        s.folders.retain(|f| f != folder);
-        let others = s.folders.clone();
-        let keep = |clone: &PathBuf| {
-            !clone.starts_with(folder) || others.iter().any(|f| clone.starts_with(f))
-        };
-        s.clones.retain(|_, clone| keep(clone));
-        s.removed.retain(|_, clone| keep(clone));
-    });
+    Store::update(|s| forget_folder(s, folder));
     reload(cx);
+}
+
+fn forget_folder(s: &mut Store, folder: &Path) {
+    s.folders.retain(|f| f != folder);
+    let (others, found) = (s.folders.clone(), std::mem::take(&mut s.found));
+    let keep = |key: &String, clone: &PathBuf| {
+        !found.contains(key)
+            || !clone.starts_with(folder)
+            || others.iter().any(|f| clone.starts_with(f))
+    };
+    s.clones.retain(|key, clone| keep(key, clone));
+    s.removed.retain(|key, clone| keep(key, clone));
+    s.found = found
+        .into_iter()
+        .filter(|key| s.clones.contains_key(key) || s.removed.contains_key(key))
+        .collect();
 }
 
 /// Add the clone at `folder`, or else the folder and the clones in it. Returns how many projects
@@ -362,5 +389,34 @@ mod tests {
         assert!(!s.clones.contains_key("h/off"));
         s.add_clone("h/off".into(), here);
         assert!(s.clones.contains_key("h/off") && s.removed.is_empty());
+    }
+
+    #[test]
+    fn a_folder_takes_away_only_what_it_brought() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        for name in ["reviewed", "found", "off"] {
+            std::fs::create_dir_all(work.join(name)).unwrap();
+        }
+        let mut s = Store::default();
+        // Reviewed before the folder was added.
+        s.add_clone("h/reviewed".into(), work.join("reviewed"));
+        s.folders.push(work.clone());
+        add_new(
+            &mut s,
+            vec![
+                ("h/reviewed".into(), work.join("reviewed")),
+                ("h/found".into(), work.join("found")),
+                ("h/off".into(), work.join("off")),
+            ],
+        );
+        // Reviewing one the folder brought doesn't make it stay without the folder.
+        s.add_clone("h/found".into(), work.join("found"));
+        s.clones
+            .remove("h/off")
+            .map(|clone| s.removed.insert("h/off".into(), clone));
+        forget_folder(&mut s, &work);
+        assert_eq!(s.clones.keys().collect::<Vec<_>>(), ["h/reviewed"]);
+        assert!(s.removed.is_empty() && s.found.is_empty() && s.folders.is_empty());
     }
 }

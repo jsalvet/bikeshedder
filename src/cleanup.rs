@@ -5,7 +5,7 @@ use crate::cli::{self, LOCAL_HOST, Target};
 use crate::forge::Forge;
 use crate::store::Store;
 use crate::{git, instance, util};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
 
 /// The worktree of a review.
@@ -46,7 +46,11 @@ impl Worktree {
         })
     }
 
+    /// Unless its window opened since `state` said otherwise.
     pub fn remove(&self) -> Result<()> {
+        if instance::is_open(&instance::address(&self.target.key())) {
+            bail!("its window is open");
+        }
         match git::common_repo_root(&self.dir) {
             Some(main) => git::remove_worktree(&main, &self.dir)?,
             // The clone it belongs to is gone.

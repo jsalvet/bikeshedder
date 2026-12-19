@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -17,6 +17,10 @@ pub struct Store {
     /// Projects the user took off the list, with their clones, so `folders` don't bring them back.
     #[serde(default)]
     pub removed: BTreeMap<String, PathBuf>,
+    /// Projects that are on the list, or were taken off it, only because one of `folders` had
+    /// them. Taking the folder away takes them too, and only them.
+    #[serde(default)]
+    pub found: BTreeSet<String>,
     /// MR key -> per-MR state
     #[serde(default)]
     pub mrs: HashMap<String, MrState>,
@@ -44,6 +48,10 @@ pub struct Store {
 impl Store {
     /// Put a project on the list, also one that was taken off.
     pub fn add_clone(&mut self, project: String, clone: PathBuf) {
+        // A clone a folder brought in stays one, also once reviewed.
+        if self.clones.get(&project) != Some(&clone) {
+            self.found.remove(&project);
+        }
         self.removed.remove(&project);
         self.clones.insert(project, clone);
     }
