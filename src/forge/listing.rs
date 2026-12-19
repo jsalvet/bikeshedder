@@ -311,11 +311,11 @@ fn parse_hosts(text: &str) -> Vec<String> {
         let name = line.trim_end();
         if name.starts_with(char::is_alphanumeric) && !name.contains(char::is_whitespace) {
             hosts.push((name.to_string(), true));
-        } else if line.starts_with(char::is_whitespace) && line.to_lowercase().contains("no token")
+        } else if line.starts_with(char::is_whitespace)
+            && line.to_lowercase().contains("no token")
+            && let Some((_, signed_in)) = hosts.last_mut()
         {
-            if let Some((_, signed_in)) = hosts.last_mut() {
-                *signed_in = false;
-            }
+            *signed_in = false;
         }
     }
     hosts

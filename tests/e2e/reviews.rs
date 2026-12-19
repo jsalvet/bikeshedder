@@ -151,7 +151,8 @@ struct Picker {
 impl Picker {
     fn open(platforms: &Platforms) -> Self {
         let data = Arc::new(tempfile::tempdir().unwrap());
-        Self::open_in(platforms, &data.path().to_path_buf(), data)
+        let dir = data.path().to_path_buf();
+        Self::open_in(platforms, &dir, data)
     }
 
     /// Run `bs` in `cwd`, with the app's data from another run.
@@ -614,7 +615,7 @@ fn busy_lists() -> Platforms {
     let p = busy();
     let mine = review(GITHUB, "acme/app", 140, "My change", "me", 2);
     let other = review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20);
-    p.answer_list(List::Mine, GITHUB, &[mine.clone()]);
+    p.answer_list(List::Mine, GITHUB, std::slice::from_ref(&mine));
     p.answer_list(List::Projects, GITHUB, &[mine.clone(), other.clone()]);
     p.answer_list(
         List::Member,
@@ -640,7 +641,8 @@ fn data_with(project: &str, path: &Path) -> Arc<TempDir> {
 fn with_project(platforms: &Platforms) -> (TestRepo, Picker) {
     let repo = clone_of("git@github.com:acme/app.git");
     let data = data_with("github.com/acme/app", repo.path());
-    let picker = Picker::open_in(platforms, &data.path().to_path_buf(), data);
+    let dir = data.path().to_path_buf();
+    let picker = Picker::open_in(platforms, &dir, data);
     (repo, picker)
 }
 
@@ -1019,7 +1021,8 @@ fn a_clone_from_elsewhere_can_be_chosen_to_open_a_review() {
 fn says_where_to_sign_in_for_the_projects() {
     let repo = clone_of("git@git.example.org:a/b.git");
     let data = data_with("git.example.org/a/b", repo.path());
-    let mut picker = Picker::open_in(&busy(), &data.path().to_path_buf(), data);
+    let dir = data.path().to_path_buf();
+    let mut picker = Picker::open_in(&busy(), &dir, data);
     assert!(picker.problems().is_empty());
     picker.click("list-all");
     assert_eq!(
