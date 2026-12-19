@@ -39,6 +39,9 @@ pub struct Composer {
     /// Set while the comment is being sent (to whether it was a draft): the box stays, with
     /// a spinner, until the thread shows the result.
     pub submitting: Option<bool>,
+    /// Tells this box from one opened after it: a result that arrives after its box was
+    /// cancelled leaves the next box alone.
+    id: u64,
     _sub: Subscription,
 }
 
@@ -75,6 +78,10 @@ impl Composer {
             input,
             preview: false,
             submitting: None,
+            id: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             _sub: sub,
         }
     }
@@ -90,6 +97,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
         return;
     }
     c.submitting = Some(draft);
+    let id = c.id;
     cx.notify();
     let target = c.target.clone();
     let weak = cx.entity().downgrade();
@@ -99,9 +107,9 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
         move |_: &mut ReviewApp, cx: &mut Context<ReviewApp>| {
             // Deferred: closing rebuilds the view, which reads the app.
             cx.defer(move |cx| {
-                // Unless another box has replaced this one meanwhile.
+                // Unless it was cancelled meanwhile, and maybe another box opened.
                 let _ = weak.update(cx, |v, cx| {
-                    if v.composer.as_ref().is_some_and(|c| c.submitting.is_some()) {
+                    if v.composer.as_ref().is_some_and(|c| c.id == id) {
                         v.close_composer(cx);
                     }
                 });
@@ -112,7 +120,7 @@ pub fn submit(view: &mut CodeView, draft: bool, window: &mut Window, cx: &mut Co
     let failed = move |_: &mut ReviewApp, cx: &mut Context<ReviewApp>| {
         cx.defer(move |cx| {
             let _ = weak.update(cx, |v, cx| {
-                if let Some(c) = &mut v.composer {
+                if let Some(c) = v.composer.as_mut().filter(|c| c.id == id) {
                     c.submitting = None;
                 }
                 cx.notify();
@@ -352,7 +360,6 @@ pub fn render_composer(
                     action_button("c-cancel", "Cancel")
                         .debug_selector(|| "comment-cancel".into())
                         .outline()
-                        .disabled(busy)
                         .on_click(cx.listener(|v, _, _, cx| v.cancel_composer(cx))),
                 )
                 .when(!is_edit, |d| {

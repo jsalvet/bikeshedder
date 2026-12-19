@@ -1,5 +1,5 @@
 use super::*;
-use crate::util::run_bytes;
+use crate::util::{run_bytes, run_forge};
 use anyhow::{Context as _, anyhow};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,7 +56,7 @@ impl GitLab {
         } else {
             None
         };
-        let out = run_bytes("glab", &args, None, input.as_deref())?;
+        let out = run_forge("glab", &args, input.as_deref())?;
         if out.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(Value::Null);
         }
@@ -71,7 +71,7 @@ impl GitLab {
     fn get_all(&self, endpoint: &str) -> Result<Vec<Value>> {
         let sep = if endpoint.contains('?') { '&' } else { '?' };
         let endpoint = format!("{endpoint}{sep}per_page=100");
-        let out = run_bytes(
+        let out = run_forge(
             "glab",
             [
                 "api",
@@ -82,7 +82,6 @@ impl GitLab {
                 "ndjson",
                 &endpoint,
             ],
-            None,
             None,
         )?;
         let text = String::from_utf8_lossy(&out);
@@ -519,7 +518,7 @@ impl Forge for GitLab {
         let endpoint = self.mr_path("/notes?order_by=updated_at&sort=desc&per_page=1");
         let (notes, mr) = std::thread::scope(|sc| {
             let mr = running.then(|| sc.spawn(|| self.get(&self.mr_path(""))));
-            let notes = run_bytes(
+            let notes = run_forge(
                 "glab",
                 [
                     "api",
@@ -528,7 +527,6 @@ impl Forge for GitLab {
                     "--include",
                     &endpoint,
                 ],
-                None,
                 None,
             );
             (notes, mr.map(join))
@@ -694,10 +692,9 @@ impl Forge for GitLab {
             // the API exposes them via projects/:id/uploads/:secret/:filename (GitLab 17.4+).
             Some((_, path)) if !path.starts_with("-/system/") => {
                 let endpoint = format!("projects/{}/uploads/{}", self.project_enc, path);
-                run_bytes(
+                run_forge(
                     "glab",
                     ["api", "--hostname", &self.target.host, &endpoint],
-                    None,
                     None,
                 )
             }

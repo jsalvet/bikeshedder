@@ -13,6 +13,54 @@ where
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// How long a forge CLI call (`gh api`, `glab api`) may take. Neither CLI has a time limit
+/// of its own, and a call that stalls on the network would otherwise leave whatever waits
+/// on it (a comment being posted, the refresh) waiting for good. Long enough for a paginated
+/// list of a big review.
+pub const FORGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A command killed for running past its time limit. Callers find it with
+/// `anyhow::Error::downcast_ref`: a change that timed out may still have been made.
+#[derive(Debug)]
+pub struct TimedOut {
+    pub program: String,
+    pub limit: std::time::Duration,
+}
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` got no answer within {} s",
+            self.program,
+            self.limit.as_secs()
+        )
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+/// Like `run_bytes` for a forge CLI: no working directory, killed after [`FORGE_TIMEOUT`].
+pub fn run_forge<I, S>(program: &str, args: I, stdin: Option<&[u8]>) -> Result<Vec<u8>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_limited(program, args, &[], None, stdin, Some(FORGE_TIMEOUT))
+}
+
+/// Like `run_output` for a forge CLI, killed after [`FORGE_TIMEOUT`].
+pub fn run_forge_output<I, S>(program: &str, args: I) -> Result<std::process::Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    quiet(&mut cmd);
+    spawn_and_wait(program, &mut cmd, None, Some(FORGE_TIMEOUT))
+}
+
 /// Run a command, optionally feeding `stdin`, returning raw stdout.
 pub fn run_bytes<I, S>(
     program: &str,
@@ -39,6 +87,21 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_limited(program, args, env, cwd, stdin, None)
+}
+
+fn run_limited<I, S>(
+    program: &str,
+    args: I,
+    env: &[(&str, &OsStr)],
+    cwd: Option<&Path>,
+    stdin: Option<&[u8]>,
+    limit: Option<std::time::Duration>,
+) -> Result<Vec<u8>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
     let mut cmd = Command::new(program);
     cmd.args(&args).envs(env.iter().copied());
@@ -46,7 +109,7 @@ where
         cmd.current_dir(cwd);
     }
     quiet(&mut cmd);
-    let output = spawn_and_wait(program, &mut cmd, stdin)?;
+    let output = spawn_and_wait(program, &mut cmd, stdin, limit)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let shown: Vec<String> = args
@@ -74,7 +137,7 @@ where
     let mut cmd = Command::new(program);
     cmd.args(args);
     quiet(&mut cmd);
-    spawn_and_wait(program, &mut cmd, None)
+    spawn_and_wait(program, &mut cmd, None, None)
 }
 
 /// Never let a CLI open an interactive prompt or pager; capture its output.
@@ -89,10 +152,12 @@ fn quiet(cmd: &mut Command) {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 }
 
+/// Spawn `cmd` and collect its output; with a `limit`, kill it once that has passed.
 fn spawn_and_wait(
     program: &str,
     cmd: &mut Command,
     stdin: Option<&[u8]>,
+    limit: Option<std::time::Duration>,
 ) -> Result<std::process::Output> {
     cmd.stdin(if stdin.is_some() {
         Stdio::piped()
@@ -111,7 +176,42 @@ fn spawn_and_wait(
             let _ = pipe.write_all(&input);
         });
     }
-    Ok(child.wait_with_output()?)
+    let Some(limit) = limit else {
+        return Ok(child.wait_with_output()?);
+    };
+    // Read both pipes on threads, as `wait_with_output` does, while this one keeps the time.
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = vec![];
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(TimedOut {
+                program: program.to_string(),
+                limit,
+            }
+            .into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 /// Directory for the tool's persistent data (worktrees, state, sockets).
@@ -193,6 +293,35 @@ pub fn human_time_ago(t: chrono::DateTime<chrono::Utc>) -> String {
         3600..=86399 => format!("{} h ago", secs / 3600),
         86400..=2_591_999 => format!("{} d ago", secs / 86400),
         _ => t.format("%Y-%m-%d").to_string(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod limit_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_command_past_its_limit_is_killed() {
+        let start = Instant::now();
+        let mut cmd = Command::new("sleep");
+        cmd.arg("10");
+        quiet(&mut cmd);
+        let err =
+            spawn_and_wait("sleep", &mut cmd, None, Some(Duration::from_millis(200))).unwrap_err();
+        assert!(err.downcast_ref::<TimedOut>().is_some(), "{err:#}");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_command_within_its_limit_answers_as_usual() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo out; echo err >&2"]);
+        quiet(&mut cmd);
+        let out = spawn_and_wait("sh", &mut cmd, None, Some(Duration::from_secs(10))).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"out\n");
+        assert_eq!(out.stderr, b"err\n");
     }
 }
 

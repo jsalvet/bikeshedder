@@ -2276,8 +2276,21 @@ impl ReviewApp {
                     ),
                     Err(e) => {
                         app.busy = None;
-                        app.notify_error(&format!("{e:#}"), cx);
+                        let timed_out = e.downcast_ref::<crate::util::TimedOut>().is_some();
+                        if timed_out {
+                            app.notify_error(
+                                &format!("{e:#}. It may still have gone through: checking."),
+                                cx,
+                            );
+                        } else {
+                            app.notify_error(&format!("{e:#}"), cx);
+                        }
                         failed(app, cx);
+                        // A change that timed out may have been made all the same: show it if so,
+                        // rather than invite doing it twice.
+                        if timed_out {
+                            app.refresh_then(false, |_, _| {}, cx);
+                        }
                     }
                 }
                 cx.notify();
