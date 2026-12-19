@@ -191,7 +191,7 @@ impl ReviewPicker {
                 sync_theme(window, cx);
                 cx.notify();
             }),
-            window.observe_window_appearance(|window, cx| sync_theme(window, cx)),
+            window.observe_window_appearance(sync_theme),
             cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
         ];
         let dir = cwd.clone();
