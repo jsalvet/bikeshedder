@@ -244,7 +244,7 @@ pub fn action_button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
 ) -> gpui_component::button::Button {
-    sized_button(id, label.into(), px(24.), px(8.), UI_SIZE)
+    sized_button(id, label.into(), px(24.), px(8.), UI_SIZE, false)
 }
 
 /// See [`action_button`].
@@ -252,7 +252,28 @@ pub fn inline_button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
 ) -> gpui_component::button::Button {
-    sized_button(id, label.into(), px(20.), px(6.), LABEL_SIZE)
+    sized_button(id, label.into(), px(20.), px(6.), LABEL_SIZE, false)
+}
+
+/// An [`action_button`] that, while `busy`, shows a small spinner where its label was, at the
+/// same size, so nothing beside it moves. (gpui-component's own `loading` sizes its spinner
+/// from the button's pixel size, far too big, and widens the button for it.) It still takes
+/// clicks: what it does must ignore a second one while busy.
+pub fn action_button_busy(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    busy: bool,
+) -> gpui_component::button::Button {
+    sized_button(id, label.into(), px(24.), px(8.), UI_SIZE, busy)
+}
+
+/// See [`action_button_busy`].
+pub fn inline_button_busy(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    busy: bool,
+) -> gpui_component::button::Button {
+    sized_button(id, label.into(), px(20.), px(6.), LABEL_SIZE, busy)
 }
 
 fn sized_button(
@@ -261,7 +282,9 @@ fn sized_button(
     height: gpui::Pixels,
     side: gpui::Pixels,
     text: gpui::Pixels,
+    busy: bool,
 ) -> gpui_component::button::Button {
+    use gpui::prelude::FluentBuilder as _;
     use gpui::{ParentElement as _, Styled as _};
     use gpui_component::Sizable as _;
     // A pixel size makes the button pad its sides by a fifth of it and leave the height alone.
@@ -269,7 +292,28 @@ fn sized_button(
         .with_size(gpui_component::Size::Size(side * 5.))
         .h(height)
         .accessibility_label(label.clone())
-        .child(gpui::div().text_size(text).whitespace_nowrap().child(label))
+        .child(
+            gpui::div()
+                .relative()
+                .text_size(text)
+                .whitespace_nowrap()
+                // Hidden, not removed: it keeps the button as wide as ever.
+                .child(gpui::div().when(busy, |d| d.invisible()).child(label))
+                .when(busy, |d| {
+                    d.child(
+                        gpui::div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                gpui_component::spinner::Spinner::new()
+                                    .with_size(gpui_component::Size::Size(text)),
+                            ),
+                    )
+                }),
+        )
 }
 
 /// Monospace families to try for code, best first: SF Mono (what GitLab and GitHub

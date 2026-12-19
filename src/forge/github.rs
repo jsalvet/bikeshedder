@@ -1,5 +1,5 @@
 use super::*;
-use crate::util::{run_bytes, run_output};
+use crate::util::{run_bytes, run_forge, run_forge_output};
 use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -93,7 +93,7 @@ impl GitHub {
             args.push(format!("If-None-Match: {etag}"));
         }
         args.push(endpoint.to_string());
-        let out = run_output("gh", &args)?;
+        let out = run_forge_output("gh", &args)?;
         let resp = HttpResponse::parse(&out.stdout).ok_or_else(|| {
             anyhow!(
                 "unexpected answer from {endpoint}: {}",
@@ -144,7 +144,7 @@ impl GitHub {
             }
             None => None,
         };
-        let out = run_bytes("gh", &args, None, input.as_deref())?;
+        let out = run_forge("gh", &args, input.as_deref())?;
         if out.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(Value::Null);
         }
@@ -154,7 +154,7 @@ impl GitHub {
     fn get_all(&self, endpoint: &str) -> Result<Vec<Value>> {
         let sep = if endpoint.contains('?') { '&' } else { '?' };
         let endpoint = format!("{endpoint}{sep}per_page=100");
-        let out = run_bytes(
+        let out = run_forge(
             "gh",
             [
                 "api",
@@ -164,7 +164,6 @@ impl GitHub {
                 "--slurp",
                 &endpoint,
             ],
-            None,
             None,
         )?;
         let pages: Value = serde_json::from_slice(&out)?;
@@ -876,7 +875,7 @@ impl Forge for GitHub {
         if is_forge_url(&self.target.host, &url) {
             // Attachments on private repos need the user's login; `gh api` adds it
             // (and Go drops it on the redirect to the signed storage URL).
-            run_bytes(
+            run_forge(
                 "gh",
                 [
                     "api",
@@ -886,7 +885,6 @@ impl Forge for GitHub {
                     "Accept: */*",
                     &url,
                 ],
-                None,
                 None,
             )
         } else {

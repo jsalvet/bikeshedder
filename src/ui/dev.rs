@@ -7,7 +7,7 @@
 //! BIKESHEDDER_SCRIPT=path.txt — one command per line:
 //!   wait <ms> | shot <file.png> | scroll <row> | next-file | search <text> | find <text>
 //!   files <query> | open <relative path> <line> | def <relative path> <line> <col>
-//!   usages <relative path> <line> <col> | comment <row> | type <text> | key <keystroke> | frames | quit
+//!   usages <relative path> <line> <col> | comment <row|general> | sending [draft] | type <text> | key <keystroke> | frames | quit
 //!   hover <x> <y> | viewed <relative path> | smooth <frames> <px> | swipe <frames> <px> [hold]
 //!   noise <0-4> (set the noise level and open its popover)
 //! Draw once (`shot`) before navigating: a hidden window lays out only when drawn.

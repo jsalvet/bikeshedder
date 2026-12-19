@@ -1,6 +1,12 @@
 use crate::feature_repo;
 use crate::harness::Review;
+use bikeshedder::cli::{ForgeKind, Target};
+use bikeshedder::forge::local::LocalForge;
+use bikeshedder::forge::{Discussion, Forge, NewComment, Note, ReviewOutcome, Snapshot};
 use bikeshedder::ui::code_view::Row;
+use bikeshedder::ui::threads;
+use bikeshedder::util::TimedOut;
+use std::sync::Arc;
 
 /// Click the gutter "+" next to new-side `line` of `path` and type `body`.
 fn start_comment(review: &mut Review, path: &str, line: u32, body: &str) {
@@ -46,6 +52,36 @@ fn commenting_on_a_line_posts_it_and_shows_the_thread() {
     assert_eq!(d["anchor"]["new_line"], 6);
     assert_eq!(d["notes"][0]["body"], "Why 20?");
     assert_eq!(d["notes"][0]["pending"], false);
+}
+
+#[test]
+fn the_comment_box_stays_until_the_comment_shows() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    start_comment(&mut review, "src/lib.rs", 6, "Why 20?");
+    // As a click on "Add comment now" does, without running what it starts.
+    let view = review.view();
+    review
+        .cx
+        .update(|window, cx| view.update(cx, |v, cx| threads::submit(v, false, window, cx)));
+    assert!(
+        review.read_view(|v| v.composer.as_ref().is_some_and(|c| c.submitting.is_some())),
+        "the box shows it is being sent"
+    );
+    // Step through the post and the refresh after it: the box never goes before the comment
+    // is there to take its place.
+    let executor = review.cx.executor();
+    while executor.tick() {
+        let shown = review.read(|app| app.discussions().len());
+        let open = review.read_view(|v| v.composer.is_some());
+        assert!(
+            open || shown == 1,
+            "the comment box went before the comment showed"
+        );
+    }
+    review.settle();
+    assert!(review.read_view(|v| v.composer.is_none()));
+    assert_eq!(thread_rows(&review), 1);
 }
 
 #[test]
@@ -293,4 +329,115 @@ fn the_comment_box_slides_in_and_out() {
         "then it is gone"
     );
     assert_eq!(next_file(&mut review), before);
+}
+
+/// Start sending the open comment box, as a click on "Add comment now" does, without running
+/// what it starts.
+fn begin_submit(review: &mut Review) {
+    let view = review.view();
+    review
+        .cx
+        .update(|window, cx| view.update(cx, |v, cx| threads::submit(v, false, window, cx)));
+}
+
+#[test]
+fn a_box_being_sent_cannot_be_cancelled() {
+    let repo = feature_repo();
+    let mut review = Review::open(&repo, "main", "feature");
+    start_comment(&mut review, "src/lib.rs", 6, "Why 20?");
+    begin_submit(&mut review);
+    let view = review.view();
+    review
+        .cx
+        .update(|_, cx| view.update(cx, |v, cx| v.cancel_composer(cx)));
+    assert!(
+        review.read_view(|v| v.composer.as_ref().is_some_and(|c| c.submitting.is_some())),
+        "the box stays while its comment is on the way"
+    );
+    review.settle();
+    assert_eq!(review.read(|app| app.discussions().len()), 1);
+    assert!(
+        review.read_view(|v| v.composer.is_none()),
+        "and goes once the comment shows"
+    );
+}
+
+/// A platform whose comments land but whose answer never comes back in time.
+struct SlowForge(LocalForge);
+
+impl Forge for SlowForge {
+    fn kind(&self) -> ForgeKind {
+        self.0.kind()
+    }
+    fn is_local(&self) -> bool {
+        true
+    }
+    fn target(&self) -> &Target {
+        self.0.target()
+    }
+    fn load(&self) -> anyhow::Result<Snapshot> {
+        self.0.load()
+    }
+    fn refresh(&self) -> anyhow::Result<Snapshot> {
+        self.0.refresh()
+    }
+    fn post_comment(&self, c: &NewComment) -> anyhow::Result<()> {
+        self.0.post_comment(c)?;
+        Err(TimedOut {
+            program: "glab".into(),
+            limit: std::time::Duration::from_secs(60),
+        }
+        .into())
+    }
+    fn edit_note(&self, d: &Discussion, n: &Note, body: &str) -> anyhow::Result<()> {
+        self.0.edit_note(d, n, body)
+    }
+    fn delete_note(&self, d: &Discussion, n: &Note) -> anyhow::Result<()> {
+        self.0.delete_note(d, n)
+    }
+    fn set_resolved(&self, d: &Discussion, resolved: bool) -> anyhow::Result<()> {
+        self.0.set_resolved(d, resolved)
+    }
+    fn submit_review(&self, o: ReviewOutcome, summary: &str, head: &str) -> anyhow::Result<()> {
+        self.0.submit_review(o, summary, head)
+    }
+    fn unapprove(&self) -> anyhow::Result<()> {
+        self.0.unapprove()
+    }
+    fn apply_suggestion(&self, id: u64) -> anyhow::Result<()> {
+        self.0.apply_suggestion(id)
+    }
+    fn fetch_image(&self, url: &str) -> anyhow::Result<Vec<u8>> {
+        self.0.fetch_image(url)
+    }
+    fn allows_comments_outside_hunks(&self) -> bool {
+        self.0.allows_comments_outside_hunks()
+    }
+    fn clone_url(&self) -> anyhow::Result<String> {
+        self.0.clone_url()
+    }
+    fn mr_state(&self) -> anyhow::Result<String> {
+        self.0.mr_state()
+    }
+}
+
+#[test]
+fn a_comment_that_timed_out_but_landed_shows_up() {
+    let repo = feature_repo();
+    let mut review = Review::open_with(&repo, "main", "feature", |f| Arc::new(SlowForge(f)));
+    start_comment(&mut review, "src/lib.rs", 6, "Why 20?");
+    review.click("comment-now");
+    assert_eq!(
+        review.read(|app| app.discussions().len()),
+        1,
+        "the refresh after the timeout shows the comment that landed"
+    );
+    let view = review.view();
+    let text = review.cx.update(|_, cx| {
+        let v = view.read(cx);
+        let c = v.composer.as_ref().expect("the box stays");
+        assert!(c.submitting.is_none(), "ready to cancel or send again");
+        c.input.read(cx).value().to_string()
+    });
+    assert_eq!(text, "Why 20?", "with its text");
 }

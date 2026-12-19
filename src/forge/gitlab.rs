@@ -1,7 +1,8 @@
 use super::*;
-use crate::util::run_bytes;
+use crate::util::{run_bytes, run_forge};
 use anyhow::{Context as _, anyhow};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub struct GitLab {
@@ -14,6 +15,8 @@ pub struct GitLab {
     supports_request_changes: OnceLock<bool>,
     /// The head pipeline's status as last seen; the change marker watches it while it runs.
     pipeline: Mutex<Option<String>>,
+    /// The draft notes API has answered at least once (see [`drafts_or_fail`]).
+    drafts_read: AtomicBool,
 }
 
 impl GitLab {
@@ -26,6 +29,7 @@ impl GitLab {
             generated: Mutex::new(vec![]),
             supports_request_changes: OnceLock::new(),
             pipeline: Mutex::new(None),
+            drafts_read: AtomicBool::new(false),
         }
     }
 
@@ -52,7 +56,7 @@ impl GitLab {
         } else {
             None
         };
-        let out = run_bytes("glab", &args, None, input.as_deref())?;
+        let out = run_forge("glab", &args, input.as_deref())?;
         if out.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(Value::Null);
         }
@@ -67,7 +71,7 @@ impl GitLab {
     fn get_all(&self, endpoint: &str) -> Result<Vec<Value>> {
         let sep = if endpoint.contains('?') { '&' } else { '?' };
         let endpoint = format!("{endpoint}{sep}per_page=100");
-        let out = run_bytes(
+        let out = run_forge(
             "glab",
             [
                 "api",
@@ -78,7 +82,6 @@ impl GitLab {
                 "ndjson",
                 &endpoint,
             ],
-            None,
             None,
         )?;
         let text = String::from_utf8_lossy(&out);
@@ -208,35 +211,33 @@ impl GitLab {
         }
 
         // The current user's unpublished drafts.
-        if let Ok(drafts) = drafts_res {
-            for dr in drafts {
-                let n = Note {
-                    id: dr.get("id").map(|i| i.to_string()).unwrap_or_default(),
-                    author: me.clone(),
-                    body: s(&dr, "note"),
-                    created_at: Utc::now(),
-                    system: false,
-                    pending: true,
-                    suggestion_ids: vec![],
-                };
-                let reply_to = dr
-                    .get("discussion_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty());
-                if let Some(d) = reply_to.and_then(|id| discussions.iter_mut().find(|d| d.id == id))
-                {
-                    d.notes.push(n);
-                } else {
-                    discussions.push(Discussion {
-                        id: format!("draft-{}", n.id),
-                        notes: vec![n],
-                        resolvable: false,
-                        resolved: false,
-                        anchor: dr.get("position").and_then(anchor),
-                        outdated: false,
-                        draft_only: true,
-                    });
-                }
+        let drafts = drafts_or_fail(drafts_res, &self.drafts_read)?;
+        for dr in drafts {
+            let n = Note {
+                id: dr.get("id").map(|i| i.to_string()).unwrap_or_default(),
+                author: me.clone(),
+                body: s(&dr, "note"),
+                created_at: Utc::now(),
+                system: false,
+                pending: true,
+                suggestion_ids: vec![],
+            };
+            let reply_to = dr
+                .get("discussion_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            if let Some(d) = reply_to.and_then(|id| discussions.iter_mut().find(|d| d.id == id)) {
+                d.notes.push(n);
+            } else {
+                discussions.push(Discussion {
+                    id: format!("draft-{}", n.id),
+                    notes: vec![n],
+                    resolvable: false,
+                    resolved: false,
+                    anchor: dr.get("position").and_then(anchor),
+                    outdated: false,
+                    draft_only: true,
+                });
             }
         }
 
@@ -517,7 +518,7 @@ impl Forge for GitLab {
         let endpoint = self.mr_path("/notes?order_by=updated_at&sort=desc&per_page=1");
         let (notes, mr) = std::thread::scope(|sc| {
             let mr = running.then(|| sc.spawn(|| self.get(&self.mr_path(""))));
-            let notes = run_bytes(
+            let notes = run_forge(
                 "glab",
                 [
                     "api",
@@ -526,7 +527,6 @@ impl Forge for GitLab {
                     "--include",
                     &endpoint,
                 ],
-                None,
                 None,
             );
             (notes, mr.map(join))
@@ -692,10 +692,9 @@ impl Forge for GitLab {
             // the API exposes them via projects/:id/uploads/:secret/:filename (GitLab 17.4+).
             Some((_, path)) if !path.starts_with("-/system/") => {
                 let endpoint = format!("projects/{}/uploads/{}", self.project_enc, path);
-                run_bytes(
+                run_forge(
                     "glab",
                     ["api", "--hostname", &self.target.host, &endpoint],
-                    None,
                     None,
                 )
             }
@@ -751,6 +750,46 @@ fn note_marker(out: &[u8]) -> Option<String> {
         })
         .unwrap_or_default();
     Some(format!("{}:{id}:{updated}", total.unwrap_or_default()))
+}
+
+/// The draft notes as read, or none where the server has no draft notes for this user (an
+/// old GitLab, a role without them). Once they have been read, a failed read fails the whole
+/// fetch: going on without them would drop the user's pending comments from view until the
+/// next refresh that reads them.
+fn drafts_or_fail(res: Result<Vec<Value>>, read_before: &AtomicBool) -> Result<Vec<Value>> {
+    match res {
+        Ok(drafts) => {
+            read_before.store(true, Ordering::Relaxed);
+            Ok(drafts)
+        }
+        Err(e) if read_before.load(Ordering::Relaxed) => Err(e.context("reading pending comments")),
+        Err(e) => {
+            log::warn!("reading draft notes failed: {e:#}");
+            Ok(vec![])
+        }
+    }
+}
+
+#[cfg(test)]
+mod drafts_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_read_of_drafts_seen_before_fails_the_refresh() {
+        let read = AtomicBool::new(false);
+        assert!(
+            drafts_or_fail(Err(anyhow!("404")), &read)
+                .unwrap()
+                .is_empty(),
+            "a server without draft notes still loads"
+        );
+        let draft = json!({"id": 1, "note": "pending"});
+        assert_eq!(drafts_or_fail(Ok(vec![draft]), &read).unwrap().len(), 1);
+        assert!(
+            drafts_or_fail(Err(anyhow!("timed out")), &read).is_err(),
+            "rather than showing the review without its pending comments"
+        );
+    }
 }
 
 #[cfg(test)]

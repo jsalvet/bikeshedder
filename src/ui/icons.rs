@@ -34,6 +34,8 @@ pub const COPY: &str = "icons/copy.svg";
 pub const SEARCH: &str = "icons/search.svg";
 /// Two sliders.
 pub const SETTINGS: &str = "icons/settings.svg";
+/// Three quarters of a ring, which gpui-component spins in a loading button.
+pub const LOADER: &str = "icons/loader.svg";
 
 /// The window buttons that the app draws where the desktop doesn't.
 pub const WINDOW_MINIMIZE: &str = "icons/window-minimize.svg";
@@ -41,7 +43,7 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 20] = [
+const ALL: [&str; 21] = [
     PR_OPEN,
     PR_DRAFT,
     PR_MERGED,
@@ -58,6 +60,7 @@ const ALL: [&str; 20] = [
     COPY,
     SEARCH,
     SETTINGS,
+    LOADER,
     WINDOW_MINIMIZE,
     WINDOW_MAXIMIZE,
     WINDOW_RESTORE,
@@ -99,6 +102,7 @@ fn source(path: &str) -> Option<String> {
         SETTINGS => {
             r#"<path d="M2 5h6.25M11.75 5H14M2 11h2.25M7.75 11H14"/><circle cx="10" cy="5" r="1.75"/><circle cx="6" cy="11" r="1.75"/>"#
         }
+        LOADER => r#"<path stroke-width="2" d="M8 2.5A5.5 5.5 0 1 0 13.5 8"/>"#,
         WINDOW_MINIMIZE => r#"<path d="M3.5 11.5h9"/>"#,
         WINDOW_MAXIMIZE => r#"<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>"#,
         WINDOW_RESTORE => {
@@ -153,5 +157,15 @@ mod tests {
             assert!(s.starts_with("<svg") && s.ends_with("</svg>"), "{p}");
         }
         assert!(source("icons/missing.svg").is_none());
+    }
+
+    /// gpui-component draws these itself, by its own paths; a path not served draws nothing.
+    #[test]
+    fn the_icons_gpui_component_draws_are_served() {
+        use gpui_component::{IconName, IconNamed as _};
+        for (name, path) in [(IconName::Loader, LOADER), (IconName::Search, SEARCH)] {
+            assert_eq!(name.path().as_ref(), path);
+            assert!(source(path).is_some(), "{path}");
+        }
     }
 }
