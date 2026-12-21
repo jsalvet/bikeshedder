@@ -128,6 +128,9 @@ fn on_file(a: &crate::forge::Anchor, f: &ChangedFile) -> bool {
 
 /// The height of a row that stands for hidden lines.
 const SUMMARY_HEIGHT: Pixels = px(24.);
+/// A file's header bar, and the room above it in its row.
+const HEADER_HEIGHT: Pixels = px(32.);
+const HEADER_GAP: Pixels = px(12.);
 
 /// How long rows take to slide in or out.
 const SLIDE: Duration = Duration::from_millis(200);
@@ -135,6 +138,27 @@ const SLIDE: Duration = Duration::from_millis(200);
 /// A stretch of rows giving way to another: a file's lines opening or shutting, a fold or a gap
 /// replaced by its lines, threads coming out of their group. The old rows are clipped away while
 /// the new ones are revealed, so the rows below follow evenly.
+/// A file shut from its header held at the top of the view: only its lines in view slide shut,
+/// up into the header, and those above go at once.
+#[derive(Clone, Copy)]
+struct HeldShut {
+    /// The file's index in the diff.
+    file: usize,
+    /// The first row in view under the header, and its top from the top of the view.
+    first: usize,
+    top: Pixels,
+}
+
+/// The scroll easing from where a file shut from its held header set off (lines in view kept in
+/// place) to where it ends: its header's bar right at the top.
+struct HeldSettle {
+    file: usize,
+    from: Pixels,
+    tween: Tween,
+    /// The offset set last frame: any other means the reader scrolled, and this stops.
+    last: Pixels,
+}
+
 struct Slide {
     tween: Tween,
     /// The rows on their way out, kept until they have slid away.
@@ -496,6 +520,10 @@ pub struct CodeView {
     built_gen: u64,
     pending_reveal: Option<(u32, Option<usize>)>,
     pending_file: Option<String>,
+    /// A file shut from its header held at the top, waiting for the rows.
+    held_shut: Option<HeldShut>,
+    /// Its header easing back fully into view as its lines slide shut.
+    held_settle: Option<HeldSettle>,
     /// A jump to the next (1) or previous (-1) unresolved thread, waiting for the rows.
     pending_thread: Option<i32>,
     /// The thread the last such jump went to.
@@ -585,6 +613,8 @@ impl CodeView {
             built_gen: 0,
             pending_reveal: None,
             pending_file: None,
+            held_shut: None,
+            held_settle: None,
             pending_thread: None,
             current_thread: None,
             listed: vec![],
@@ -740,6 +770,32 @@ impl CodeView {
                 });
             }
         }
+        if let Some(held) = self.held_shut.take() {
+            let header = self
+                .rows
+                .iter()
+                .position(|r| matches!(r, Row::FileHeader(f) if *f == held.file));
+            if let Some(ix) = header {
+                // Its lines left in view stay where they were as they set off; without them,
+                // the file's header is all that is left of it.
+                let offset = if self.animates(cx) {
+                    let from = HEADER_GAP + HEADER_HEIGHT - held.top;
+                    self.held_settle = Some(HeldSettle {
+                        file: held.file,
+                        from,
+                        tween: Tween::new(motion::now(cx), SLIDE, Ease::InOut),
+                        last: from,
+                    });
+                    from
+                } else {
+                    px(0.)
+                };
+                self.list.scroll_to(ListOffset {
+                    item_ix: ix,
+                    offset_in_item: offset,
+                });
+            }
+        }
         // The selection stays on its lines, and goes when one of its ends is no longer shown.
         self.selection = selected.and_then(|(anchor, head)| {
             let find = |(key, ix): (RowKey, usize)| {
@@ -863,6 +919,11 @@ impl CodeView {
     ) -> Option<Slide> {
         let view = self.list.viewport_bounds();
         let bounds = |ix| self.list.bounds_for_item(ix);
+        // Shut from the header held at the top: what is out of sight above goes at once.
+        let held = self
+            .held_shut
+            .filter(|h| was.contains(&h.first) && h.first > was.start);
+        let was = held.map_or(was.clone(), |h| h.first..was.end);
         let top = if was.is_empty() {
             was.start
                 .checked_sub(1)
@@ -873,7 +934,7 @@ impl CodeView {
             bounds(was.start).map(|b| b.top())
         }?;
         let room = view.bottom() - top;
-        if top < view.top() - px(1.) || room <= px(0.) {
+        if top < view.top() - px(1.) && held.is_none() || room <= px(0.) {
             return None;
         }
         let sliding = slides.iter().find(|s| s.range == was);
@@ -943,7 +1004,8 @@ impl CodeView {
         .map(|lines| hang && lines);
         Some(Slide {
             tween: Tween::new(now, SLIDE, Ease::InOut),
-            was: (!turned).then(|| SameRow::hash_all(&self.rows[was])),
+            // Only part of it: it can't turn back into the whole of what it was.
+            was: (!turned && held.is_none()).then(|| SameRow::hash_all(&self.rows[was])),
             now: hash,
             upper: upper.len(),
             upper_in,
@@ -2551,7 +2613,7 @@ impl CodeView {
         match row {
             Row::Line(l) => self.render_line(ix, &l, cx),
             Row::FileHeader(fi) => self.render_file_header(fi, cx),
-            Row::FileTop => self.render_file_top(cx),
+            Row::FileTop => self.render_file_top(false, cx),
             Row::Gap {
                 file,
                 gap,
@@ -2871,13 +2933,25 @@ impl CodeView {
     }
 
     fn render_file_header(&mut self, fi: usize, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .w_full()
+            .pt(HEADER_GAP)
+            .children(self.render_file_bar(fi, false, cx))
+            .into_any_element()
+    }
+
+    /// A file's header bar: in its row, or held at the top of the view (`sticky`).
+    fn render_file_bar(
+        &mut self,
+        fi: usize,
+        sticky: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let p = palette(cx);
-        let Some(app) = self.app(cx) else {
-            return div().into_any_element();
-        };
-        let Some(f) = app.diff().and_then(|d| d.files.get(fi)) else {
-            return div().into_any_element();
-        };
+        let app = self.app(cx)?;
+        let f = app.diff().and_then(|d| d.files.get(fi))?;
+        // The held copy goes by other names, so tests can tell the two apart.
+        let prefix = if sticky { "sticky-" } else { "" };
         let path = f.path().to_string();
         let collapsed = self.is_collapsed(f, app);
         let viewed = app.is_viewed(&path, &f.fingerprint);
@@ -2910,115 +2984,124 @@ impl CodeView {
         let abs = app.worktree().map(|w| w.join(&f.diff.new_path));
         let p2 = path.clone();
         let p3 = path.clone();
-        v_flex()
-            .w_full()
-            .pt_3()
-            .child(
-                h_flex()
-                    .id(("fh", fi))
-                    .debug_selector({
-                        let path = path.clone();
-                        move || format!("file-header:{path}")
-                    })
-                    .w_full()
-                    .h(px(32.))
-                    .px_3()
-                    .gap_2()
-                    .bg(p.panel)
-                    .border_t_1()
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_size(UI_SIZE)
-                    .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |v, _, _, cx| v.toggle_collapsed(&p2, !collapsed, cx)),
-                    )
-                    .child(super::icons::chevron(!collapsed, p.muted))
-                    .child(
-                        div()
-                            .text_color(scolor)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(status),
-                    )
-                    .child(div().child(path.clone()))
-                    .children(
-                        renamed_from.map(|o| div().text_color(p.muted).child(format!("← {o}"))),
-                    )
-                    .when(category != Category::Core, |d| {
-                        d.child(super::app::tag(&noise_tag, p.muted, cx))
-                    })
-                    .when(threads > 0, |d| {
-                        d.child(div().text_color(p.muted).child(format!("💬 {threads}")))
-                    })
-                    .child(div().flex_1())
-                    .child(div().text_color(p.add_fg).child(format!("+{adds}")))
-                    .child(div().text_color(p.del_fg).child(format!("−{dels}")))
-                    .children(abs.filter(|a| a.exists()).map(|abs| {
-                        inline_button(("open", fi), "Open file")
-                            .debug_selector({
-                                let path = p3.clone();
-                                move || format!("open-file:{path}")
-                            })
-                            .outline()
-                            .on_click(cx.listener(move |v, _, window, cx| {
-                                cx.stop_propagation();
-                                let abs = abs.clone();
-                                v.with_app_later(window, cx, move |app, window, cx| {
-                                    app.open_file(abs, None, None, false, None, None, window, cx)
-                                });
-                            }))
-                    }))
-                    .child(
-                        h_flex()
-                            .id(("viewed", fi))
-                            .debug_selector({
-                                let path = p3.clone();
-                                move || format!("viewed:{path}")
-                            })
-                            // A real checkbox and its label inside a button's border, like GitHub's.
-                            .gap_1p5()
-                            .px_1p5()
-                            .h(px(20.))
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(if viewed {
-                                p.add_fg.opacity(0.5)
-                            } else {
-                                p.border
-                            })
-                            .text_size(LABEL_SIZE)
-                            .text_color(if viewed { p.add_fg } else { p.muted })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.hover))
-                            .child(
-                                div()
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(3.))
-                                    .border_1()
-                                    .when(viewed, |d| {
-                                        d.bg(p.add_fg).border_color(p.add_fg).child(
-                                            super::icons::icon(super::icons::CHECK, p.bg, px(10.)),
-                                        )
-                                    })
-                                    .when(!viewed, |d| d.border_color(p.muted)),
-                            )
-                            .child("Viewed")
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                cx.stop_propagation();
-                                let path = p3.clone();
-                                v.collapsed.remove(&path);
-                                let _ = v.app.update(cx, |app, cx| app.toggle_viewed(&path, cx));
-                            })),
-                    ),
-            )
-            .into_any_element()
+        Some(
+            h_flex()
+                .id(("fh", fi))
+                .debug_selector({
+                    let path = path.clone();
+                    move || format!("{prefix}file-header:{path}")
+                })
+                .w_full()
+                .h(HEADER_HEIGHT)
+                .px_3()
+                .gap_2()
+                .bg(p.panel)
+                // Held at the top, the edge above it already draws the line.
+                .when(!sticky, |d| d.border_t_1())
+                .border_b_1()
+                .border_color(p.border)
+                .text_size(UI_SIZE)
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if sticky && collapsed {
+                        // Opened from above it: land on it, not in the file after.
+                        v.pending_file = Some(p2.clone());
+                    } else if sticky {
+                        v.shut_held(fi, &p2);
+                    }
+                    v.toggle_collapsed(&p2, !collapsed, cx)
+                }))
+                .child(super::icons::chevron(!collapsed, p.muted))
+                .child(
+                    div()
+                        .text_color(scolor)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(status),
+                )
+                .child(div().child(path.clone()))
+                .children(renamed_from.map(|o| div().text_color(p.muted).child(format!("← {o}"))))
+                .when(category != Category::Core, |d| {
+                    d.child(super::app::tag(&noise_tag, p.muted, cx))
+                })
+                .when(threads > 0, |d| {
+                    d.child(div().text_color(p.muted).child(format!("💬 {threads}")))
+                })
+                .child(div().flex_1())
+                .child(div().text_color(p.add_fg).child(format!("+{adds}")))
+                .child(div().text_color(p.del_fg).child(format!("−{dels}")))
+                .children(abs.filter(|a| a.exists()).map(|abs| {
+                    inline_button(("open", fi), "Open file")
+                        .debug_selector({
+                            let path = p3.clone();
+                            move || format!("{prefix}open-file:{path}")
+                        })
+                        .outline()
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            cx.stop_propagation();
+                            let abs = abs.clone();
+                            v.with_app_later(window, cx, move |app, window, cx| {
+                                app.open_file(abs, None, None, false, None, None, window, cx)
+                            });
+                        }))
+                }))
+                .child(
+                    h_flex()
+                        .id(("viewed", fi))
+                        .debug_selector({
+                            let path = p3.clone();
+                            move || format!("{prefix}viewed:{path}")
+                        })
+                        // A real checkbox and its label inside a button's border, like GitHub's.
+                        .gap_1p5()
+                        .px_1p5()
+                        .h(px(20.))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(if viewed {
+                            p.add_fg.opacity(0.5)
+                        } else {
+                            p.border
+                        })
+                        .text_size(LABEL_SIZE)
+                        .text_color(if viewed { p.add_fg } else { p.muted })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(
+                            div()
+                                .size(px(12.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.))
+                                .border_1()
+                                .when(viewed, |d| {
+                                    d.bg(p.add_fg)
+                                        .border_color(p.add_fg)
+                                        .child(super::icons::icon(
+                                            super::icons::CHECK,
+                                            p.bg,
+                                            px(10.),
+                                        ))
+                                })
+                                .when(!viewed, |d| d.border_color(p.muted)),
+                        )
+                        .child("Viewed")
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            cx.stop_propagation();
+                            let path = p3.clone();
+                            if sticky && !viewed && !collapsed {
+                                // Marked viewed, it shuts.
+                                v.shut_held(fi, &path);
+                            }
+                            v.collapsed.remove(&path);
+                            let _ = v.app.update(cx, |app, cx| app.toggle_viewed(&path, cx));
+                        })),
+                ),
+        )
     }
 
-    fn render_file_top(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_file_top(&mut self, sticky: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let ViewKind::File(abs) = &self.kind else {
             return div().into_any_element();
@@ -3039,7 +3122,7 @@ impl CodeView {
         let rel2 = rel.clone();
         h_flex()
             .w_full()
-            .h(px(32.))
+            .h(HEADER_HEIGHT)
             .px_3()
             .gap_3()
             .bg(p.panel)
@@ -3057,7 +3140,13 @@ impl CodeView {
                 d.child(
                     inline_button("show-in-changes", "Show in Changes")
                         .outline()
-                        .debug_selector(|| "show-in-changes".into())
+                        .debug_selector(move || {
+                            if sticky {
+                                "sticky-show-in-changes".into()
+                            } else {
+                                "show-in-changes".into()
+                            }
+                        })
                         .on_click(cx.listener(move |v, _, window, cx| {
                             if let Some(r) = rel2.clone() {
                                 v.with_app_later(window, cx, move |app, window, cx| {
@@ -3225,6 +3314,82 @@ impl CodeView {
             .into_any_element()
     }
 
+    /// Get ready to shut file `fi` from its header held at the top: note the first of its rows
+    /// that shows under the header, for its lines to slide shut from there.
+    fn shut_held(&mut self, fi: usize, path: &str) {
+        let view = self.list.viewport_bounds();
+        let under = view.top() + HEADER_HEIGHT;
+        let top = self.list.logical_scroll_top().item_ix;
+        self.held_shut = (top..self.rows.len())
+            .take_while(|&ix| !matches!(self.rows[ix], Row::FileHeader(_)) || ix == top)
+            .find_map(|ix| {
+                let b = self.list.bounds_for_item(ix)?;
+                (b.bottom() > under && !matches!(self.rows[ix], Row::FileHeader(_))).then_some(
+                    HeldShut {
+                        file: fi,
+                        first: ix,
+                        top: b.top() - view.top(),
+                    },
+                )
+            });
+        if self.held_shut.is_none() {
+            // Nothing of it in view: land on its header.
+            self.pending_file = Some(path.to_string());
+        }
+    }
+
+    /// The header row of the file at the top of the view, once that header has gone up out of
+    /// sight, and how far up the next file's header pushes it (0 or less).
+    pub fn sticky_header(&self) -> Option<(usize, Pixels)> {
+        let top = self.list.logical_scroll_top();
+        let header_from = |from: usize| {
+            (0..=from.min(self.rows.len().checked_sub(1)?))
+                .rev()
+                .find(|&i| matches!(self.rows[i], Row::FileHeader(_) | Row::FileTop))
+        };
+        let mut ix = header_from(top.item_ix)?;
+        let gap = match self.rows[ix] {
+            Row::FileHeader(_) => HEADER_GAP,
+            _ => px(0.),
+        };
+        if ix == top.item_ix && top.offset_in_item <= gap {
+            // Its bar is still in its row: the header held is the one before, on its way out.
+            ix = header_from(ix.checked_sub(1)?)?;
+        }
+        let view = self.list.viewport_bounds();
+        let y = self.rows[ix + 1..]
+            .iter()
+            .position(|r| matches!(r, Row::FileHeader(_)))
+            .and_then(|k| self.list.bounds_for_item(ix + 1 + k))
+            // Up to the room above the next bar, so their borders don't touch.
+            .map_or(px(0.), |b| {
+                (b.top() - view.top() - HEADER_HEIGHT).min(px(0.))
+            });
+        (y > -HEADER_HEIGHT).then_some((ix, y))
+    }
+
+    fn render_sticky_header(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (ix, y) = self.sticky_header()?;
+        let bar = match self.rows[ix] {
+            Row::FileHeader(fi) => self.render_file_bar(fi, true, cx)?.into_any_element(),
+            _ => self.render_file_top(true, cx),
+        };
+        // Only what shows of it takes the mouse: the next header comes in under the rest.
+        Some(
+            div()
+                .id("sticky-header")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(HEADER_HEIGHT + y)
+                .overflow_hidden()
+                .block_mouse_except_scroll()
+                .child(div().absolute().top(y).left_0().right_0().child(bar))
+                .into_any_element(),
+        )
+    }
+
     fn render_find_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx);
         let find = self.find.as_ref()?;
@@ -3232,8 +3397,10 @@ impl CodeView {
         let pos = if count == 0 { 0 } else { find.current + 1 };
         Some(
             h_flex()
+                .debug_selector(|| "find-bar".into())
                 .absolute()
-                .top_2()
+                // Below the file header held at the top, not over it.
+                .top(HEADER_HEIGHT + px(8.))
                 .right_4()
                 .w(px(360.))
                 .gap_2()
@@ -3498,8 +3665,10 @@ impl Render for CodeView {
         }
         self.step_slides(window, cx);
         self.step_grows(window, cx);
+        self.step_held_settle(window, cx);
         let p = palette(cx);
         let view = cx.entity().downgrade();
+        let sticky = self.render_sticky_header(cx);
         let find_bar = self.render_find_bar(cx);
         let menu = self.render_menu(cx);
         let _ = window;
@@ -3514,6 +3683,7 @@ impl Render for CodeView {
                 })
                 .size_full(),
             )
+            .children(sticky)
             .child(watch_list_width(&self.list, width, cx.entity().downgrade()))
             .when(self.selecting, |d| {
                 d.child(follow_drag(cx.entity().downgrade()))
@@ -3525,6 +3695,36 @@ impl Render for CodeView {
 }
 
 impl CodeView {
+    /// Ease the scroll of a file shut from its held header by one frame, so its header ends
+    /// fully in view rather than cut by the part of a line that showed under it.
+    fn step_held_settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.held_settle else {
+            return;
+        };
+        let header = self
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::FileHeader(f) if *f == s.file));
+        let top = self.list.logical_scroll_top();
+        let Some(ix) = header.filter(|&ix| top.item_ix == ix && top.offset_in_item == s.last)
+        else {
+            self.held_settle = None;
+            return;
+        };
+        let now = motion::now(cx);
+        let offset = s.from + (HEADER_GAP - s.from) * s.tween.at(now);
+        self.list.scroll_to(ListOffset {
+            item_ix: ix,
+            offset_in_item: offset,
+        });
+        s.last = offset;
+        if s.tween.done(now) {
+            self.held_settle = None;
+        } else {
+            window.request_animation_frame();
+        }
+    }
+
     /// Advance the growing and shrinking rows by one frame, and finish those that are done.
     fn step_grows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.grows.is_empty() {
