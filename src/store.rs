@@ -20,7 +20,7 @@ pub struct Store {
     /// Projects that are on the list, or were taken off it, only because one of `folders` had
     /// them. Taking the folder away takes them too, and only them.
     #[serde(default)]
-    pub found: BTreeSet<String>,
+    pub from_folders: BTreeSet<String>,
     /// MR key -> per-MR state
     #[serde(default)]
     pub mrs: HashMap<String, MrState>,
@@ -55,7 +55,7 @@ impl Store {
             .unwrap_or(project);
         // A clone a folder brought in stays one, also once reviewed.
         if self.clones.get(&project) != Some(&clone) {
-            self.found.remove(&project);
+            self.from_folders.remove(&project);
         }
         self.removed
             .retain(|key, _| !crate::cli::same_project(key, &project));
@@ -193,10 +193,10 @@ mod tests {
     fn a_project_is_on_the_list_once_however_it_is_spelled() {
         let mut s = Store::default();
         s.add_clone("github.com/acme/app".into(), "/app".into());
-        s.found.insert("github.com/acme/app".into());
+        s.from_folders.insert("github.com/acme/app".into());
         s.add_clone("github.com/Acme/App".into(), "/app".into());
         assert_eq!(s.clones.keys().collect::<Vec<_>>(), ["github.com/acme/app"]);
-        assert!(s.found.contains("github.com/acme/app"));
+        assert!(s.from_folders.contains("github.com/acme/app"));
 
         // Taken off and reviewed again, under the service's name for it.
         let clone = s.clones.remove("github.com/acme/app").unwrap();

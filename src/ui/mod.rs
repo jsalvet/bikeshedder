@@ -13,7 +13,7 @@ pub mod motion;
 pub mod noise;
 pub mod panel;
 pub mod picker;
-pub mod reviews;
+pub mod review_picker;
 pub mod settings;
 pub mod sidebar;
 pub mod switch;

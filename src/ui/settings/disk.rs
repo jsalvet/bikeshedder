@@ -2,7 +2,7 @@
 
 use super::note;
 use crate::cleanup::{self, State, Worktree, human_size};
-use crate::forge::listing::Services;
+use crate::forge::source::ReviewSource;
 use crate::ui::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -11,7 +11,7 @@ use gpui_component::{Disableable as _, h_flex, v_flex};
 use std::sync::Arc;
 
 pub struct Disk {
-    platform: Arc<dyn Services>,
+    source: Arc<dyn ReviewSource>,
     /// What there is, once measured.
     used: Option<Used>,
     step: Step,
@@ -33,9 +33,9 @@ enum Step {
 }
 
 impl Disk {
-    pub fn new(platform: Arc<dyn Services>) -> Self {
+    pub fn new(source: Arc<dyn ReviewSource>) -> Self {
         Self {
-            platform,
+            source,
             used: None,
             step: Step::Idle,
             result: None,
@@ -66,10 +66,10 @@ impl Disk {
     /// Find the finished reviews, and ask before removing them.
     fn check(&mut self, cx: &mut Context<Self>) {
         let Some(used) = &self.used else { return };
-        let (reviews, platform) = (used.reviews.clone(), self.platform.clone());
+        let (reviews, source) = (used.reviews.clone(), self.source.clone());
         let checked = cx
             .background_executor()
-            .spawn(async move { check(reviews, platform.as_ref()) });
+            .spawn(async move { check(reviews, source.as_ref()) });
         self.result = None;
         self.step = Step::Busy(
             "Checking which reviews are finished…",
@@ -137,14 +137,14 @@ impl Disk {
 /// as each takes a moment.
 fn check(
     reviews: Vec<(Worktree, u64)>,
-    platform: &dyn Services,
+    source: &dyn ReviewSource,
 ) -> (Vec<(Worktree, String, u64)>, usize) {
     let (mut finished, mut failed) = (vec![], 0);
     for some in reviews.chunks(8) {
         let states: Vec<_> = std::thread::scope(|sc| {
             let asked: Vec<_> = some
                 .iter()
-                .map(|(w, _)| sc.spawn(move || w.state(platform.connect(&w.target).as_ref())))
+                .map(|(w, _)| sc.spawn(move || w.state(source.connect(&w.target).as_ref())))
                 .collect();
             asked.into_iter().map(crate::forge::join).collect()
         });

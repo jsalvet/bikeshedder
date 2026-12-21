@@ -3,7 +3,7 @@ use bikeshedder::cleanup::{self, State};
 use bikeshedder::cli::{self, Arg, LOCAL_HOST, Target};
 use bikeshedder::store::Store;
 use bikeshedder::ui::app::ReviewApp;
-use bikeshedder::ui::reviews::ReviewPicker;
+use bikeshedder::ui::review_picker::ReviewPicker;
 use bikeshedder::{forge, git, instance, session, util};
 use gpui::*;
 use gpui_component::Root;
@@ -240,7 +240,7 @@ fn open_picker(cwd: PathBuf, cx: &mut App) {
                 .detach();
             };
             ReviewPicker::new(
-                Arc::new(forge::listing::Cli),
+                Arc::new(forge::source::CliSource),
                 cwd,
                 std::rc::Rc::new(open),
                 window,

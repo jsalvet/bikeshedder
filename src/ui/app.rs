@@ -2564,7 +2564,7 @@ impl ReviewApp {
                 Settings::new(
                     close,
                     Section::General,
-                    Arc::new(crate::forge::listing::Cli),
+                    Arc::new(crate::forge::source::CliSource),
                     clone,
                     &files,
                     window,

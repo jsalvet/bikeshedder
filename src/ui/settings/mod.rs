@@ -9,7 +9,7 @@ mod servers;
 
 use super::*;
 use crate::config;
-use crate::forge::listing::Services;
+use crate::forge::source::ReviewSource;
 use disk::Disk;
 use general::General;
 use gpui::prelude::FluentBuilder as _;
@@ -65,7 +65,7 @@ impl Settings {
     pub fn new(
         close: Close,
         section: Section,
-        platform: Arc<dyn Services>,
+        source: Arc<dyn ReviewSource>,
         clone: PathBuf,
         files: &[String],
         window: &mut Window,
@@ -79,7 +79,7 @@ impl Settings {
             general: cx.new(|cx| General::new(window, cx)),
             projects: cx.new(Projects::new),
             keyboard: cx.new(|_| Keyboard::new(focus.clone())),
-            disk: cx.new(|_| Disk::new(platform)),
+            disk: cx.new(|_| Disk::new(source)),
             servers: cx.new(|cx| Servers::new(clone, files, window, cx)),
             focus,
             scroll: ScrollHandle::new(),

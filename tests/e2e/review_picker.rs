@@ -3,11 +3,13 @@
 use crate::harness::{SERIAL, TestRepo, test_app_context};
 use bikeshedder::cli::{ForgeKind, Target};
 use bikeshedder::forge::Forge;
-use bikeshedder::forge::listing::{Answer, List, Listed, Problem, Renamed, Services};
 use bikeshedder::forge::local::LocalForge;
+use bikeshedder::forge::source::{
+    Limit, ListResult, Renamed, ReviewList, ReviewSource, ReviewSummary, SourceError,
+};
 use bikeshedder::instance;
 use bikeshedder::store::Store;
-use bikeshedder::ui::reviews::ReviewPicker;
+use bikeshedder::ui::review_picker::ReviewPicker;
 use bikeshedder::util::canonicalize;
 use gpui::{AppContext as _, Entity, VisualTestContext};
 use gpui_component::Root;
@@ -23,11 +25,12 @@ const GITLAB: &str = "gitlab.example.com";
 
 /// What the services answer, which a test can change.
 #[derive(Clone, Default)]
-struct Platforms {
-    hosts: Arc<Mutex<HashMap<ForgeKind, Result<Vec<String>, Problem>>>>,
-    lists: Arc<Mutex<HashMap<(String, List), Result<Answer, Problem>>>>,
-    /// What they were asked: the list, the host and the projects.
-    asked: Arc<Mutex<Vec<(List, String, Vec<String>)>>>,
+struct FakeSource {
+    hosts: Arc<Mutex<HashMap<ForgeKind, Result<Vec<String>, SourceError>>>>,
+    /// By host and list, that of projects without saying which.
+    lists: Arc<Mutex<HashMap<(String, ReviewList), Result<ListResult, SourceError>>>>,
+    /// What they were asked: the list and the host.
+    asked: Arc<Mutex<Vec<(ReviewList, String)>>>,
     /// What becomes of acme/app's reviews, by number.
     states: Arc<Mutex<HashMap<u64, Result<&'static str, &'static str>>>>,
     /// Where projects are cloned from.
@@ -36,7 +39,7 @@ struct Platforms {
     renamed: Arc<Mutex<Vec<Renamed>>>,
 }
 
-impl Platforms {
+impl FakeSource {
     /// Signed in to GitHub and one GitLab, with nothing waiting.
     fn both() -> Self {
         let p = Self::default();
@@ -50,62 +53,65 @@ impl Platforms {
             .unwrap()
             .insert(kind, Ok(hosts.iter().map(|h| h.to_string()).collect()));
     }
-    fn unusable(&self, kind: ForgeKind, problem: Problem) {
+    fn unusable(&self, kind: ForgeKind, problem: SourceError) {
         self.hosts.lock().unwrap().insert(kind, Err(problem));
     }
-    fn answer(&self, host: &str, reviews: &[Listed]) {
-        self.answer_list(List::ForReview, host, reviews);
+    fn answer(&self, host: &str, reviews: &[ReviewSummary]) {
+        self.answer_list(ReviewList::ForReview, host, reviews);
     }
-    fn answer_list(&self, list: List, host: &str, reviews: &[Listed]) {
+    fn answer_list(&self, list: ReviewList, host: &str, reviews: &[ReviewSummary]) {
         self.lists.lock().unwrap().insert(
             (host.into(), list),
-            Ok(Answer {
+            Ok(ListResult {
                 reviews: reviews.to_vec(),
                 ..Default::default()
             }),
         );
     }
     /// What was asked since the last time.
-    fn take_asked(&self) -> Vec<(List, String, Vec<String>)> {
+    fn take_asked(&self) -> Vec<(ReviewList, String)> {
         let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
         // They are asked at the same time.
-        asked.sort_by_key(|(list, host, _)| (*list as usize, host.clone()));
+        asked.sort_by_key(|(list, host)| {
+            let rank = match list {
+                ReviewList::ForReview => 0,
+                ReviewList::Mine => 1,
+                ReviewList::Projects(_) => 2,
+                ReviewList::Member => 3,
+            };
+            (rank, host.clone())
+        });
         asked
     }
-    fn fail(&self, host: &str, problem: Problem) {
+    fn fail(&self, host: &str, problem: SourceError) {
         self.lists
             .lock()
             .unwrap()
-            .insert((host.into(), List::ForReview), Err(problem));
+            .insert((host.into(), ReviewList::ForReview), Err(problem));
     }
 }
 
-impl Services for Platforms {
-    fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem> {
+impl ReviewSource for FakeSource {
+    fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, SourceError> {
         self.hosts
             .lock()
             .unwrap()
             .get(&kind)
             .cloned()
-            .unwrap_or(Err(Problem::NotInstalled))
+            .unwrap_or(Err(SourceError::NotInstalled))
     }
-    fn list(
-        &self,
-        list: List,
-        _: ForgeKind,
-        host: &str,
-        projects: &[String],
-    ) -> Result<Answer, Problem> {
-        self.asked
-            .lock()
-            .unwrap()
-            .push((list, host.into(), projects.to_vec()));
+    fn list(&self, _: ForgeKind, host: &str, list: &ReviewList) -> Result<ListResult, SourceError> {
+        self.asked.lock().unwrap().push((list.clone(), host.into()));
+        let list = match list {
+            ReviewList::Projects(_) => ReviewList::Projects(vec![]),
+            list => list.clone(),
+        };
         self.lists
             .lock()
             .unwrap()
             .get(&(host.into(), list))
             .cloned()
-            .unwrap_or(Ok(Answer::default()))
+            .unwrap_or(Ok(ListResult::default()))
     }
     fn renamed(&self, kind: ForgeKind, _: &str, projects: &[String]) -> Vec<Renamed> {
         let renamed = self.renamed.lock().unwrap();
@@ -129,13 +135,20 @@ impl Services for Platforms {
     }
 }
 
-fn review(host: &str, project: &str, number: u64, title: &str, author: &str, days: i64) -> Listed {
+fn review(
+    host: &str,
+    project: &str,
+    number: u64,
+    title: &str,
+    author: &str,
+    days: i64,
+) -> ReviewSummary {
     let kind = if host == GITHUB {
         ForgeKind::GitHub
     } else {
         ForgeKind::GitLab
     };
-    Listed {
+    ReviewSummary {
         target: Target {
             kind,
             host: host.into(),
@@ -159,21 +172,21 @@ struct Picker {
 }
 
 impl Picker {
-    fn open(platforms: &Platforms) -> Self {
+    fn open(source: &FakeSource) -> Self {
         let data = Arc::new(tempfile::tempdir().unwrap());
         let dir = data.path().to_path_buf();
-        Self::open_in(platforms, &dir, data)
+        Self::open_in(source, &dir, data)
     }
 
     /// Run `bs` in `cwd`, with the app's data from another run.
-    fn open_in(platforms: &Platforms, cwd: &Path, data: Arc<TempDir>) -> Self {
-        let mut picker = Self::launch(platforms, cwd, data);
+    fn open_in(source: &FakeSource, cwd: &Path, data: Arc<TempDir>) -> Self {
+        let mut picker = Self::launch(source, cwd, data);
         picker.settle();
         picker
     }
 
     /// Like `open_in`, before anything has answered.
-    fn launch(platforms: &Platforms, cwd: &Path, data: Arc<TempDir>) -> Self {
+    fn launch(source: &FakeSource, cwd: &Path, data: Arc<TempDir>) -> Self {
         let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: as in the harness, one test runs at a time and all its tasks on this thread.
         unsafe {
@@ -186,11 +199,7 @@ impl Picker {
             bikeshedder::ui::init(cx);
         });
         let opened = Rc::new(RefCell::new(vec![]));
-        let (services, cwd, log) = (
-            Arc::new(platforms.clone()),
-            cwd.to_path_buf(),
-            opened.clone(),
-        );
+        let (services, cwd, log) = (Arc::new(source.clone()), cwd.to_path_buf(), opened.clone());
         let window = cx
             .clone()
             .add_window(|window, cx: &mut gpui::Context<Root>| {
@@ -270,7 +279,7 @@ impl Picker {
     fn has(&mut self, selector: &'static str) -> bool {
         self.cx.debug_bounds(selector).is_some()
     }
-    /// Answer the dialog that asks for a folder.
+    /// ListResult the dialog that asks for a folder.
     fn choose(&mut self, folder: &Path) {
         assert!(self.cx.did_prompt_for_paths());
         let folder = folder.to_path_buf();
@@ -312,8 +321,8 @@ impl Drop for Picker {
 }
 
 /// Three reviews on two services.
-fn busy() -> Platforms {
-    let p = Platforms::both();
+fn busy() -> FakeSource {
+    let p = FakeSource::both();
     p.answer(
         GITHUB,
         &[
@@ -469,10 +478,10 @@ fn a_review_that_was_opened_while_its_clone_was_made_gets_the_focus() {
     let origin = TestRepo::new();
     origin.write("a.txt", "a\n").commit("base");
     let clone = clone_of("git@github.com:acme/app.git");
-    let platforms = busy();
-    *platforms.origin.lock().unwrap() = origin.path().to_path_buf();
+    let source = busy();
+    *source.origin.lock().unwrap() = origin.path().to_path_buf();
     for choose in [false, true] {
-        let mut picker = Picker::open(&platforms);
+        let mut picker = Picker::open(&source);
         picker.keys("enter");
         assert!(picker.has("clone"));
         let focused = window_of("github.com/acme/app!128");
@@ -492,10 +501,8 @@ fn a_review_that_was_opened_while_its_clone_was_made_gets_the_focus() {
 
 #[test]
 fn a_clone_from_before_its_project_was_renamed_is_used() {
-    let platforms = busy_lists();
-    let new = review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20);
-    platforms.answer_list(List::Here, GITHUB, &[new]);
-    *platforms.renamed.lock().unwrap() = vec![Renamed {
+    let source = busy_lists();
+    *source.renamed.lock().unwrap() = vec![Renamed {
         old: "initech/app".into(),
         new: "acme/app".into(),
     }];
@@ -503,8 +510,14 @@ fn a_clone_from_before_its_project_was_renamed_is_used() {
     let path = canonicalize(repo.path()).unwrap();
     let data = || Arc::new(tempfile::tempdir().unwrap());
 
-    let mut picker = Picker::open_in(&platforms, repo.path(), data());
-    assert_eq!(picker.notes(), ["initech/app#99 Someone's change"]);
+    let mut picker = Picker::open_in(&source, repo.path(), data());
+    assert_eq!(
+        picker.notes(),
+        [
+            "initech/app#140 My change",
+            "initech/app#99 Someone's change"
+        ]
+    );
     picker.keys("secondary-4");
     assert_eq!(
         picker.lines(),
@@ -522,7 +535,7 @@ fn a_clone_from_before_its_project_was_renamed_is_used() {
     drop(picker);
 
     // One the app doesn't know of until the user chooses it.
-    let mut picker = Picker::open(&platforms);
+    let mut picker = Picker::open(&source);
     picker.keys("enter");
     picker.click("clone-choose");
     picker.choose(repo.path());
@@ -533,7 +546,7 @@ fn a_clone_from_before_its_project_was_renamed_is_used() {
 #[test]
 fn changes_saved_at_the_same_time_are_all_kept() {
     // For its data folder.
-    let _picker = Picker::open(&Platforms::both());
+    let _picker = Picker::open(&FakeSource::both());
     std::thread::scope(|sc| {
         for thread in 0..8 {
             sc.spawn(move || {
@@ -550,11 +563,11 @@ fn changes_saved_at_the_same_time_are_all_kept() {
 
 #[test]
 fn services_stay_when_their_program_does_not_answer() {
-    let platforms = busy();
+    let source = busy();
     let data = Arc::new(tempfile::tempdir().unwrap());
-    drop(Picker::open_in(&platforms, data.path(), data.clone()));
-    platforms.unusable(ForgeKind::GitLab, Problem::Unreachable);
-    let picker = Picker::open_in(&platforms, data.path(), data.clone());
+    drop(Picker::open_in(&source, data.path(), data.clone()));
+    source.unusable(ForgeKind::GitLab, SourceError::Unreachable);
+    let picker = Picker::open_in(&source, data.path(), data.clone());
     assert_eq!(picker.lines().len(), 3);
     assert!(picker.problems().is_empty());
     assert_eq!(Store::load().services.len(), 2);
@@ -564,9 +577,9 @@ fn services_stay_when_their_program_does_not_answer() {
 fn without_a_clone_it_asks_before_making_one() {
     let origin = TestRepo::new();
     origin.write("a.txt", "a\n").commit("base");
-    let platforms = busy();
-    *platforms.origin.lock().unwrap() = origin.path().to_path_buf();
-    let mut picker = Picker::open(&platforms);
+    let source = busy();
+    *source.origin.lock().unwrap() = origin.path().to_path_buf();
+    let mut picker = Picker::open(&source);
 
     picker.keys("enter");
     assert!(picker.opened().is_empty());
@@ -592,9 +605,9 @@ fn without_a_clone_it_asks_before_making_one() {
 fn escape_stops_a_clone_and_goes_back_to_the_list() {
     let origin = TestRepo::new();
     origin.write("a.txt", "a\n").commit("base");
-    let platforms = busy();
-    *platforms.origin.lock().unwrap() = origin.path().to_path_buf();
-    let mut picker = Picker::open(&platforms);
+    let source = busy();
+    *source.origin.lock().unwrap() = origin.path().to_path_buf();
+    let mut picker = Picker::open(&source);
     picker.keys("enter");
     // Without letting the clone run yet.
     picker.press("enter");
@@ -633,11 +646,11 @@ fn escape_clears_the_filter_before_it_closes_the_window() {
 
 #[test]
 fn rows_say_the_host_only_if_several_of_a_kind_are_listed() {
-    let platforms = busy();
-    platforms.signed_in(ForgeKind::GitLab, &[GITLAB, "git.example.org"]);
+    let source = busy();
+    source.signed_in(ForgeKind::GitLab, &[GITLAB, "git.example.org"]);
     let same = review("git.example.org", "pay/core", 42, "Pay out again", "bob", 4);
-    platforms.answer("git.example.org", &[same]);
-    let mut picker = Picker::open(&platforms);
+    source.answer("git.example.org", &[same]);
+    let mut picker = Picker::open(&source);
     assert_eq!(
         picker.lines(),
         [
@@ -653,9 +666,9 @@ fn rows_say_the_host_only_if_several_of_a_kind_are_listed() {
 
 #[test]
 fn a_failed_clone_says_why() {
-    let platforms = busy();
-    *platforms.origin.lock().unwrap() = "/nonexistent/repo".into();
-    let mut picker = Picker::open(&platforms);
+    let source = busy();
+    *source.origin.lock().unwrap() = "/nonexistent/repo".into();
+    let mut picker = Picker::open(&source);
     picker.keys("enter");
     picker.keys("enter");
     assert!(picker.opened().is_empty());
@@ -678,7 +691,7 @@ fn escape_and_close_tab_close_the_window() {
 
 #[test]
 fn says_when_nothing_is_waiting() {
-    let picker = Picker::open(&Platforms::both());
+    let picker = Picker::open(&FakeSource::both());
     assert_eq!(
         picker.placeholder(),
         (
@@ -691,15 +704,15 @@ fn says_when_nothing_is_waiting() {
 
 #[test]
 fn one_service_failing_leaves_the_others() {
-    let platforms = busy();
-    platforms.signed_in(
+    let source = busy();
+    source.signed_in(
         ForgeKind::GitLab,
         &[GITLAB, "git.example.org", "gitlab.com"],
     );
-    platforms.fail("git.example.org", Problem::Unreachable);
-    platforms.fail("gitlab.com", Problem::SignedOut);
-    platforms.fail(GITHUB, Problem::Other("HTTP 502".into()));
-    let mut picker = Picker::open(&platforms);
+    source.fail("git.example.org", SourceError::Unreachable);
+    source.fail("gitlab.com", SourceError::SignedOut);
+    source.fail(GITHUB, SourceError::Other("HTTP 502".into()));
+    let mut picker = Picker::open(&source);
     assert_eq!(
         picker.lines(),
         ["pay/core!42 Pay out in euros (gitlab.example.com) (draft)"]
@@ -714,11 +727,11 @@ fn one_service_failing_leaves_the_others() {
     );
 
     // Looking again finds what works by now.
-    platforms.answer(
+    source.answer(
         GITHUB,
         &[review(GITHUB, "acme/app", 128, "Show moved code", "ada", 1)],
     );
-    platforms.signed_in(ForgeKind::GitLab, &[GITLAB]);
+    source.signed_in(ForgeKind::GitLab, &[GITLAB]);
     picker.click("reviews-refresh");
     assert_eq!(picker.lines().len(), 2);
     assert!(picker.problems().is_empty());
@@ -726,9 +739,9 @@ fn one_service_failing_leaves_the_others() {
 
 #[test]
 fn a_service_that_fails_later_keeps_what_it_listed() {
-    let platforms = busy();
-    let mut picker = Picker::open(&platforms);
-    platforms.fail(GITHUB, Problem::Unreachable);
+    let source = busy();
+    let mut picker = Picker::open(&source);
+    source.fail(GITHUB, SourceError::Unreachable);
     picker.keys("secondary-r");
     assert_eq!(picker.lines().len(), 3);
     assert_eq!(picker.problems(), ["Can’t reach github.com."]);
@@ -736,11 +749,11 @@ fn a_service_that_fails_later_keeps_what_it_listed() {
 
 #[test]
 fn the_selection_stays_while_others_arrive() {
-    let platforms = busy();
-    let mut picker = Picker::open(&platforms);
+    let source = busy();
+    let mut picker = Picker::open(&source);
     picker.keys("down");
     assert_eq!(picker.selected(), "gitlab.example.com/pay/core!42");
-    platforms.answer(
+    source.answer(
         GITHUB,
         &[
             review(GITHUB, "acme/app", 130, "Newer", "ada", 0),
@@ -754,25 +767,21 @@ fn the_selection_stays_while_others_arrive() {
 
 #[test]
 fn a_missing_cli_matters_only_without_the_other() {
-    let platforms = Platforms::both();
-    platforms.unusable(ForgeKind::GitLab, Problem::NotInstalled);
+    let source = FakeSource::both();
+    source.unusable(ForgeKind::GitLab, SourceError::NotInstalled);
     assert!(
-        Picker::open(&platforms).problems().is_empty(),
+        Picker::open(&source).problems().is_empty(),
         "GitHub is all they use"
     );
 
     let glab = "For GitLab merge requests, install glab and sign in with `glab auth login`.";
     let repo = clone_of("git@gitlab.example.com:pay/core.git");
-    let picker = Picker::open_in(
-        &platforms,
-        repo.path(),
-        Arc::new(tempfile::tempdir().unwrap()),
-    );
+    let picker = Picker::open_in(&source, repo.path(), Arc::new(tempfile::tempdir().unwrap()));
     assert_eq!(picker.problems(), [glab], "this clone is from GitLab");
     drop(picker);
 
-    platforms.signed_in(ForgeKind::GitHub, &[]);
-    let picker = Picker::open(&platforms);
+    source.signed_in(ForgeKind::GitHub, &[]);
+    let picker = Picker::open(&source);
     assert_eq!(picker.placeholder().0, "Couldn’t look for reviews");
     assert_eq!(
         picker.problems(),
@@ -785,17 +794,17 @@ fn a_missing_cli_matters_only_without_the_other() {
 
 #[test]
 fn says_when_a_list_is_incomplete() {
-    let platforms = Platforms::both();
+    let source = FakeSource::both();
     let reviews = vec![review(GITHUB, "acme/app", 1, "One", "ada", 1)];
-    platforms.lists.lock().unwrap().insert(
-        (GITHUB.into(), List::ForReview),
-        Ok(Answer {
+    source.lists.lock().unwrap().insert(
+        (GITHUB.into(), ReviewList::ForReview),
+        Ok(ListResult {
             reviews,
-            more: true,
+            more_than: Some(Limit::Newest(100)),
             partial: Some("SAML enforcement".into()),
         }),
     );
-    let picker = Picker::open(&platforms);
+    let picker = Picker::open(&source);
     assert_eq!(
         picker.problems(),
         ["github.com left some out: SAML enforcement"]
@@ -808,14 +817,18 @@ fn says_when_a_list_is_incomplete() {
 }
 
 /// `busy`, with one review of the user's own, two in acme/app and one in acme/infra.
-fn busy_lists() -> Platforms {
+fn busy_lists() -> FakeSource {
     let p = busy();
     let mine = review(GITHUB, "acme/app", 140, "My change", "me", 2);
     let other = review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20);
-    p.answer_list(List::Mine, GITHUB, std::slice::from_ref(&mine));
-    p.answer_list(List::Projects, GITHUB, &[mine.clone(), other.clone()]);
+    p.answer_list(ReviewList::Mine, GITHUB, std::slice::from_ref(&mine));
     p.answer_list(
-        List::Member,
+        ReviewList::Projects(vec![]),
+        GITHUB,
+        &[mine.clone(), other.clone()],
+    );
+    p.answer_list(
+        ReviewList::Member,
         GITHUB,
         &[
             review(GITHUB, "acme/infra", 5, "Bump images", "bot", 4),
@@ -835,23 +848,23 @@ fn data_with(project: &str, path: &Path) -> Arc<TempDir> {
 }
 
 /// The app with the clone of acme/app among the user's projects.
-fn with_project(platforms: &Platforms) -> (TestRepo, Picker) {
+fn with_project(source: &FakeSource) -> (TestRepo, Picker) {
     let repo = clone_of("git@github.com:acme/app.git");
     let data = data_with("github.com/acme/app", repo.path());
     let dir = data.path().to_path_buf();
-    let picker = Picker::open_in(platforms, &dir, data);
+    let picker = Picker::open_in(source, &dir, data);
     (repo, picker)
 }
 
 #[test]
 fn switches_to_the_users_own_and_all() {
-    let platforms = busy_lists();
-    let (_repo, mut picker) = with_project(&platforms);
+    let source = busy_lists();
+    let (_repo, mut picker) = with_project(&source);
     assert!(
-        platforms
+        source
             .take_asked()
             .iter()
-            .all(|(list, ..)| *list == List::ForReview),
+            .all(|(list, ..)| *list == ReviewList::ForReview),
         "the others only once they show"
     );
 
@@ -868,14 +881,14 @@ fn switches_to_the_users_own_and_all() {
         ]
     );
     // Mine from both, then of All the projects from GitHub, where there are any, and the rest from both.
-    assert_eq!(platforms.take_asked().len(), 5);
+    assert_eq!(source.take_asked().len(), 5);
 
     picker.click("list-for-review");
     assert_eq!(picker.lines().len(), 3);
     picker.click("list-mine");
     assert_eq!(picker.lines().len(), 1);
     assert!(
-        platforms.take_asked().is_empty(),
+        source.take_asked().is_empty(),
         "lists already there aren't asked for again"
     );
 }
@@ -898,17 +911,17 @@ fn shortcuts_switch_and_keep_the_filter() {
 
 #[test]
 fn refreshing_brings_the_other_lists_up_to_date_once_they_show() {
-    let platforms = busy_lists();
-    let mut picker = Picker::open(&platforms);
+    let source = busy_lists();
+    let mut picker = Picker::open(&source);
     picker.keys("secondary-2 secondary-1");
-    platforms.take_asked();
-    platforms.answer_list(List::Mine, GITHUB, &[]);
+    source.take_asked();
+    source.answer_list(ReviewList::Mine, GITHUB, &[]);
     picker.keys("secondary-r");
     assert!(
-        platforms
+        source
             .take_asked()
             .iter()
-            .all(|(list, ..)| *list == List::ForReview)
+            .all(|(list, ..)| *list == ReviewList::ForReview)
     );
     picker.keys("secondary-2");
     assert_eq!(
@@ -923,28 +936,27 @@ fn refreshing_brings_the_other_lists_up_to_date_once_they_show() {
 #[test]
 fn all_includes_the_project_of_this_clone() {
     let repo = clone_of("git@github.com:rust-lang/rust.git");
-    let platforms = busy_lists();
-    let mut picker = Picker::open_in(
-        &platforms,
-        repo.path(),
-        Arc::new(tempfile::tempdir().unwrap()),
-    );
-    platforms.take_asked();
+    let source = busy_lists();
+    let mut picker = Picker::open_in(&source, repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    source.take_asked();
     picker.keys("secondary-4");
     assert_eq!(
-        platforms.take_asked(),
+        source.take_asked(),
         [
-            (List::Projects, GITHUB.into(), vec!["rust-lang/rust".into()]),
-            (List::Member, GITHUB.into(), vec![]),
-            (List::Member, GITLAB.into(), vec![])
+            (
+                ReviewList::Projects(vec!["rust-lang/rust".into()]),
+                GITHUB.into()
+            ),
+            (ReviewList::Member, GITHUB.into()),
+            (ReviewList::Member, GITLAB.into())
         ]
     );
 }
 
 #[test]
 fn the_repository_tab_is_there_only_inside_a_clone() {
-    let platforms = busy_lists();
-    let mut picker = Picker::open(&platforms);
+    let source = busy();
+    let mut picker = Picker::open(&source);
     assert!(!picker.has("list-here"));
     picker.keys("secondary-4");
     assert_eq!(picker.lines().len(), 3, "there is no fourth list");
@@ -954,7 +966,7 @@ fn the_repository_tab_is_there_only_inside_a_clone() {
     let open = |url| {
         let repo = clone_of(url);
         let data = Arc::new(tempfile::tempdir().unwrap());
-        (Picker::open_in(&platforms, repo.path(), data), repo)
+        (Picker::open_in(&source, repo.path(), data), repo)
     };
     let (mut picker, _repo) = open("git@github.com:acme/app.git");
     assert!(picker.has("list-here"));
@@ -975,9 +987,9 @@ fn inside_a_clone_it_starts_with_the_reviews_of_its_project() {
     // A clone of a fork, whose reviews are in the project it was forked from.
     let repo = clone_of("git@github.com:me/app.git");
     repo.git(&["remote", "add", "upstream", "https://github.com/acme/app"]);
-    let platforms = busy_lists();
-    platforms.answer_list(
-        List::Here,
+    let source = busy_lists();
+    source.answer_list(
+        ReviewList::Projects(vec![]),
         GITHUB,
         &[
             review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20),
@@ -985,13 +997,12 @@ fn inside_a_clone_it_starts_with_the_reviews_of_its_project() {
         ],
     );
     let data = Arc::new(tempfile::tempdir().unwrap());
-    let mut picker = Picker::open_in(&platforms, repo.path(), data.clone());
+    let mut picker = Picker::open_in(&source, repo.path(), data.clone());
     let asked = [(
-        List::Here,
+        ReviewList::Projects(vec!["acme/app".into(), "me/app".into()]),
         GITHUB.to_string(),
-        vec!["acme/app".to_string(), "me/app".into()],
     )];
-    assert_eq!(platforms.take_asked(), asked, "and nothing else");
+    assert_eq!(source.take_asked(), asked, "and nothing else");
     assert_eq!(
         picker.notes(),
         ["acme/app#140 My change", "acme/app#99 Someone's change"],
@@ -999,7 +1010,7 @@ fn inside_a_clone_it_starts_with_the_reviews_of_its_project() {
     );
     picker.keys("secondary-2");
     assert_eq!(picker.lines().len(), 3, "for review comes second");
-    platforms.take_asked();
+    source.take_asked();
     picker.keys("secondary-r");
     assert_eq!(picker.lines().len(), 3, "refreshing stays on the list");
     picker.keys("secondary-1");
@@ -1009,24 +1020,24 @@ fn inside_a_clone_it_starts_with_the_reviews_of_its_project() {
     drop(picker);
 
     // The next time, with the services known from the start.
-    platforms.take_asked();
-    let picker = Picker::open_in(&platforms, repo.path(), data);
-    assert_eq!(platforms.take_asked(), asked);
+    source.take_asked();
+    let picker = Picker::open_in(&source, repo.path(), data);
+    assert_eq!(source.take_asked(), asked);
     assert_eq!(picker.lines().len(), 2);
 }
 
 #[test]
 fn all_puts_what_is_cloned_first() {
-    let platforms = busy_lists();
-    let (_repo, mut picker) = with_project(&platforms);
-    platforms.take_asked();
+    let source = busy_lists();
+    let (_repo, mut picker) = with_project(&source);
+    source.take_asked();
     picker.click("list-all");
     assert_eq!(
-        platforms.take_asked(),
+        source.take_asked(),
         [
-            (List::Projects, GITHUB.into(), vec!["acme/app".into()]),
-            (List::Member, GITHUB.into(), vec![]),
-            (List::Member, GITLAB.into(), vec![])
+            (ReviewList::Projects(vec!["acme/app".into()]), GITHUB.into()),
+            (ReviewList::Member, GITHUB.into()),
+            (ReviewList::Member, GITLAB.into())
         ]
     );
     let closed = [
@@ -1133,8 +1144,8 @@ fn without_projects_all_still_lists_everything() {
 #[test]
 fn folders_are_watched() {
     let work = work();
-    let platforms = busy_lists();
-    let mut picker = Picker::open(&platforms);
+    let source = busy_lists();
+    let mut picker = Picker::open(&source);
     picker.click("list-all");
     picker.click("reviews-add");
     picker.choose(work.path());
@@ -1145,7 +1156,7 @@ fn folders_are_watched() {
     clone_at(&work.path().join("infra"), "git@github.com:acme/infra.git");
     std::fs::remove_dir_all(work.path().join("app")).unwrap();
     let cwd = data.path().to_path_buf();
-    let mut picker = Picker::open_in(&platforms, &cwd, data);
+    let mut picker = Picker::open_in(&source, &cwd, data);
     assert_eq!(
         picker.projects(),
         ["github.com/acme/infra"],
@@ -1167,8 +1178,8 @@ fn folders_are_watched() {
 
 #[test]
 fn a_removed_project_leaves_all_until_it_is_reviewed() {
-    let platforms = busy_lists();
-    let (repo, mut picker) = with_project(&platforms);
+    let source = busy_lists();
+    let (repo, mut picker) = with_project(&source);
     picker.click("list-all");
     picker.click("reviews-projects");
     picker.click("project-remove:github.com/acme/app");
@@ -1205,14 +1216,14 @@ fn with_worktrees(repo: &TestRepo, data: &Path, numbers: &[u64]) -> Vec<PathBuf>
 
 #[test]
 fn cleaning_up_removes_the_worktrees_of_finished_reviews() {
-    let platforms = busy();
-    platforms.states.lock().unwrap().extend([
+    let source = busy();
+    source.states.lock().unwrap().extend([
         (1, Ok("merged")),
         (2, Ok("opened")),
         (3, Ok("closed")),
         (4, Err("offline")),
     ]);
-    let (repo, mut picker) = with_project(&platforms);
+    let (repo, mut picker) = with_project(&source);
     let dirs = with_worktrees(&repo, picker.data.path(), &[1, 2, 3, 4]);
     // The third one's window is open.
     let address = instance::address("github.com/acme/app!3");
@@ -1250,9 +1261,9 @@ fn cleaning_up_removes_the_worktrees_of_finished_reviews() {
 
 #[test]
 fn cleaning_up_keeps_a_review_that_is_open_under_another_spelling() {
-    let platforms = busy();
-    platforms.states.lock().unwrap().insert(1, Ok("merged"));
-    let (repo, mut picker) = with_project(&platforms);
+    let source = busy();
+    source.states.lock().unwrap().insert(1, Ok("merged"));
+    let (repo, mut picker) = with_project(&source);
     let dirs = with_worktrees(&repo, picker.data.path(), &[1]);
     // Opened from the list, which has the name as GitHub spells it.
     let mut opened = review(GITHUB, "Acme/App", 1, "One", "ada", 1);

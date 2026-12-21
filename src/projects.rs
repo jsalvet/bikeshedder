@@ -119,13 +119,13 @@ fn refresh(s: &mut Store, found: &[Scanned]) {
         clones, removed, ..
     } = &*s;
     let gone: Vec<String> = s
-        .found
+        .from_folders
         .iter()
         .filter(|key| !clones.contains_key(*key) && !removed.contains_key(*key))
         .cloned()
         .collect();
     for key in gone {
-        s.found.remove(&key);
+        s.from_folders.remove(&key);
     }
 }
 
@@ -141,7 +141,7 @@ fn add_new(s: &mut Store, found: Vec<(String, PathBuf)>) -> usize {
         if known.as_ref().is_none_or(|key| !s.clones[key].exists()) {
             added += known.is_none() as usize;
             let key = known.unwrap_or(key);
-            s.found.insert(key.clone());
+            s.from_folders.insert(key.clone());
             s.clones.insert(key, clone);
         }
     }
@@ -173,10 +173,10 @@ pub fn restore(key: &str, cx: &mut App) {
     Store::update(|s| {
         if let Some(clone) = s.removed.get(key).cloned() {
             // As it was: a folder's still goes with the folder.
-            let found = s.found.contains(key);
+            let found = s.from_folders.contains(key);
             s.add_clone(key.into(), clone);
             if found {
-                s.found.insert(key.into());
+                s.from_folders.insert(key.into());
             }
         }
     });
@@ -192,7 +192,7 @@ pub fn remove_folder(folder: &Path, cx: &mut App) {
 
 fn forget_folder(s: &mut Store, folder: &Path) {
     s.folders.retain(|f| f != folder);
-    let (others, found) = (s.folders.clone(), std::mem::take(&mut s.found));
+    let (others, found) = (s.folders.clone(), std::mem::take(&mut s.from_folders));
     let keep = |key: &String, clone: &PathBuf| {
         !found.contains(key)
             || !clone.starts_with(folder)
@@ -200,7 +200,7 @@ fn forget_folder(s: &mut Store, folder: &Path) {
     };
     s.clones.retain(|key, clone| keep(key, clone));
     s.removed.retain(|key, clone| keep(key, clone));
-    s.found = found
+    s.from_folders = found
         .into_iter()
         .filter(|key| s.clones.contains_key(key) || s.removed.contains_key(key))
         .collect();
@@ -475,6 +475,6 @@ mod tests {
             .map(|clone| s.removed.insert("h/off".into(), clone));
         forget_folder(&mut s, &work);
         assert_eq!(s.clones.keys().collect::<Vec<_>>(), ["h/reviewed"]);
-        assert!(s.removed.is_empty() && s.found.is_empty() && s.folders.is_empty());
+        assert!(s.removed.is_empty() && s.from_folders.is_empty() && s.folders.is_empty());
     }
 }

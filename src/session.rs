@@ -113,8 +113,9 @@ pub struct Repo {
     pub worktree: PathBuf,
 }
 
-/// The local clone to work from, if there is one.
-pub fn find_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
+/// The local clone to work from, if there is one. Its project joins the user's list, also if it was
+/// taken off.
+pub fn use_known_clone(target: &Target, cwd: &Path) -> Option<PathBuf> {
     if let Some(root) = git::repo_root(cwd).and_then(|r| git::common_repo_root(&r).or(Some(r)))
         && git::remote_for(&root, &target.host, &target.project).is_some()
     {
@@ -175,7 +176,7 @@ pub fn clone_project(target: &Target, forge: &dyn Forge, stop: &AtomicBool) -> R
 
 /// Find the local clone to work from, asking on the terminal before cloning.
 pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<PathBuf> {
-    if let Some(clone) = find_clone(target, cwd) {
+    if let Some(clone) = use_known_clone(target, cwd) {
         return Ok(clone);
     }
     eprint!(
