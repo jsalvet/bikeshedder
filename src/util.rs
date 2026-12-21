@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, bail};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Run a command and return its stdout as a String. Fails with stderr on non-zero exit.
 pub fn run<I, S>(program: &str, args: I, cwd: Option<&Path>) -> Result<String>
@@ -55,10 +56,23 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_output_within(FORGE_TIMEOUT, program, args)
+}
+
+/// Like `run_output`, killed after `limit`.
+pub fn run_output_within<I, S>(
+    limit: std::time::Duration,
+    program: &str,
+    args: I,
+) -> Result<std::process::Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let mut cmd = Command::new(program);
     cmd.args(args);
     quiet(&mut cmd);
-    spawn_and_wait(program, &mut cmd, None, Some(FORGE_TIMEOUT))
+    spawn_and_wait(program, &mut cmd, None, Some(limit), None)
 }
 
 /// Run a command, optionally feeding `stdin`, returning raw stdout.
@@ -109,7 +123,7 @@ where
         cmd.current_dir(cwd);
     }
     quiet(&mut cmd);
-    let output = spawn_and_wait(program, &mut cmd, stdin, limit)?;
+    let output = spawn_and_wait(program, &mut cmd, stdin, limit, None)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let shown: Vec<String> = args
@@ -137,7 +151,24 @@ where
     let mut cmd = Command::new(program);
     cmd.args(args);
     quiet(&mut cmd);
-    spawn_and_wait(program, &mut cmd, None, None)
+    spawn_and_wait(program, &mut cmd, None, None, None)
+}
+
+/// Like `run`, but killed as soon as `stop` is set, which is an error as well.
+pub fn run_until<I, S>(stop: &AtomicBool, program: &str, args: I) -> Result<()>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    quiet(&mut cmd);
+    let output = spawn_and_wait(program, &mut cmd, None, None, Some(stop))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("`{program}` failed ({}): {}", output.status, stderr.trim());
+    }
+    Ok(())
 }
 
 /// Never let a CLI open an interactive prompt or pager; capture its output.
@@ -152,12 +183,14 @@ fn quiet(cmd: &mut Command) {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 }
 
-/// Spawn `cmd` and collect its output; with a `limit`, kill it once that has passed.
+/// Spawn `cmd` and collect its output; with a `limit`, kill it once that has passed, and with a
+/// `stop`, once that is set.
 fn spawn_and_wait(
     program: &str,
     cmd: &mut Command,
     stdin: Option<&[u8]>,
     limit: Option<std::time::Duration>,
+    stop: Option<&AtomicBool>,
 ) -> Result<std::process::Output> {
     cmd.stdin(if stdin.is_some() {
         Stdio::piped()
@@ -176,9 +209,9 @@ fn spawn_and_wait(
             let _ = pipe.write_all(&input);
         });
     }
-    let Some(limit) = limit else {
+    if limit.is_none() && stop.is_none() {
         return Ok(child.wait_with_output()?);
-    };
+    }
     // Read both pipes on threads, as `wait_with_output` does, while this one keeps the time.
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
@@ -191,12 +224,17 @@ fn spawn_and_wait(
     };
     let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let deadline = std::time::Instant::now() + limit;
+    let started = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if std::time::Instant::now() >= deadline {
+        if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("`{program}` was stopped");
+        }
+        if let Some(limit) = limit.filter(|limit| started.elapsed() >= *limit) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(TimedOut {
@@ -307,8 +345,14 @@ mod limit_tests {
         let mut cmd = Command::new("sleep");
         cmd.arg("10");
         quiet(&mut cmd);
-        let err =
-            spawn_and_wait("sleep", &mut cmd, None, Some(Duration::from_millis(200))).unwrap_err();
+        let err = spawn_and_wait(
+            "sleep",
+            &mut cmd,
+            None,
+            Some(Duration::from_millis(200)),
+            None,
+        )
+        .unwrap_err();
         assert!(err.downcast_ref::<TimedOut>().is_some(), "{err:#}");
         assert!(start.elapsed() < Duration::from_secs(5));
     }
@@ -318,7 +362,8 @@ mod limit_tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo out; echo err >&2"]);
         quiet(&mut cmd);
-        let out = spawn_and_wait("sh", &mut cmd, None, Some(Duration::from_secs(10))).unwrap();
+        let out =
+            spawn_and_wait("sh", &mut cmd, None, Some(Duration::from_secs(10)), None).unwrap();
         assert!(out.status.success());
         assert_eq!(out.stdout, b"out\n");
         assert_eq!(out.stderr, b"err\n");

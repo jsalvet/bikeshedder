@@ -12,7 +12,7 @@ use super::window_controls::{
 use super::*;
 use crate::cli::{self, ForgeKind, Target, same_host};
 use crate::forge::Forge;
-use crate::forge::listing::{Answer, List, Listed, Problem, Services, program};
+use crate::forge::listing::{Answer, List, Listed, Problem, Renamed, Services, program};
 use crate::projects::{self, Projects};
 use crate::store::Store;
 use crate::{config, git, instance, session, util};
@@ -21,14 +21,19 @@ use gpui::*;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_component::spinner::Spinner;
+use gpui_component::{
+    Disableable as _, Sizable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list,
+};
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 const KINDS: [ForgeKind; 2] = [ForgeKind::GitHub, ForgeKind::GitLab];
 
@@ -97,6 +102,18 @@ struct Service {
     kind: ForgeKind,
     host: String,
     lists: [Reviews; List::COUNT],
+    names: Names,
+}
+
+/// What one service calls the user's projects by now.
+#[derive(Default)]
+struct Names {
+    /// Those it was asked for.
+    of: Vec<String>,
+    /// Those with another name. Their reviews go by the one that the clone has: that is what its
+    /// remote, and `bs` with a number, go by.
+    renamed: Vec<Renamed>,
+    asking: Option<Task<()>>,
 }
 
 /// One service's share of a list.
@@ -113,9 +130,26 @@ struct Reviews {
 /// What became of the review the user chose.
 enum Chosen {
     Opening(SharedString),
+    /// Its project is being cloned, which can take minutes.
+    Cloning(Target, #[allow(dead_code)] StopClone),
     /// There is no local clone that the app knows of: whether to make one. With what was wrong
     /// with the one the user chose instead.
     AskToClone(Target, Arc<dyn Forge>, Option<SharedString>),
+}
+
+/// Stops a clone under way when dropped: the user went back to the list or closed the window. Waits
+/// a moment for it, so that it can still clean up if the app quits now.
+struct StopClone {
+    stop: Arc<AtomicBool>,
+    /// Closes once the clone is over.
+    over: mpsc::Receiver<()>,
+}
+
+impl Drop for StopClone {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.over.recv_timeout(Duration::from_millis(300));
+    }
 }
 
 /// Shows a review in a window of its own, and then closes this one.
@@ -200,6 +234,10 @@ impl ReviewPicker {
             }),
             window.observe_window_appearance(sync_theme),
             cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
+            cx.on_app_quit(|p, _| {
+                p.chosen = None;
+                async {}
+            }),
         ];
         let dir = cwd.clone();
         let here = cx.spawn(async move |this, cx| {
@@ -296,6 +334,14 @@ impl ReviewPicker {
         self.unusable.retain(|(k, _)| *k != kind);
         let hosts = match hosts {
             Ok(hosts) => hosts,
+            // That says nothing about those known from the last time.
+            Err(Problem::Unreachable) => {
+                self.unusable.push((kind, Problem::Unreachable));
+                self.check_here();
+                self.ask_rest(cx);
+                self.update_rows(cx);
+                return;
+            }
             Err(problem) => {
                 self.unusable.push((kind, problem));
                 vec![]
@@ -357,12 +403,14 @@ impl ReviewPicker {
                     kind,
                     host: host.clone(),
                     lists: Default::default(),
+                    names: Default::default(),
                 });
                 self.services.len() - 1
             });
         if self.locating {
             return;
         }
+        self.ask_names(ix, cx);
         for &list in self.tab.lists() {
             if self.services[ix].lists[list as usize].asked {
                 continue;
@@ -412,9 +460,78 @@ impl ReviewPicker {
                         Ok(answer) => (reviews.answer, reviews.problem) = (answer, None),
                         Err(problem) => reviews.problem = Some(problem),
                     }
+                    p.use_clones_names();
                     p.update_rows(cx);
                 });
             }));
+        }
+    }
+
+    /// Ask a service which of the user's projects have another name than their clones say.
+    fn ask_names(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let (kind, host) = (self.services[ix].kind, self.services[ix].host.clone());
+        let mut projects = self.projects_on(&host, cx);
+        // Those taken off the list still open with the clone they had.
+        for key in projects::get(cx).removed.keys() {
+            if let Some((name, project)) = key.split_once('/')
+                && same_host(name, &host)
+            {
+                projects.push(project.into());
+            }
+        }
+        let names = &mut self.services[ix].names;
+        if names.of == projects {
+            return;
+        }
+        names.of = projects.clone();
+        let platform = self.platform.clone();
+        names.asking = Some(cx.spawn(async move |this, cx| {
+            let h = host.clone();
+            let renamed = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut renamed = platform.renamed(kind, &h, &projects);
+                    // With a clone under the new name as well, that is the one to use.
+                    renamed.retain(|r| !projects.iter().any(|p| p.eq_ignore_ascii_case(&r.new)));
+                    renamed
+                })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                let mut services = p.services.iter_mut();
+                if let Some(s) = services.find(|s| s.kind == kind && s.host == host) {
+                    s.names.renamed = renamed;
+                    s.names.asking = None;
+                    p.use_clones_names();
+                    p.update_rows(cx);
+                }
+            });
+        }));
+    }
+
+    /// Call the projects that were renamed what their clones do.
+    fn use_clones_names(&mut self) {
+        for Service {
+            kind,
+            host,
+            lists,
+            names,
+        } in &mut self.services
+        {
+            let rename = |target: &mut Target| {
+                let is_it = |r: &&Renamed| r.new.eq_ignore_ascii_case(&target.project);
+                if target.kind == *kind
+                    && target.host == *host
+                    && let Some(r) = names.renamed.iter().find(is_it)
+                {
+                    target.project = r.old.clone();
+                }
+            };
+            for review in lists.iter_mut().flat_map(|l| &mut l.answer.reviews) {
+                rename(&mut review.target);
+            }
+            if let Some(Spot::Review(target)) = &mut self.moved_to {
+                rename(target);
+            }
         }
     }
 
@@ -475,6 +592,9 @@ impl ReviewPicker {
         if self.tab == Tab::All {
             self.ask_rest(cx);
         }
+        if !self.locating {
+            (0..self.services.len()).for_each(|ix| self.ask_names(ix, cx));
+        }
         self.update_rows(cx);
     }
 
@@ -500,6 +620,9 @@ impl ReviewPicker {
         for reviews in self.services.iter_mut().flat_map(|s| &mut s.lists) {
             reviews.asked = false;
         }
+        for service in &mut self.services {
+            service.names.of.clear();
+        }
         self.ask_rest(cx);
         self.find_services(cx);
         projects::rescan(cx);
@@ -509,7 +632,7 @@ impl ReviewPicker {
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab
             || self.locating
-            || matches!(self.chosen, Some(Chosen::Opening(_)))
+            || matches!(self.chosen, Some(Chosen::Opening(_) | Chosen::Cloning(..)))
             || !self.tabs().contains(&tab)
         {
             return;
@@ -549,6 +672,13 @@ impl ReviewPicker {
             .map(program)
             .collect();
         (!clis.is_empty()).then(|| format!("Checking your {} login…", clis.join(" and ")))
+    }
+
+    /// The host of a review, if its row has to say it: with several services of a kind, the same
+    /// project and number can be on each.
+    fn host_note<'a>(&self, target: &'a Target) -> Option<&'a str> {
+        let same_kind = self.services.iter().filter(|s| s.kind == target.kind);
+        (same_kind.count() > 1).then_some(target.host.as_str())
     }
 
     /// The project of the clone `bs` runs in, or of what it was forked from.
@@ -601,10 +731,11 @@ impl ReviewPicker {
             .into_iter()
             .filter(|r| {
                 let text = format!(
-                    "{} {}{} {}",
+                    "{} {}{} {} {}",
                     r.title,
                     r.target.project,
                     r.target.label(),
+                    self.host_note(&r.target).unwrap_or_default(),
                     r.author
                 );
                 pattern
@@ -714,7 +845,7 @@ impl ReviewPicker {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.chosen {
-            Some(Chosen::Opening(_)) => {}
+            Some(Chosen::Opening(_) | Chosen::Cloning(..)) => {}
             Some(Chosen::AskToClone(..)) => self.clone_and_open(window, cx),
             None => match self.selected_row().and_then(|ix| self.rows[ix].spot()) {
                 Some(Spot::Review(target)) => self.choose(target, window, cx),
@@ -751,7 +882,7 @@ impl ReviewPicker {
                 .await;
             let _ = this.update_in(cx, |p, window, cx| match clone {
                 _ if focused => window.remove_window(),
-                Some(clone) => (p.open_review.clone())(target, forge, clone, window, cx),
+                Some(clone) => p.open(target, forge, clone, false, window, cx),
                 None => {
                     p.chosen = Some(Chosen::AskToClone(target, forge, None));
                     cx.notify();
@@ -761,21 +892,45 @@ impl ReviewPicker {
         cx.notify();
     }
 
+    /// Open a review's window, unless it was `focused` because it is open.
+    fn open(
+        &mut self,
+        target: Target,
+        forge: Arc<dyn Forge>,
+        clone: PathBuf,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if focused {
+            window.remove_window();
+        } else {
+            (self.open_review.clone())(target, forge, clone, window, cx);
+        }
+    }
+
     fn clone_and_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Chosen::AskToClone(target, forge, _)) = self.chosen.take() else {
             return;
         };
-        self.chosen = Some(Chosen::Opening(
-            format!("Cloning {}…", target.project).into(),
-        ));
+        let (stop, (running, over)) = (Arc::new(AtomicBool::new(false)), mpsc::channel());
+        let stops = StopClone {
+            stop: stop.clone(),
+            over,
+        };
+        self.chosen = Some(Chosen::Cloning(target.clone(), stops));
         self.opening = Some(cx.spawn_in(window, async move |this, cx| {
             let (t, f) = (target.clone(), forge.clone());
             let clone = cx
                 .background_executor()
-                .spawn(async move { session::clone_project(&t, f.as_ref()) })
+                .spawn(async move {
+                    let _running: mpsc::Sender<()> = running;
+                    let clone = session::clone_project(&t, f.as_ref(), &stop)?;
+                    anyhow::Ok((clone, opened_since(&t)))
+                })
                 .await;
             let _ = this.update_in(cx, |p, window, cx| match clone {
-                Ok(clone) => (p.open_review.clone())(target, forge, clone, window, cx),
+                Ok((clone, focused)) => p.open(target, forge, clone, focused, window, cx),
                 Err(e) => p.open_failed(format!("Could not clone {}: {e:#}", target.project), cx),
             });
         }));
@@ -788,16 +943,21 @@ impl ReviewPicker {
             return;
         };
         let (target, forge) = (target.clone(), forge.clone());
+        let platform = self.platform.clone();
         let folder = choose_folder("Choose", cx);
         self.opening = Some(cx.spawn_in(window, async move |this, cx| {
             let folder = folder.await;
             let Some(folder) = folder.transpose() else {
                 return;
             };
-            let t = target.clone();
+            let (t, f) = (target.clone(), forge.clone());
             let clone = cx
                 .background_executor()
-                .spawn(async move { projects::add_for(&t, &folder?) })
+                .spawn(async move {
+                    let (t, f, clone) = add_clone_for(t, f, &folder?, platform.as_ref())?;
+                    let focused = opened_since(&t);
+                    anyhow::Ok((t, f, clone, focused))
+                })
                 .await;
             let _ = this.update_in(cx, |p, window, cx| {
                 // Unless they went back to the list meanwhile.
@@ -805,11 +965,11 @@ impl ReviewPicker {
                     return;
                 }
                 match clone {
-                    Ok(clone) => {
+                    Ok((target, forge, clone, focused)) => {
                         p.chosen = Some(Chosen::Opening(
                             format!("Opening {}{}…", target.project, target.label()).into(),
                         ));
-                        (p.open_review.clone())(target, forge, clone, window, cx)
+                        p.open(target, forge, clone, focused, window, cx)
                     }
                     Err(e) => {
                         p.chosen = Some(Chosen::AskToClone(
@@ -862,9 +1022,17 @@ impl ReviewPicker {
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
             self.close_settings(window, cx);
-        } else if matches!(self.chosen, Some(Chosen::AskToClone(..))) {
+        } else if matches!(
+            self.chosen,
+            Some(Chosen::AskToClone(..) | Chosen::Cloning(..))
+        ) {
+            self.opening = None;
             self.chosen = None;
             cx.notify();
+        } else if self.chosen.is_none() && !self.filter.is_empty() {
+            self.filter = "".into();
+            self.input.update(cx, |i, cx| i.set_value("", window, cx));
+            self.filter_changed(cx);
         } else {
             window.remove_window();
         }
@@ -875,13 +1043,15 @@ impl ReviewPicker {
     /// What the list shows, line by line.
     pub fn lines(&self, cx: &App) -> Vec<String> {
         let notes = |r: &Listed| {
-            [
+            let host = self.host_note(&r.target).map(|host| format!(" ({host})"));
+            let notes = [
                 (r.draft, " (draft)"),
                 (self.lacks_clone(&r.target, cx), " (not cloned)"),
             ]
             .into_iter()
             .filter_map(|(is, note)| is.then_some(note))
-            .collect::<String>()
+            .collect::<String>();
+            host.unwrap_or_default() + &notes
         };
         let line = |row: &Row| match row {
             Row::Cloned => "On this computer".into(),
@@ -954,6 +1124,9 @@ impl ReviewPicker {
                 ForgeKind::GitLab => "GitLab merge requests",
             };
             out.push(match problem {
+                Problem::Unreachable => {
+                    format!("{cli} didn’t say where you are signed in. Refresh to ask it again.")
+                }
                 Problem::NotInstalled => {
                     format!("For {reviews}, install {cli} and sign in with `{cli} auth login`.")
                 }
@@ -969,7 +1142,7 @@ impl ReviewPicker {
                 .collect();
             out.extend(hosts.into_iter().map(|host| format!("Some of your projects are on {host}. Sign in there with `{} auth login --hostname {host}`.", program(cli::kind_for_host(host)))));
         }
-        for (s, list, reviews) in self.shown() {
+        for (s, _, reviews) in self.shown() {
             let cli = program(s.kind);
             match &reviews.problem {
                 Some(Problem::NotInstalled) => {
@@ -986,18 +1159,25 @@ impl ReviewPicker {
             if let Some(e) = &reviews.answer.partial {
                 out.push(format!("{} left some out: {e}", s.host));
             }
-            if reviews.answer.more {
-                out.push(format!(
-                    "{} has more than these: the list has {}.",
-                    s.host,
-                    list.limits(s.kind)
-                ));
-            }
         }
         // All asks each service twice, and often both have the same problem.
         let mut seen = HashSet::new();
         out.retain(|e| seen.insert(e.clone()));
         out
+    }
+
+    /// Which services have more than the list does. No problem, and always so for many people.
+    pub fn limits(&self) -> Vec<String> {
+        self.shown()
+            .filter(|(_, _, reviews)| reviews.answer.more)
+            .map(|(s, list, _)| {
+                format!(
+                    "{} has more than these: the list has {}.",
+                    s.host,
+                    list.limits(s.kind)
+                )
+            })
+            .collect()
     }
 
     // ---------------------------------------------------------------- rendering
@@ -1020,6 +1200,10 @@ impl ReviewPicker {
         } else {
             ""
         };
+        // Before the author, as it says which project it is and a long line is cut off.
+        let on = self
+            .host_note(&r.target)
+            .map_or_else(String::new, |host| format!(" · {host}"));
         let by = if r.author.is_empty() {
             String::new()
         } else {
@@ -1059,7 +1243,7 @@ impl ReviewPicker {
                             .text_size(LABEL_SIZE)
                             .text_color(p.muted)
                             .child(format!(
-                                "{}{}{by}{note}",
+                                "{}{}{on}{by}{note}",
                                 r.target.project,
                                 r.target.label()
                             )),
@@ -1118,6 +1302,7 @@ impl ReviewPicker {
 
     /// The switch between the lists.
     fn render_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cloning = matches!(self.chosen, Some(Chosen::Cloning(..)));
         let choice = |(ix, tab): (usize, Tab)| {
             let (id, label, tip) = match tab {
                 Tab::ForReview => (
@@ -1142,7 +1327,7 @@ impl ReviewPicker {
                 id,
                 label,
                 icon: None,
-                enabled: true,
+                enabled: !cloning,
                 tip: format!("{tip} ({key}{})", ix + 1).into(),
                 on_click: Box::new(cx.listener(move |p, _, _, cx| p.show_tab(tab, cx))),
             }
@@ -1184,6 +1369,38 @@ impl ReviewPicker {
             .into_any_element()
     }
 
+    fn render_cloning(&self, target: &Target, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let review = format!("{}{}", target.project, target.label());
+        centered()
+            .debug_selector(|| "cloning".into())
+            .child(Spinner::new().with_size(px(20.)).color(p.muted))
+            .child(
+                div()
+                    .text_size(TITLE_SIZE)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Cloning {}…", target.project)),
+            )
+            .child(
+                div()
+                    .max_w(px(480.))
+                    .text_center()
+                    .text_color(p.muted)
+                    .child(format!(
+                        "{review} opens once it’s done, which can take a few minutes."
+                    )),
+            )
+            .child(
+                div().pt_2().child(
+                    action_button("cloning-cancel", "Cancel")
+                        .debug_selector(|| "cloning-cancel".into())
+                        .outline()
+                        .on_click(cx.listener(|p, _, window, cx| p.dismiss(window, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn render_question(
         &self,
         target: &Target,
@@ -1214,6 +1431,39 @@ impl ReviewPicker {
     }
 }
 
+/// Whether the review got a window while its clone was made or chosen, which then comes to the
+/// front. That can take minutes, and a second window would take the first one's place.
+fn opened_since(target: &Target) -> bool {
+    instance::focus(&instance::address(&target.key()))
+}
+
+/// Use the clone at `folder` or in it for a review. If the project was renamed since it was cloned,
+/// the review goes by the name that the clone has. Blocks.
+fn add_clone_for(
+    target: Target,
+    forge: Arc<dyn Forge>,
+    folder: &std::path::Path,
+    platform: &dyn Services,
+) -> anyhow::Result<(Target, Arc<dyn Forge>, PathBuf)> {
+    let error = match projects::add_for(&target, folder) {
+        Ok(clone) => return Ok((target, forge, clone)),
+        Err(e) => e,
+    };
+    let names = projects::names_at(folder, &target.host);
+    let renamed = platform.renamed(target.kind, &target.host, &names);
+    let is_it = |r: &Renamed| r.new.eq_ignore_ascii_case(&target.project);
+    let Some(renamed) = renamed.into_iter().find(is_it) else {
+        return Err(error);
+    };
+    let target = Target {
+        project: renamed.old,
+        ..target
+    };
+    let clone = projects::add_for(&target, folder)?;
+    let forge = platform.connect(&target);
+    Ok((target, forge, clone))
+}
+
 const ROW_HEIGHT: Pixels = px(46.);
 const HEADING_HEIGHT: Pixels = px(30.);
 
@@ -1239,12 +1489,14 @@ fn centered() -> Div {
 impl Render for ReviewPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let problems = self.problems(cx);
+        let (problems, limits) = (self.problems(cx), self.limits());
+        let cloning = matches!(self.chosen, Some(Chosen::Cloning(..)));
         let waiting = self.waiting_for();
         let content = match (&self.chosen, self.placeholder()) {
             (Some(Chosen::AskToClone(target, _, error)), _) => {
                 self.render_question(target, error.clone(), cx)
             }
+            (Some(Chosen::Cloning(target, _)), _) => self.render_cloning(target, cx),
             (_, Some((heading, more))) => centered()
                 .debug_selector(|| "reviews-placeholder".into())
                 .child(div().font_weight(FontWeight::MEDIUM).child(heading))
@@ -1263,6 +1515,8 @@ impl Render for ReviewPicker {
         let (found, all) = self.count;
         let status: SharedString = match (&self.chosen, &waiting, found) {
             (Some(Chosen::Opening(what)), ..) => what.clone(),
+            // What became of it is all there is to say.
+            (Some(Chosen::Cloning(..)), ..) => "".into(),
             // With an empty list, its place says so.
             (_, Some(waiting), 1..) => waiting.clone().into(),
             (_, _, 0) => "".into(),
@@ -1344,10 +1598,12 @@ impl Render for ReviewPicker {
                     .flex_none()
                     .px_4()
                     .pb_3()
-                    .child(Input::new(&self.input)),
+                    // There is no list to filter. It keeps the focus, for Escape.
+                    .when(cloning, |d| d.opacity(0.5))
+                    .child(Input::new(&self.input).readonly(cloning)),
             )
             .child(div().flex_1().min_h_0().px_2().child(content))
-            .when(!problems.is_empty(), |d| {
+            .when(!problems.is_empty() || !limits.is_empty(), |d| {
                 d.child(
                     v_flex()
                         .debug_selector(|| "reviews-problems".into())
@@ -1358,7 +1614,14 @@ impl Render for ReviewPicker {
                         .border_t_1()
                         .border_color(p.border)
                         .text_color(p.pending)
-                        .children(problems.into_iter().map(|e| div().w_full().child(e))),
+                        .children(problems.into_iter().map(|e| div().w_full().child(e)))
+                        .children(limits.into_iter().map(|e| {
+                            div()
+                                .w_full()
+                                .text_size(LABEL_SIZE)
+                                .text_color(p.muted)
+                                .child(e)
+                        })),
                 )
             })
             .child(

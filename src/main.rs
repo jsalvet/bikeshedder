@@ -1,6 +1,7 @@
 use anyhow::{Context as _, Result, anyhow};
 use bikeshedder::cleanup::{self, State};
 use bikeshedder::cli::{self, Arg, LOCAL_HOST, Target};
+use bikeshedder::store::Store;
 use bikeshedder::ui::app::ReviewApp;
 use bikeshedder::ui::reviews::ReviewPicker;
 use bikeshedder::{forge, git, instance, session, util};
@@ -127,8 +128,13 @@ fn target_from_repo(cwd: &std::path::Path, number: u64) -> Result<Target> {
         .iter()
         .find_map(|(_, url)| cli::parse_remote(url))
         .ok_or_else(|| anyhow!("no usable git remote in {}", root.display()))?;
+    // By the name the service goes by, as the list of reviews has it.
+    let (kind, host) = Store::load()
+        .service_of(&host)
+        .cloned()
+        .unwrap_or_else(|| (cli::kind_for_host(&host), host));
     Ok(Target {
-        kind: cli::kind_for_host(&host),
+        kind,
         host,
         project,
         number,

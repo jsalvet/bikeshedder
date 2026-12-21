@@ -198,7 +198,8 @@ bs
 up to ⌘1 to ⌘3.
 
 Type to filter by title, project, number or author, then press Enter or click to open one.
-Inside a clone, its own project comes first in every list. Press ⌘R to look again and Esc to close.
+Inside a clone, its own project comes first in every list. Press ⌘R to look again. Esc clears the
+filter, stops a clone, or closes the window.
 
 Reviews you have given leave **For review** until someone asks you again. The lists have a
 limit, such as the newest 100 from each host, and say so when there are more.

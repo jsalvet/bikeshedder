@@ -85,37 +85,47 @@ pub fn rescan(cx: &mut App) {
 
 fn scan() {
     // A folder that isn't there may be on a disk that comes back.
-    let folders: Vec<PathBuf> = Store::load()
-        .folders
-        .into_iter()
-        .filter(|f| f.is_dir())
+    let folders = Store::load().folders.into_iter().filter(|f| f.is_dir());
+    let found: Vec<Scanned> = folders
+        .map(|f| {
+            let projects = projects_of(clones_in(&f));
+            (f, projects)
+        })
         .collect();
-    let found: Vec<_> = folders
-        .iter()
-        .flat_map(|f| projects_of(clones_in(f)))
-        .collect();
-    let refresh = |s: &mut Store| {
-        s.clones
-            .retain(|_, clone| clone.exists() || !folders.iter().any(|f| clone.starts_with(f)));
-        add_new(s, found.clone());
-        let Store {
-            clones, removed, ..
-        } = &*s;
-        let gone: Vec<String> = s
-            .found
-            .iter()
-            .filter(|key| !clones.contains_key(*key) && !removed.contains_key(*key))
-            .cloned()
-            .collect();
-        for key in gone {
-            s.found.remove(&key);
-        }
-    };
     let mut store = Store::load();
     let before = store.clones.clone();
-    refresh(&mut store);
+    refresh(&mut store, &found);
     if store.clones != before {
-        Store::update(refresh);
+        Store::update(|s| refresh(s, &found));
+    }
+}
+
+/// A folder, and the projects with a clone in it.
+type Scanned = (PathBuf, Vec<(String, PathBuf)>);
+
+/// Bring the list up to date with what is in the folders. Looking takes a while, so the user may
+/// have taken some of them away since.
+fn refresh(s: &mut Store, found: &[Scanned]) {
+    let found: Vec<&Scanned> = found
+        .iter()
+        .filter(|(folder, _)| s.folders.contains(folder))
+        .collect();
+    s.clones
+        .retain(|_, clone| clone.exists() || !found.iter().any(|(f, _)| clone.starts_with(f)));
+    for (_, projects) in found {
+        add_new(s, projects.clone());
+    }
+    let Store {
+        clones, removed, ..
+    } = &*s;
+    let gone: Vec<String> = s
+        .found
+        .iter()
+        .filter(|key| !clones.contains_key(*key) && !removed.contains_key(*key))
+        .cloned()
+        .collect();
+    for key in gone {
+        s.found.remove(&key);
     }
 }
 
@@ -124,9 +134,13 @@ fn scan() {
 fn add_new(s: &mut Store, found: Vec<(String, PathBuf)>) -> usize {
     let mut added = 0;
     for (key, clone) in found {
-        let known = s.clones.get(&key);
-        if !s.removed.contains_key(&key) && known.is_none_or(|path| !path.exists()) {
+        if s.taken_off(&key).is_some() {
+            continue;
+        }
+        let known = s.listed(&key);
+        if known.as_ref().is_none_or(|key| !s.clones[key].exists()) {
             added += known.is_none() as usize;
+            let key = known.unwrap_or(key);
             s.found.insert(key.clone());
             s.clones.insert(key, clone);
         }
@@ -144,8 +158,11 @@ fn projects_of(clones: Vec<PathBuf>) -> Vec<(String, PathBuf)> {
 /// Take a project off the list. Its clone stays.
 pub fn remove(key: &str, cx: &mut App) {
     Store::update(|s| {
-        if let Some(clone) = s.clones.remove(key) {
-            s.removed.insert(key.into(), clone);
+        let names: Vec<String> = s.clones.keys().cloned().collect();
+        for name in names.into_iter().filter(|n| cli::same_project(n, key)) {
+            if let Some(clone) = s.clones.remove(&name) {
+                s.removed.insert(name, clone);
+            }
         }
     });
     reload(cx);
@@ -207,7 +224,7 @@ pub fn add(folder: &Path) -> Result<usize> {
     Store::update(|s| {
         if is_clone {
             let (key, clone) = found.remove(0);
-            added = !s.clones.contains_key(&key) as usize;
+            added = s.listed(&key).is_none() as usize;
             s.add_clone(key, clone);
         } else {
             added = add_new(s, found);
@@ -233,6 +250,20 @@ pub fn add_for(target: &Target, folder: &Path) -> Result<PathBuf> {
     };
     Store::update(|s| s.add_clone(target.project_key(), clone.clone()));
     Ok(clone)
+}
+
+/// What the remotes of the clones at `folder` or in it call the projects on `host`. Blocks.
+pub fn names_at(folder: &Path, host: &str) -> Vec<String> {
+    let mut names: Vec<String> = clones_at(folder)
+        .iter()
+        .flat_map(|clone| git::remotes(clone))
+        .filter_map(|(_, url)| cli::parse_remote(&url))
+        .filter(|(h, project)| cli::same_host(h, host) && project.contains('/'))
+        .map(|(_, project)| project)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The repository at `folder`, the main one if that is a worktree. Otherwise those in it, or else
@@ -299,7 +330,8 @@ fn project_of(clone: &Path) -> Option<String> {
     upstream.into_iter().chain(&remotes).find_map(|(_, url)| {
         let (host, project) = cli::parse_remote(url)?;
         // A name without a dot is an alias from the SSH configuration, or a drive on Windows.
-        (host.contains('.') && project.contains('/')).then(|| format!("{host}/{project}"))
+        (host.contains('.') && project.contains('/') && !cli::is_other_service(&host))
+            .then(|| format!("{host}/{project}"))
     })
 }
 
@@ -368,6 +400,11 @@ mod tests {
             "an SSH alias"
         );
         assert_eq!(project("d", &[]), None);
+        assert_eq!(
+            project("e", &[("origin", "git@bitbucket.org:acme/app.git")]),
+            None,
+            "neither GitHub nor GitLab"
+        );
     }
 
     #[test]
@@ -389,6 +426,27 @@ mod tests {
         assert!(!s.clones.contains_key("h/off"));
         s.add_clone("h/off".into(), here);
         assert!(s.clones.contains_key("h/off") && s.removed.is_empty());
+    }
+
+    #[test]
+    fn a_folder_taken_away_while_it_is_looked_through_stays_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(folder.join("app")).unwrap();
+            let clone = folder.join("app");
+            (folder, vec![(format!("h.org/{name}/app"), clone)])
+        };
+        let found = [folder("kept"), folder("gone")];
+        let mut s = Store {
+            folders: vec![found[0].0.clone(), found[1].0.clone()],
+            ..Default::default()
+        };
+        refresh(&mut s, &found);
+        assert_eq!(s.clones.len(), 2);
+        forget_folder(&mut s, &found[1].0);
+        refresh(&mut s, &found);
+        assert_eq!(s.clones.keys().collect::<Vec<_>>(), ["h.org/kept/app"]);
     }
 
     #[test]

@@ -3,10 +3,11 @@
 
 use super::{Forge, parse_time, s};
 use crate::cli::{ForgeKind, Target};
-use crate::util::run_output;
+use crate::util::{FORGE_TIMEOUT, TimedOut, run_output_within};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
@@ -48,9 +49,21 @@ pub trait Services: Send + Sync {
         host: &str,
         projects: &[String],
     ) -> Result<Answer, Problem>;
+    /// Which of `projects` have another name by now: the one they were asked for by, as clones
+    /// from before still have it, and the new one, which the lists have.
+    fn renamed(&self, _kind: ForgeKind, _host: &str, _projects: &[String]) -> Vec<Renamed> {
+        vec![]
+    }
     fn connect(&self, target: &Target) -> Arc<dyn Forge> {
         super::connect(target)
     }
+}
+
+/// A project that was renamed or moved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Renamed {
+    pub old: String,
+    pub new: String,
 }
 
 /// The program that talks to a kind of service.
@@ -102,6 +115,11 @@ const GITHUB_PROJECTS: usize = 10;
 const GITLAB_PROJECTS: usize = 50;
 /// For `Member`, which asks for all repositories at once, GitHub has no time for more of each.
 const GITHUB_PER_REPOSITORY: usize = 30;
+/// How many projects to ask for the names of in one request.
+const GITHUB_NAMES: usize = 100;
+/// How long to wait for `gh` and `glab` to say where the user is signed in. `glab` checks the hosts
+/// in turn and gives each half a minute.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The query for a list, of `projects` if it is `Projects` or `Here`. It calls every list of reviews in it
 /// `list`, for `parse` to find.
@@ -128,22 +146,21 @@ fn github_query(list: List, projects: &[String]) -> String {
                 "query {{ viewer {{ projects: repositories(first: {LIMIT}, affiliations: {who}, ownerAffiliations: {who}, orderBy: {{field: PUSHED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ {list} }} }} }} }}"
             )
         }
-        List::Projects | List::Here => {
-            let list = list_of(LIMIT);
-            let projects = projects
-                .iter()
-                .filter_map(|p| p.split_once('/'))
-                .enumerate();
-            let projects = projects.map(|(i, (owner, name))| {
-                format!(
-                    " project{i}: repository(owner: {}, name: {}) {{ {list} }}",
-                    quoted(owner),
-                    quoted(name)
-                )
-            });
-            format!("query {{{} }}", projects.collect::<String>())
-        }
+        List::Projects | List::Here => github_projects(projects, &list_of(LIMIT)),
     }
+}
+
+/// The query for `fields` of each of `projects`, as `project0` and so on.
+fn github_projects(projects: &[String], fields: &str) -> String {
+    let projects = projects.iter().enumerate().filter_map(|(i, project)| {
+        let (owner, name) = project.split_once('/')?;
+        Some(format!(
+            " project{i}: repository(owner: {}, name: {}) {{ {fields} }}",
+            quoted(owner),
+            quoted(name)
+        ))
+    });
+    format!("query {{{} }}", projects.collect::<String>())
 }
 
 /// See `github_query`. Being a reviewer outlasts the review on GitLab, so `states` asks for those
@@ -194,7 +211,8 @@ impl Services for Cli {
     fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem> {
         // The text rather than JSON, which older versions don't have. They exit with an error when
         // any host has a problem, and have moved the text between stdout and stderr.
-        let status = |args: &[&str]| run(kind, args).map(|o| o.stdout + "\n" + &o.stderr);
+        let status =
+            |args: &[&str]| run(kind, args, STATUS_TIMEOUT).map(|o| o.stdout + "\n" + &o.stderr);
         let text = match kind {
             ForgeKind::GitHub => status(&["auth", "status"])?,
             ForgeKind::GitLab => {
@@ -233,22 +251,28 @@ impl Services for Cli {
         });
         merge(answers)
     }
+
+    fn renamed(&self, kind: ForgeKind, host: &str, projects: &[String]) -> Vec<Renamed> {
+        // GitLab leaves out those asked for by an old name.
+        if kind != ForgeKind::GitHub {
+            return vec![];
+        }
+        let names = |some: &[String]| {
+            let answer = graphql(kind, host, &github_projects(some, "nameWithOwner"));
+            answer.map_or_else(|_| vec![], |out| parse_renamed(some, &out.stdout))
+        };
+        projects.chunks(GITHUB_NAMES).flat_map(names).collect()
+    }
+}
+
+fn graphql(kind: ForgeKind, host: &str, query: &str) -> Result<Output, Problem> {
+    let query = format!("query={query}");
+    let args = ["api", "--hostname", host, "graphql", "-f", &query];
+    run(kind, &args, FORGE_TIMEOUT)
 }
 
 fn ask(list: List, kind: ForgeKind, host: &str, projects: &[String]) -> Result<Answer, Problem> {
-    let ask = |query: String| {
-        run(
-            kind,
-            &[
-                "api",
-                "--hostname",
-                host,
-                "graphql",
-                "-f",
-                &format!("query={query}"),
-            ],
-        )
-    };
+    let ask = |query: String| graphql(kind, host, &query);
     match kind {
         ForgeKind::GitHub => parse_github(host, &ask(github_query(list, projects))?),
         ForgeKind::GitLab => {
@@ -285,21 +309,28 @@ struct Output {
     stderr: String,
 }
 
-fn run(kind: ForgeKind, args: &[&str]) -> Result<Output, Problem> {
-    match run_output(program(kind), args) {
+fn run(kind: ForgeKind, args: &[&str], limit: Duration) -> Result<Output, Problem> {
+    match run_output_within(limit, program(kind), args) {
         Ok(o) => Ok(Output {
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         }),
-        Err(e)
-            if e.chain().any(|c| {
-                c.downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            }) =>
-        {
-            Err(Problem::NotInstalled)
-        }
-        Err(e) => Err(Problem::Other(format!("{e:#}"))),
+        Err(e) => Err(no_output(&e)),
+    }
+}
+
+/// Why a program didn't even get to say what is wrong.
+fn no_output(e: &anyhow::Error) -> Problem {
+    let missing = e.chain().any(|c| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    });
+    if missing {
+        Problem::NotInstalled
+    } else if e.is::<TimedOut>() {
+        Problem::Unreachable
+    } else {
+        Problem::Other(format!("{e:#}"))
     }
 }
 
@@ -311,7 +342,12 @@ fn parse_hosts(text: &str) -> Vec<String> {
     let mut hosts: Vec<(String, bool)> = vec![];
     for line in text.lines() {
         let name = line.trim_end();
-        if name.starts_with(char::is_alphanumeric) && !name.contains(char::is_whitespace) {
+        // Not an address on a line of its own, as in what older versions say about an update.
+        let is_host = name.starts_with(char::is_alphanumeric)
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
+        if is_host {
             hosts.push((name.to_string(), true));
         } else if line.starts_with(char::is_whitespace)
             && line.to_lowercase().contains("no token")
@@ -325,6 +361,19 @@ fn parse_hosts(text: &str) -> Vec<String> {
         .filter(|(_, signed_in)| *signed_in)
         .map(|(host, _)| host)
         .collect()
+}
+
+/// Which of `projects` the answer to `github_projects` has under another name.
+fn parse_renamed(projects: &[String], stdout: &str) -> Vec<Renamed> {
+    let value: Value = serde_json::from_str(stdout).unwrap_or_default();
+    let name = |(i, old): (usize, &String)| {
+        let new = s(&value["data"][format!("project{i}")], "nameWithOwner");
+        (!new.is_empty() && !new.eq_ignore_ascii_case(old)).then(|| Renamed {
+            old: old.clone(),
+            new,
+        })
+    };
+    projects.iter().enumerate().filter_map(name).collect()
 }
 
 fn parse_github(host: &str, out: &Output) -> Result<Answer, Problem> {
@@ -630,6 +679,25 @@ mod tests {
     }
 
     #[test]
+    fn finds_what_was_renamed() {
+        let projects = ["acme/old", "Acme/Lib", "acme/gone"].map(String::from);
+        assert!(
+            github_projects(&projects, "nameWithOwner")
+                .contains(r#"project2: repository(owner: "acme", name: "gone") { nameWithOwner }"#)
+        );
+        let answer = r#"{"data":{"project0":{"nameWithOwner":"acme/new"},"project1":{"nameWithOwner":"acme/lib"},"project2":null}}"#;
+        assert_eq!(
+            parse_renamed(&projects, answer),
+            [Renamed {
+                old: "acme/old".into(),
+                new: "acme/new".into()
+            }],
+            "another case is no other name"
+        );
+        assert!(parse_renamed(&projects, "").is_empty());
+    }
+
+    #[test]
     fn one_request_failing_leaves_the_others() {
         let some = || {
             Ok(Answer {
@@ -748,5 +816,28 @@ git.example.org
             parse_hosts(text),
             ["gitlab.example.com:8443", "git.example.org"]
         );
+    }
+
+    #[test]
+    fn an_update_of_glab_is_no_host() {
+        // As up to 1.9x: https://gitlab.com/gitlab-org/cli
+        let text = "gitlab.com
+  ✓ Logged in to gitlab.com as ada (keyring)
+
+A new version of glab has been released: 1.80.0 -> v1.140.0
+https://gitlab.com/gitlab-org/cli/-/releases/v1.140.0
+";
+        assert_eq!(parse_hosts(text), ["gitlab.com"]);
+    }
+
+    #[test]
+    fn tells_a_program_that_never_answers_from_a_missing_one() {
+        let stalled = TimedOut {
+            program: "glab".into(),
+            limit: FORGE_TIMEOUT,
+        };
+        assert_eq!(no_output(&stalled.into()), Problem::Unreachable);
+        let missing = run_output_within(FORGE_TIMEOUT, "no-such-program", [""; 0]);
+        assert_eq!(no_output(&missing.unwrap_err()), Problem::NotInstalled);
     }
 }

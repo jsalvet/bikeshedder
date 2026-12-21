@@ -1,9 +1,10 @@
 //! Thin wrappers around the `git` CLI. All functions block; call them off the UI thread.
 
-use crate::util::{native, run, run_bytes, run_env, run_output};
+use crate::util::{native, run, run_bytes, run_env, run_output, run_until};
 use anyhow::{Context as _, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
     // Git for Windows refuses paths over 260 characters unless told otherwise.
@@ -458,28 +459,64 @@ pub fn grep_words(repo: &Path, rev: Option<&str>, names: &[String]) -> Vec<(Stri
     })
 }
 
-pub fn clone_partial(url: &str, dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
+/// Clone without the contents of files, which Git fetches as they are needed.
+///
+/// It is made next to `dest` and moved there once complete, so half a clone, as when `stop` is set
+/// or the app quits, is never taken for one.
+pub fn clone_partial(url: &str, dest: &Path, stop: &AtomicBool) -> Result<()> {
+    let (Some(parent), Some(name)) = (dest.parent(), dest.file_name()) else {
+        bail!("{} is no place for a clone", dest.display());
+    };
+    std::fs::create_dir_all(parent)?;
+    let name = format!(".{}.cloning-{}", name.to_string_lossy(), std::process::id());
+    let part = parent.join(name);
+    let _ = std::fs::remove_dir_all(&part);
+    let path = part.to_string_lossy();
+    let args = [
+        "clone",
+        "--quiet",
+        "--filter=blob:none",
+        "--no-checkout",
+        url,
+        &path,
+    ];
+    let cloned = run_until(stop, "git", args).and_then(|()| {
+        std::fs::rename(&part, dest)
+            .with_context(|| format!("could not move the clone to {}", dest.display()))
+    });
+    if cloned.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+        // Another window may have made it meanwhile.
+        if dest.join(".git").exists() && !stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
     }
-    run(
-        "git",
-        [
-            "clone",
-            "--quiet",
-            "--filter=blob:none",
-            "--no-checkout",
-            url,
-            &dest.to_string_lossy(),
-        ],
-        None,
-    )
-    .map(|_| ())
+    cloned
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_clone_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("app");
+        // A server that takes the connection and never says anything.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("git://{}/app", server.local_addr().unwrap());
+        let stop = AtomicBool::new(false);
+        let start = std::time::Instant::now();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert!(clone_partial(&url, &dest, &stop).is_err());
+        });
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn lines_follow_the_changes_above_them() {

@@ -3,7 +3,7 @@
 use crate::harness::{SERIAL, TestRepo, test_app_context};
 use bikeshedder::cli::{ForgeKind, Target};
 use bikeshedder::forge::Forge;
-use bikeshedder::forge::listing::{Answer, List, Listed, Problem, Services};
+use bikeshedder::forge::listing::{Answer, List, Listed, Problem, Renamed, Services};
 use bikeshedder::forge::local::LocalForge;
 use bikeshedder::instance;
 use bikeshedder::store::Store;
@@ -32,6 +32,8 @@ struct Platforms {
     states: Arc<Mutex<HashMap<u64, Result<&'static str, &'static str>>>>,
     /// Where projects are cloned from.
     origin: Arc<Mutex<PathBuf>>,
+    /// Projects on GitHub that were renamed.
+    renamed: Arc<Mutex<Vec<Renamed>>>,
 }
 
 impl Platforms {
@@ -104,6 +106,14 @@ impl Services for Platforms {
             .get(&(host.into(), list))
             .cloned()
             .unwrap_or(Ok(Answer::default()))
+    }
+    fn renamed(&self, kind: ForgeKind, _: &str, projects: &[String]) -> Vec<Renamed> {
+        let renamed = self.renamed.lock().unwrap();
+        renamed
+            .iter()
+            .filter(|r| kind == ForgeKind::GitHub && projects.contains(&r.old))
+            .cloned()
+            .collect()
     }
     fn connect(&self, target: &Target) -> Arc<dyn Forge> {
         let local = LocalForge::new(
@@ -218,6 +228,14 @@ impl Picker {
     fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.settle();
+    }
+    /// Press a key and draw, before anything in the background gets to run.
+    fn press(&mut self, key: &'static str) {
+        let key = gpui::Keystroke::parse(key).unwrap();
+        self.cx.update(|window, cx| {
+            window.dispatch_keystroke(key, cx);
+        });
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
     }
     fn type_text(&mut self, text: &str) {
         self.cx.simulate_input(text);
@@ -436,6 +454,112 @@ fn a_review_that_is_open_gets_the_focus() {
     assert!(picker.is_closed());
 }
 
+/// Stand in for the window of a review, and say when it is asked to come to the front.
+fn window_of(key: &str) -> std::sync::mpsc::Receiver<()> {
+    let address = instance::address(key);
+    std::fs::create_dir_all(address.parent().unwrap()).unwrap();
+    let window = instance::Listener::bind(&address).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || window.listen(|| tx.send(()).unwrap()));
+    rx
+}
+
+#[test]
+fn a_review_that_was_opened_while_its_clone_was_made_gets_the_focus() {
+    let origin = TestRepo::new();
+    origin.write("a.txt", "a\n").commit("base");
+    let clone = clone_of("git@github.com:acme/app.git");
+    let platforms = busy();
+    *platforms.origin.lock().unwrap() = origin.path().to_path_buf();
+    for choose in [false, true] {
+        let mut picker = Picker::open(&platforms);
+        picker.keys("enter");
+        assert!(picker.has("clone"));
+        let focused = window_of("github.com/acme/app!128");
+        if choose {
+            picker.click("clone-choose");
+            picker.choose(clone.path());
+        } else {
+            picker.click("clone");
+        }
+        focused
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("its window is asked to come to the front");
+        assert!(picker.opened().is_empty(), "it gets no second one");
+        assert!(picker.is_closed());
+    }
+}
+
+#[test]
+fn a_clone_from_before_its_project_was_renamed_is_used() {
+    let platforms = busy_lists();
+    let new = review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20);
+    platforms.answer_list(List::Here, GITHUB, &[new]);
+    *platforms.renamed.lock().unwrap() = vec![Renamed {
+        old: "initech/app".into(),
+        new: "acme/app".into(),
+    }];
+    let repo = clone_of("git@github.com:initech/app.git");
+    let path = canonicalize(repo.path()).unwrap();
+    let data = || Arc::new(tempfile::tempdir().unwrap());
+
+    let mut picker = Picker::open_in(&platforms, repo.path(), data());
+    assert_eq!(picker.notes(), ["initech/app#99 Someone's change"]);
+    picker.keys("secondary-4");
+    assert_eq!(
+        picker.lines(),
+        [
+            "On this computer",
+            "initech/app#140 My change",
+            "initech/app#99 Someone's change",
+            "Not cloned: 1 (closed)"
+        ],
+        "each once, though the lists have it under its new name"
+    );
+    picker.keys("enter");
+    let opened = |key: &str| [(key.to_string(), path.clone())];
+    assert_eq!(picker.opened(), opened("github.com/initech/app!140"));
+    drop(picker);
+
+    // One the app doesn't know of until the user chooses it.
+    let mut picker = Picker::open(&platforms);
+    picker.keys("enter");
+    picker.click("clone-choose");
+    picker.choose(repo.path());
+    assert_eq!(picker.opened(), opened("github.com/initech/app!128"));
+    assert_eq!(picker.projects(), ["github.com/initech/app"]);
+}
+
+#[test]
+fn changes_saved_at_the_same_time_are_all_kept() {
+    // For its data folder.
+    let _picker = Picker::open(&Platforms::both());
+    std::thread::scope(|sc| {
+        for thread in 0..8 {
+            sc.spawn(move || {
+                for n in 0..20 {
+                    Store::update(|s| {
+                        s.mrs.entry(format!("h/{thread}!{n}")).or_default();
+                    });
+                }
+            });
+        }
+    });
+    assert_eq!(Store::load().mrs.len(), 160);
+}
+
+#[test]
+fn services_stay_when_their_program_does_not_answer() {
+    let platforms = busy();
+    let data = Arc::new(tempfile::tempdir().unwrap());
+    drop(Picker::open_in(&platforms, data.path(), data.clone()));
+    platforms.unusable(ForgeKind::GitLab, Problem::Unreachable);
+    let picker = Picker::open_in(&platforms, data.path(), data.clone());
+    assert_eq!(picker.lines().len(), 3);
+    assert!(picker.problems().is_empty());
+    assert_eq!(Store::load().services.len(), 2);
+}
+
 #[test]
 fn without_a_clone_it_asks_before_making_one() {
     let origin = TestRepo::new();
@@ -462,6 +586,69 @@ fn without_a_clone_it_asks_before_making_one() {
         picker.opened(),
         [("github.com/acme/app!128".to_string(), clone)]
     );
+}
+
+#[test]
+fn escape_stops_a_clone_and_goes_back_to_the_list() {
+    let origin = TestRepo::new();
+    origin.write("a.txt", "a\n").commit("base");
+    let platforms = busy();
+    *platforms.origin.lock().unwrap() = origin.path().to_path_buf();
+    let mut picker = Picker::open(&platforms);
+    picker.keys("enter");
+    // Without letting the clone run yet.
+    picker.press("enter");
+    assert!(picker.has("cloning") && picker.has("cloning-cancel"));
+    picker.press("x");
+    picker.press(if cfg!(target_os = "macos") {
+        "cmd-2"
+    } else {
+        "ctrl-2"
+    });
+    picker.keys("escape");
+    assert!(!picker.is_closed());
+    assert!(!picker.has("cloning"));
+    assert_eq!(picker.lines().len(), 3, "the list and filter are as before");
+    assert!(picker.opened().is_empty() && picker.projects().is_empty());
+
+    // Nothing is in the way of another try.
+    picker.keys("enter");
+    picker.keys("enter");
+    assert_eq!(picker.opened().len(), 1, "{:?}", picker.problems());
+}
+
+#[test]
+fn escape_clears_the_filter_before_it_closes_the_window() {
+    let mut picker = Picker::open(&busy());
+    picker.type_text("parser");
+    assert_eq!(picker.lines().len(), 1);
+    picker.keys("escape");
+    assert!(!picker.is_closed());
+    assert_eq!(picker.lines().len(), 3);
+    picker.type_text("euros");
+    assert_eq!(picker.lines().len(), 1, "the field is empty as well");
+    picker.keys("escape escape");
+    assert!(picker.is_closed());
+}
+
+#[test]
+fn rows_say_the_host_only_if_several_of_a_kind_are_listed() {
+    let platforms = busy();
+    platforms.signed_in(ForgeKind::GitLab, &[GITLAB, "git.example.org"]);
+    let same = review("git.example.org", "pay/core", 42, "Pay out again", "bob", 4);
+    platforms.answer("git.example.org", &[same]);
+    let mut picker = Picker::open(&platforms);
+    assert_eq!(
+        picker.lines(),
+        [
+            "acme/app#128 Show moved code",
+            "pay/core!42 Pay out in euros (gitlab.example.com) (draft)",
+            "pay/core!42 Pay out again (git.example.org)",
+            "acme/lib#7 Fix the parser"
+        ]
+    );
+    picker.type_text("example.org");
+    assert_eq!(picker.lines().len(), 1, "the filter looks at it too");
 }
 
 #[test]
@@ -513,7 +700,10 @@ fn one_service_failing_leaves_the_others() {
     platforms.fail("gitlab.com", Problem::SignedOut);
     platforms.fail(GITHUB, Problem::Other("HTTP 502".into()));
     let mut picker = Picker::open(&platforms);
-    assert_eq!(picker.lines(), ["pay/core!42 Pay out in euros (draft)"]);
+    assert_eq!(
+        picker.lines(),
+        ["pay/core!42 Pay out in euros (gitlab.example.com) (draft)"]
+    );
     assert_eq!(
         picker.problems(),
         [
@@ -605,12 +795,15 @@ fn says_when_a_list_is_incomplete() {
             partial: Some("SAML enforcement".into()),
         }),
     );
+    let picker = Picker::open(&platforms);
     assert_eq!(
-        Picker::open(&platforms).problems(),
-        [
-            "github.com left some out: SAML enforcement",
-            "github.com has more than these: the list has the newest 100."
-        ]
+        picker.problems(),
+        ["github.com left some out: SAML enforcement"]
+    );
+    assert_eq!(
+        picker.read(|p| p.limits()),
+        ["github.com has more than these: the list has the newest 100."],
+        "no problem, so not among them"
     );
 }
 
@@ -1053,6 +1246,23 @@ fn cleaning_up_removes_the_worktrees_of_finished_reviews() {
         4,
         "Git knows that it is gone"
     );
+}
+
+#[test]
+fn cleaning_up_keeps_a_review_that_is_open_under_another_spelling() {
+    let platforms = busy();
+    platforms.states.lock().unwrap().insert(1, Ok("merged"));
+    let (repo, mut picker) = with_project(&platforms);
+    let dirs = with_worktrees(&repo, picker.data.path(), &[1]);
+    // Opened from the list, which has the name as GitHub spells it.
+    let mut opened = review(GITHUB, "Acme/App", 1, "One", "ada", 1);
+    opened.target.host = "GitHub.com".into();
+    let _window = window_of(&opened.target.key());
+    picker.click("reviews-projects");
+    picker.click("section-disk");
+    picker.click("disk-clean");
+    assert!(!picker.has("disk-remove"));
+    assert!(dirs[0].exists());
 }
 
 #[test]

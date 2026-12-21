@@ -7,6 +7,7 @@ use crate::{classify, generated, git, store::Store, util, words};
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// A text file split into lines, cheap to clone.
 #[derive(Debug)]
@@ -160,12 +161,12 @@ pub fn clone_dest(target: &Target) -> PathBuf {
         .join(&target.project)
 }
 
-/// Clone the project, without the contents of its files.
-pub fn clone_project(target: &Target, forge: &dyn Forge) -> Result<PathBuf> {
+/// Clone the project, without the contents of its files, unless `stop` is set before it is done.
+pub fn clone_project(target: &Target, forge: &dyn Forge, stop: &AtomicBool) -> Result<PathBuf> {
     let dest = clone_dest(target);
     let url = forge.clone_url()?;
     eprintln!("Cloning {url} …");
-    git::clone_partial(&url, &dest)?;
+    git::clone_partial(&url, &dest, stop)?;
     Store::update(|s| {
         s.add_clone(target.project_key(), dest.clone());
     });
@@ -190,7 +191,7 @@ pub fn resolve_clone(target: &Target, cwd: &Path, forge: &dyn Forge) -> Result<P
             target.project
         );
     }
-    clone_project(target, forge)
+    clone_project(target, forge, &AtomicBool::new(false))
 }
 
 pub fn worktree_path(target: &Target) -> PathBuf {
