@@ -142,6 +142,15 @@ const COMMANDS: &[Command] = &[
         vim: Some(both(&["[ t", "alt-shift-up"])),
     },
     Command {
+        name: "copy-link",
+        about: "Copy link to line",
+        action: || Box::new(CopyLink),
+        // JetBrains' "Copy Reference".
+        vscode: both(&["secondary-alt-shift-c"]),
+        jetbrains: None,
+        vim: Some(both(&["g y", "secondary-alt-shift-c"])),
+    },
+    Command {
         name: "go-to-file",
         about: "Go to file",
         action: || Box::new(FileFinder),

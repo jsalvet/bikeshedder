@@ -192,6 +192,12 @@ partial clone. Opening the same review again focuses its window.
 Drag over code to select it, double-click a word or triple-click a line, and
 press ⌘C (Ctrl+C) to copy. ⌘A (Ctrl+A) selects every line in the view.
 
+To share a line, right-click it and choose **Copy link to line**, or press ⌘⌥⇧C
+(Ctrl+Alt+Shift+C). With lines selected, the link covers them all: GitHub highlights
+the range, while GitLab’s merge request diffs can only point at a line, so the link
+goes to the first one. In a file opened from the repository, the link is a permalink
+to the lines at the change’s head commit.
+
 <details>
 <summary><strong>Comments, drafts and viewed files</strong></summary>
 
@@ -291,6 +297,7 @@ To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 
 | Next / previous changed file | ⌥↓ / ⌥↑ |
 | Next / previous unresolved thread | ⌥⇧↓ / ⌥⇧↑ or ⌥F9 / ⌥⇧F9 |
 | Go to file / symbol | ⌘P / ⌘T |
+| Copy link to line or selected lines | ⌘⌥⇧C |
 | Find in current view | ⌘F |
 | Next / previous match | ⌘G / ⌘⇧G or F3 / ⇧F3 |
 | Search the change or the whole repository | ⌘⇧F |
@@ -326,6 +333,7 @@ keeps the VS Code keys for everything else.
 | Next / previous changed file | `]f` / `[f` |
 | Next / previous unresolved thread | `]t` / `[t` |
 | Find, then next / previous match | `/`, then Enter and `n` / `N` |
+| Copy link to line or selected lines | `gy` |
 
 ⌘-click and the other mouse actions can’t be changed.
 

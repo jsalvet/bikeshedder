@@ -52,6 +52,7 @@ actions!(
         NextFile,
         PrevFile,
         NextThread,
+        CopyLink,
         PrevThread,
         ToggleMode,
         ToggleNoise,

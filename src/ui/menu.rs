@@ -68,6 +68,7 @@ pub fn set(cx: &App) {
             MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
             MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            MenuItem::action("Copy Link to Line", CopyLink),
             MenuItem::separator(),
             MenuItem::action("Find…", FindInView),
             MenuItem::action("Find Next", FindNext),
