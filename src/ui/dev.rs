@@ -7,7 +7,7 @@
 //! BIKESHEDDER_SCRIPT=path.txt — one command per line:
 //!   wait <ms> | shot <file.png> | scroll <row> | next-file | search <text> | find <text>
 //!   files <query> | open <relative path> <line> | def <relative path> <line> <col>
-//!   usages <relative path> <line> <col> | comment <row|general> | sending [draft] | type <text> | key <keystroke> | frames | quit
+//!   film <frames> <prefix> | usages <relative path> <line> <col> | comment <row|general> | sending [draft] | type <text> | key <keystroke> | frames | quit
 //!   hover <x> <y> | viewed <relative path> | smooth <frames> <px> | swipe <frames> <px> [hold]
 //!   noise <0-4> (set the noise level and open its popover)
 //! Draw once (`shot`) before navigating: a hidden window lays out only when drawn.
@@ -57,6 +57,21 @@ pub fn run_script(window: AnyWindowHandle, app: WeakEntity<ReviewApp>, cx: &mut 
                             eprintln!("[script] snap failed: {e}");
                         }
                     });
+                }
+                // `film <frames> <prefix>`: draw a frame every 8 ms and save each as
+                // <prefix>-NN.png, to follow a motion frame by frame.
+                "film" => {
+                    let (n, prefix) = arg.split_once(' ').unwrap_or(("30", "frame"));
+                    for i in 0..n.parse::<usize>().unwrap_or(30) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            draw_for_input(window, cx);
+                            let path = format!("{prefix}-{i:02}.png");
+                            if let Err(e) = window.render_to_image().and_then(|img| Ok(img.save(&path)?)) {
+                                eprintln!("[script] film failed: {e}");
+                            }
+                        });
+                        cx.background_executor().timer(Duration::from_millis(8)).await;
+                    }
                 }
                 "wait-lsp" => {
                     // Poll until every started language server is ready (or give up after the given seconds).
