@@ -206,6 +206,10 @@ a range. Write Markdown and check **Preview** before posting.
 Reply to threads, resolve them, or edit and delete your own comments. New
 comments from other reviewers appear automatically. Press ⌘R to refresh.
 
+As in GitLab, the header counts the unresolved threads. Its ˄ and ˅ buttons, or ⌥⇧↑
+and ⌥⇧↓, step through them in order, opening any collapsed file or outdated group they
+are in.
+
 In the scrolling diff, click **Show N unchanged lines** to expand the context.
 Use **Mark reviewed up to here** to set a checkpoint for **Since my last review**.
 Mark a file **Viewed** to collapse it. GitHub syncs this flag with the web UI.
@@ -285,6 +289,7 @@ To scroll to the top and bottom there, use Ctrl+Home / Ctrl+End, and F3 / ⇧F3 
 | Open the context menu | Right-click |
 | Go back / forward | ⌘← / ⌘→, ⌘[ / ⌘] or ⌃- / ⌃⇧- |
 | Next / previous changed file | ⌥↓ / ⌥↑ |
+| Next / previous unresolved thread | ⌥⇧↓ / ⌥⇧↑ or ⌥F9 / ⌥⇧F9 |
 | Go to file / symbol | ⌘P / ⌘T |
 | Find in current view | ⌘F |
 | Next / previous match | ⌘G / ⌘⇧G or F3 / ⇧F3 |
@@ -319,6 +324,7 @@ keeps the VS Code keys for everything else.
 | Go to definition / find usages | `gd` / `gr` |
 | Go back / forward | `Ctrl+O` / `Ctrl+I` |
 | Next / previous changed file | `]f` / `[f` |
+| Next / previous unresolved thread | `]t` / `[t` |
 | Find, then next / previous match | `/`, then Enter and `n` / `N` |
 
 ⌘-click and the other mouse actions can’t be changed.

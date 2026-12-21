@@ -108,6 +108,24 @@ pub enum Row {
     Notice(SharedString),
 }
 
+/// What hides a thread from the rows: a closed group of threads, or its file, collapsed.
+#[derive(Clone, Debug)]
+enum Hidden {
+    Group(String),
+    File(String),
+}
+
+/// A thread still open for the reader to settle: resolvable, and not resolved yet.
+pub fn needs_resolving(d: &Discussion) -> bool {
+    d.resolvable && !d.resolved && !d.is_system()
+}
+
+/// Whether a thread anchored at `a` belongs to the changed file `f`.
+fn on_file(a: &crate::forge::Anchor, f: &ChangedFile) -> bool {
+    a.new_path == f.diff.new_path
+        || a.old_path == f.diff.old_path && f.diff.status == crate::diff_model::FileStatus::Deleted
+}
+
 /// The height of a row that stands for hidden lines.
 const SUMMARY_HEIGHT: Pixels = px(24.);
 
@@ -478,6 +496,10 @@ pub struct CodeView {
     built_gen: u64,
     pending_reveal: Option<(u32, Option<usize>)>,
     pending_file: Option<String>,
+    /// A jump to the next (1) or previous (-1) unresolved thread, waiting for the rows.
+    pending_thread: Option<i32>,
+    /// The thread the last such jump went to.
+    current_thread: Option<String>,
     /// Files listed when rows were last built, and which of them showed their lines.
     listed: Vec<String>,
     open: HashSet<String>,
@@ -563,6 +585,8 @@ impl CodeView {
             built_gen: 0,
             pending_reveal: None,
             pending_file: None,
+            pending_thread: None,
+            current_thread: None,
             listed: vec![],
             open: HashSet::new(),
             slides: vec![],
@@ -737,6 +761,9 @@ impl CodeView {
         }
         if let Some(path) = self.pending_file.take() {
             self.reveal_file(&path, cx);
+        }
+        if let Some(dir) = self.pending_thread.take() {
+            self.jump_thread(dir, cx);
         }
         cx.notify();
     }
@@ -1032,13 +1059,10 @@ impl CodeView {
             let mut unplaced = vec![];
             let lines: Vec<&crate::diff_model::DiffLine> =
                 f.diff.hunks.iter().flat_map(|h| &h.lines).collect();
-            for d in discussions.iter().filter(|d| {
-                d.anchor.as_ref().is_some_and(|a| {
-                    a.new_path == f.diff.new_path
-                        || a.old_path == f.diff.old_path
-                            && f.diff.status == crate::diff_model::FileStatus::Deleted
-                })
-            }) {
+            for d in discussions
+                .iter()
+                .filter(|d| d.anchor.as_ref().is_some_and(|a| on_file(a, f)))
+            {
                 let a = d.anchor.as_ref().unwrap();
                 // An outdated thread goes on the line its own line became, once that is known.
                 let followed = d
@@ -1585,6 +1609,109 @@ impl CodeView {
             });
             cx.notify();
         }
+    }
+
+    /// The unresolved threads of the changes, in the order they are listed, each with the row
+    /// that stands for it: its own, or that of the closed group or collapsed file holding it,
+    /// and what opens that.
+    fn unresolved_threads(&self, cx: &App) -> Vec<(usize, String, Option<Hidden>)> {
+        let Some(app) = self.app(cx) else {
+            return vec![];
+        };
+        let unresolved = |id: &str| app.discussion(id).is_some_and(needs_resolving);
+        let mut out = vec![];
+        for (ix, row) in self.rows.iter().enumerate() {
+            match row {
+                Row::Thread(id) if unresolved(id) => out.push((ix, id.clone(), None)),
+                Row::ThreadGroup { ids, key, .. } if !self.open_groups.contains(key) => out.extend(
+                    ids.iter()
+                        .filter(|id| unresolved(id))
+                        .map(|id| (ix, id.clone(), Some(Hidden::Group(key.clone())))),
+                ),
+                Row::FileHeader(fi) => {
+                    let Some(f) = app.diff().and_then(|d| d.files.get(*fi)) else {
+                        continue;
+                    };
+                    if !self.is_collapsed(f, app) {
+                        continue;
+                    }
+                    out.extend(
+                        app.discussions()
+                            .iter()
+                            .filter(|d| {
+                                needs_resolving(d)
+                                    && d.anchor.as_ref().is_some_and(|a| on_file(a, f))
+                            })
+                            .map(|d| (ix, d.id.clone(), Some(Hidden::File(f.path().to_string())))),
+                    );
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Scroll to the next (`dir` 1) or previous (-1) unresolved thread, round from the last to
+    /// the first, opening the file or group it is in.
+    pub fn jump_thread(&mut self, dir: i32, cx: &mut Context<Self>) {
+        if self.rows.is_empty() || self.stale(cx) {
+            self.pending_thread = Some(dir);
+            cx.notify();
+            return;
+        }
+        let threads = self.unresolved_threads(cx);
+        if threads.is_empty() {
+            return;
+        }
+        // From the thread jumped to last while it is on screen, else from the top of the view.
+        let current = self.current_thread.as_ref().and_then(|cur| {
+            threads.iter().position(|(ix, id, hidden)| {
+                id == cur && hidden.is_none() && self.list.bounds_for_item(*ix).is_some()
+            })
+        });
+        let n = threads.len();
+        let target = match current {
+            Some(k) if dir > 0 => (k + 1) % n,
+            Some(k) => (k + n - 1) % n,
+            None => {
+                let top = self.list.logical_scroll_top().item_ix;
+                if dir > 0 {
+                    threads.iter().position(|(ix, ..)| *ix > top).unwrap_or(0)
+                } else {
+                    threads
+                        .iter()
+                        .rposition(|(ix, ..)| *ix < top)
+                        .unwrap_or(n - 1)
+                }
+            }
+        };
+        let (_, id, hidden) = threads[target].clone();
+        match hidden {
+            Some(Hidden::Group(key)) => {
+                self.open_groups.insert(key);
+                self.rebuild(cx);
+            }
+            Some(Hidden::File(path)) => self.toggle_collapsed(&path, false, cx),
+            None => {}
+        }
+        let Some(ix) = self
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Thread(t) if *t == id))
+        else {
+            return;
+        };
+        // A few of the lines above show what the thread is about.
+        let mut top = ix;
+        while ix - top < 3 && top > 0 && matches!(self.rows[top - 1], Row::Line(_)) {
+            top -= 1;
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: top,
+            offset_in_item: px(0.),
+        });
+        self.current_thread = Some(id);
+        cx.notify();
     }
 
     // ------------------------------------------------------------ interaction

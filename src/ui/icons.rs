@@ -17,6 +17,9 @@ pub const PR_CLOSED: &str = "icons/pr-closed.svg";
 /// Disclosure chevrons: collapsed points right, open points down.
 pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+pub const CHEVRON_UP: &str = "icons/chevron-up.svg";
+/// Two speech bubbles, one behind the other: comment threads.
+pub const THREADS: &str = "icons/threads.svg";
 /// The tick inside a checked checkbox.
 pub const CHECK: &str = "icons/check.svg";
 /// Noise hidden, the default: a clean wave.
@@ -43,13 +46,15 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 21] = [
+const ALL: [&str; 23] = [
     PR_OPEN,
     PR_DRAFT,
     PR_MERGED,
     PR_CLOSED,
     CHEVRON_RIGHT,
     CHEVRON_DOWN,
+    CHEVRON_UP,
+    THREADS,
     CHECK,
     SIGNAL,
     NOISE,
@@ -84,6 +89,10 @@ fn source(path: &str) -> Option<String> {
         // Drawn heavier than the PR icons: they show at 12px, where a thin stroke fades.
         CHEVRON_RIGHT => r#"<path stroke-width="2" d="m6 3.5 4.5 4.5L6 12.5"/>"#,
         CHEVRON_DOWN => r#"<path stroke-width="2" d="m3.5 6 4.5 4.5L12.5 6"/>"#,
+        CHEVRON_UP => r#"<path stroke-width="2" d="m3.5 10 4.5-4.5 4.5 4.5"/>"#,
+        THREADS => {
+            r#"<path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h6A1.5 1.5 0 0 1 11 3.5v4A1.5 1.5 0 0 1 9.5 9H6l-2.5 2V9A1.5 1.5 0 0 1 2 7.5z"/><path d="M11 5.5h1.5A1.5 1.5 0 0 1 14 7v4a1.5 1.5 0 0 1-1.5 1.5V14l-2.5-1.5H7.5A1.5 1.5 0 0 1 6 11v-.5"/>"#
+        }
         CHECK => r#"<path stroke-width="2.5" d="m3.5 8.5 3 3 6-7"/>"#,
         SIGNAL => r#"<path d="M1.5 8c1.6-4.5 3.2-4.5 4.8 0s3.2 4.5 4.8 0c.9-2.5 2-3.5 3.4-3"/>"#,
         NOISE => {
