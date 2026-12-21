@@ -115,9 +115,24 @@ fn open_shortcuts(review: &mut Review) {
     review.click("section-keyboard");
 }
 
+/// Scroll the settings until `selector` is on screen, then click it.
+fn click_setting(review: &mut Review, selector: &str) {
+    for _ in 0..40 {
+        let section = review.bounds("settings-section").unwrap();
+        let shown = review
+            .bounds(selector)
+            .is_some_and(|b| b.top() >= section.top() && b.bottom() <= section.bottom());
+        if shown {
+            break;
+        }
+        review.scroll_over("settings-section", 60.);
+    }
+    review.click(selector);
+}
+
 /// Press `keys` as the new shortcut and wait for the recording to end.
 fn record(review: &mut Review, button: &str, keys: &str) {
-    review.click(button);
+    click_setting(review, button);
     assert!(review.bounds("key-recorder").is_some());
     review.keys(keys);
     review.advance(1100);
@@ -177,8 +192,8 @@ fn settings_change_shortcuts_at_once_and_save_them() {
     );
 
     open_shortcuts(&mut review);
-    review.click("key-reset:find-usages");
-    review.click("key-reset:toggle-sidebar");
+    click_setting(&mut review, "key-reset:find-usages");
+    click_setting(&mut review, "key-reset:toggle-sidebar");
     assert_eq!(file(&review), "[keys]\n");
     review.click("settings-done");
     review.keys("secondary-b");

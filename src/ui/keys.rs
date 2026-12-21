@@ -125,6 +125,23 @@ const COMMANDS: &[Command] = &[
         vim: Some(both(&["[ f", "alt-up"])),
     },
     Command {
+        name: "next-thread",
+        about: "Next unresolved thread",
+        action: || Box::new(NextThread),
+        // VS Code's "Go to Next Comment Thread" is Alt+F9.
+        vscode: both(&["alt-shift-down", "alt-f9"]),
+        jetbrains: None,
+        vim: Some(both(&["] t", "alt-shift-down"])),
+    },
+    Command {
+        name: "previous-thread",
+        about: "Previous unresolved thread",
+        action: || Box::new(PrevThread),
+        vscode: both(&["alt-shift-up", "alt-shift-f9"]),
+        jetbrains: None,
+        vim: Some(both(&["[ t", "alt-shift-up"])),
+    },
+    Command {
         name: "go-to-file",
         about: "Go to file",
         action: || Box::new(FileFinder),

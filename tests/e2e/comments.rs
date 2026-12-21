@@ -441,3 +441,144 @@ fn a_comment_that_timed_out_but_landed_shows_up() {
     });
     assert_eq!(text, "Why 20?", "with its text");
 }
+
+/// `long_files_repo` with threads on a.txt line 100, b.txt line 50 (resolved), c.txt line 10
+/// and an outdated one on c.txt. The repo goes with it.
+fn review_with_threads() -> (crate::harness::TestRepo, Review) {
+    let repo = crate::long_files_repo();
+    let head = repo.git(&["rev-parse", "feature"]).trim().to_string();
+    let review = Review::open_with(&repo, "main", "feature", move |f| {
+        let anchor = |path: &str, line: u32, sha: &str| bikeshedder::forge::Anchor {
+            old_path: path.into(),
+            new_path: path.into(),
+            old_line: None,
+            new_line: Some(line),
+            start: None,
+            head_sha: sha.into(),
+            base_sha: String::new(),
+            start_sha: String::new(),
+        };
+        for (body, path, line, sha) in [
+            ("on a", "a.txt", 100, head.as_str()),
+            ("on b", "b.txt", 50, head.as_str()),
+            ("outdated on c", "c.txt", 5, "old"),
+            ("on c", "c.txt", 10, head.as_str()),
+        ] {
+            f.post_comment(&NewComment {
+                body: body.into(),
+                anchor: Some(anchor(path, line, sha)),
+                reply_to: None,
+                draft: false,
+            })
+            .unwrap();
+        }
+        let snap = f.load().unwrap();
+        let b = snap
+            .discussions
+            .iter()
+            .find(|d| d.notes[0].body == "on b")
+            .unwrap();
+        f.set_resolved(b, true).unwrap();
+        Arc::new(f)
+    });
+    (repo, review)
+}
+
+fn thread_id(review: &Review, body: &str) -> String {
+    review.read(|app| {
+        app.discussions()
+            .iter()
+            .find(|d| d.notes[0].body == body)
+            .unwrap()
+            .id
+            .clone()
+    })
+}
+
+/// The body of the thread at the top of the view, with at most three lines above it.
+fn thread_on_top(review: &Review) -> Option<String> {
+    review
+        .read_view(|v| {
+            let top = v.scroll_top().item_ix;
+            v.rows
+                .iter()
+                .enumerate()
+                .skip(top)
+                .take(4)
+                .find_map(|(_, r)| match r {
+                    Row::Thread(id) => Some(id.clone()),
+                    _ => None,
+                })
+        })
+        .map(|id| review.read(|app| app.discussion(&id).unwrap().notes[0].body.clone()))
+}
+
+#[test]
+fn the_header_counts_unresolved_threads_and_steps_through_them() {
+    let (_repo, mut review) = review_with_threads();
+    assert_eq!(review.read(|app| app.thread_counts()), (3, 4));
+    assert!(review.bounds("unresolved-threads").is_some());
+
+    review.click("next-thread");
+    assert_eq!(thread_on_top(&review).as_deref(), Some("on a"));
+    review.click("next-thread");
+    assert_eq!(
+        thread_on_top(&review).as_deref(),
+        Some("outdated on c"),
+        "skips the resolved thread and opens the outdated threads"
+    );
+    review.click("next-thread");
+    assert_eq!(thread_on_top(&review).as_deref(), Some("on c"));
+    review.click("next-thread");
+    assert_eq!(
+        thread_on_top(&review).as_deref(),
+        Some("on a"),
+        "goes round"
+    );
+    review.click("prev-thread");
+    assert_eq!(
+        thread_on_top(&review).as_deref(),
+        Some("on c"),
+        "and back round"
+    );
+}
+
+#[test]
+fn the_thread_keys_open_a_collapsed_file() {
+    let (_repo, mut review) = review_with_threads();
+    let view = review.view();
+    review
+        .cx
+        .update(|_, cx| view.update(cx, |v, cx| v.toggle_collapsed("a.txt", true, cx)));
+    review.finish_animations();
+    let a = thread_id(&review, "on a");
+    assert!(!review.read_view(|v| {
+        v.rows
+            .iter()
+            .any(|r| matches!(r, Row::Thread(t) if *t == a))
+    }));
+
+    review.keys("alt-shift-down");
+    assert_eq!(thread_on_top(&review).as_deref(), Some("on a"));
+    review.keys("alt-shift-up");
+    assert_eq!(
+        thread_on_top(&review).as_deref(),
+        Some("on c"),
+        "the last one, round from the first"
+    );
+}
+
+#[test]
+fn the_header_says_when_every_thread_is_resolved() {
+    let (_repo, mut review) = review_with_threads();
+    for _ in 0..3 {
+        review.click("next-thread");
+        let body = thread_on_top(&review).expect("a thread on top");
+        let id = thread_id(&review, &body);
+        review.click(&format!("resolve:{id}"));
+        review.finish_animations();
+    }
+    assert_eq!(review.read(|app| app.thread_counts()), (0, 4));
+    assert!(review.bounds("unresolved-threads").is_none());
+    assert!(review.bounds("threads-resolved").is_some());
+}

@@ -1184,6 +1184,25 @@ impl ReviewApp {
         self.discussions().iter().find(|d| d.id == id)
     }
 
+    /// Threads still to resolve, and all that can be resolved.
+    pub fn thread_counts(&self) -> (usize, usize) {
+        let resolvable = self
+            .discussions()
+            .iter()
+            .filter(|d| d.resolvable && !d.is_system());
+        let total = resolvable.clone().count();
+        let open = resolvable.filter(|d| !d.resolved).count();
+        (open, total)
+    }
+
+    /// Show the next (`dir` 1) or previous (-1) unresolved thread in the changes.
+    pub fn jump_thread(&mut self, dir: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_changes(window, cx);
+        if let Some(v) = self.changes_view.clone() {
+            self.defer_view(v, cx, move |v, cx| v.jump_thread(dir, cx));
+        }
+    }
+
     pub fn pending_count(&self) -> usize {
         self.discussions()
             .iter()
@@ -2843,6 +2862,7 @@ impl ReviewApp {
                 cx,
             )),
         )
+        .children(self.render_thread_nav(cx))
         .child(
             in_title_bar(h_flex())
                 .gap_2()
@@ -2870,6 +2890,70 @@ impl ReviewApp {
         )
         .children(right_controls)
         .into_any_element()
+    }
+
+    /// How many threads are unresolved, with buttons to step through them, as in GitLab.
+    fn render_thread_nav(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = palette(cx);
+        let (open, total) = self.thread_counts();
+        if total == 0 {
+            return None;
+        }
+        if open == 0 {
+            return Some(
+                h_flex()
+                    .debug_selector(|| "threads-resolved".into())
+                    .flex_none()
+                    .gap_1()
+                    .text_size(LABEL_SIZE)
+                    .text_color(p.add_fg)
+                    .child(super::icons::icon(super::icons::CHECK, p.add_fg, px(12.)))
+                    .child("All threads resolved")
+                    .into_any_element(),
+            );
+        }
+        let step = |id: &'static str, icon: &'static str, tip: String, dir: i32| {
+            in_title_bar(div())
+                .id(id)
+                .debug_selector(move || id.into())
+                .flex_none()
+                .p_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .child(super::icons::icon(icon, p.muted, px(14.)))
+                .on_click(cx.listener(move |app, _, window, cx| app.jump_thread(dir, window, cx)))
+        };
+        let next = super::keys::hint("Next unresolved thread", &NextThread, cx);
+        let prev = super::keys::hint("Previous unresolved thread", &PrevThread, cx);
+        let label = format!(
+            "{open} unresolved thread{}",
+            if open == 1 { "" } else { "s" }
+        );
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_0p5()
+                .child(
+                    in_title_bar(h_flex())
+                        .id("unresolved-threads")
+                        .debug_selector(|| "unresolved-threads".into())
+                        .gap_1()
+                        .pr_1()
+                        .text_color(p.muted)
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                        })
+                        .child(super::icons::icon(super::icons::THREADS, p.muted, px(14.)))
+                        .child(open.to_string()),
+                )
+                .child(step("prev-thread", super::icons::CHEVRON_UP, prev, -1))
+                .child(step("next-thread", super::icons::CHEVRON_DOWN, next, 1))
+                .into_any_element(),
+        )
     }
 
     fn render_trail(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -3761,6 +3845,12 @@ impl Render for ReviewApp {
                     app.defer_view(v, cx, |v, cx| v.jump_file(1, cx));
                 }
             }))
+            .on_action(
+                cx.listener(|app, _: &NextThread, window, cx| app.jump_thread(1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &PrevThread, window, cx| app.jump_thread(-1, window, cx)),
+            )
             .on_action(cx.listener(|app, _: &PrevFile, window, cx| {
                 app.go_to_changes(window, cx);
                 if let Some(v) = app.changes_view.clone() {

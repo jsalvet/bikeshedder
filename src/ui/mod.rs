@@ -51,6 +51,8 @@ actions!(
         FinishReview,
         NextFile,
         PrevFile,
+        NextThread,
+        PrevThread,
         ToggleMode,
         ToggleNoise,
         ToggleFrameStats,

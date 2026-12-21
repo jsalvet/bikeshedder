@@ -88,6 +88,8 @@ pub fn set(cx: &App) {
             MenuItem::separator(),
             MenuItem::action("Next Changed File", NextFile),
             MenuItem::action("Previous Changed File", PrevFile),
+            MenuItem::action("Next Unresolved Thread", NextThread),
+            MenuItem::action("Previous Unresolved Thread", PrevThread),
             MenuItem::separator(),
             MenuItem::action("Go to File…", FileFinder),
             MenuItem::action("Go to Symbol…", SymbolSearch),
