@@ -189,12 +189,16 @@ bs
 
 | List | Shows | Shortcut |
 | --- | --- | --- |
-| For review | Those waiting for your review, or that of your GitHub teams | ⌘1 |
-| Mine | Those you opened | ⌘2 |
-| All | Everything in your projects, [those you have cloned](#your-projects) first | ⌘3 |
+| Repository | Everything in the project of the clone you run `bs` in | ⌘1 |
+| For review | Those waiting for your review, or that of your GitHub teams | ⌘2 |
+| Mine | Those you opened | ⌘3 |
+| All | Everything in your projects, [those you have cloned](#your-projects) first | ⌘4 |
+
+`bs` starts with the first list. Outside a clone there is no **Repository**, and the others move
+up to ⌘1 to ⌘3.
 
 Type to filter by title, project, number or author, then press Enter or click to open one.
-Inside a clone, its own project comes first. Press ⌘R to look again and Esc to close.
+Inside a clone, its own project comes first in every list. Press ⌘R to look again and Esc to close.
 
 Reviews you have given leave **For review** until someone asks you again. The lists have a
 limit, such as the newest 100 from each host, and say so when there are more.

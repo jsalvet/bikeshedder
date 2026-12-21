@@ -40,7 +40,7 @@ pub enum Problem {
 pub trait Services: Send + Sync {
     /// The hosts of a kind that the user is signed in to.
     fn hosts(&self, kind: ForgeKind) -> Result<Vec<String>, Problem>;
-    /// A list of reviews there, of `projects` if it is `Projects`.
+    /// A list of reviews there, of `projects` if it is `Projects` or `Here`.
     fn list(
         &self,
         list: List,
@@ -72,15 +72,17 @@ pub enum List {
     Projects,
     /// Those in every project the user is a member of.
     Member,
+    /// Those in the project of the clone `bs` runs in, which are asked for as with `Projects`.
+    Here,
 }
 
 impl List {
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 
     /// What a list has when a service has more than it lists at once.
     pub fn limits(self, kind: ForgeKind) -> String {
         match (self, kind) {
-            (List::Projects, _) => format!("the newest {LIMIT} of each project"),
+            (List::Projects | List::Here, _) => format!("the newest {LIMIT} of each project"),
             (List::Member, ForgeKind::GitHub) => format!(
                 "the newest {GITHUB_PER_REPOSITORY} of each of your {LIMIT} most active repositories"
             ),
@@ -101,7 +103,7 @@ const GITLAB_PROJECTS: usize = 50;
 /// For `Member`, which asks for all repositories at once, GitHub has no time for more of each.
 const GITHUB_PER_REPOSITORY: usize = 30;
 
-/// The query for a list, of `projects` if it is `Projects`. It calls every list of reviews in it
+/// The query for a list, of `projects` if it is `Projects` or `Here`. It calls every list of reviews in it
 /// `list`, for `parse` to find.
 fn github_query(list: List, projects: &[String]) -> String {
     let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt author { login } repository { nameWithOwner } } }";
@@ -126,7 +128,7 @@ fn github_query(list: List, projects: &[String]) -> String {
                 "query {{ viewer {{ projects: repositories(first: {LIMIT}, affiliations: {who}, ownerAffiliations: {who}, orderBy: {{field: PUSHED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ {list} }} }} }} }}"
             )
         }
-        List::Projects => {
+        List::Projects | List::Here => {
             let list = list_of(LIMIT);
             let projects = projects
                 .iter()
@@ -163,7 +165,7 @@ fn gitlab_query(list: List, projects: &[String], states: bool) -> String {
         List::Mine => format!(
             "query {{ currentUser {{ list: authoredMergeRequests({args}) {{ {reviews} }} }} }}"
         ),
-        List::Projects | List::Member => {
+        List::Projects | List::Member | List::Here => {
             let which = if list == List::Member {
                 format!("membership: true, sort: \"latest_activity_desc\", first: {LIMIT}")
             } else {
@@ -215,7 +217,7 @@ impl Services for Cli {
         host: &str,
         projects: &[String],
     ) -> Result<Answer, Problem> {
-        if list != List::Projects {
+        if !matches!(list, List::Projects | List::Here) {
             return ask(list, kind, host, &[]);
         }
         let size = match kind {
@@ -609,6 +611,14 @@ mod tests {
         assert!(
             gitlab_query(List::Projects, &projects, true)
                 .contains(r#"fullPaths: ["group/app", "a/\"b"]"#)
+        );
+        assert_eq!(
+            github_query(List::Here, &projects),
+            github_query(List::Projects, &projects)
+        );
+        assert_eq!(
+            gitlab_query(List::Here, &projects, true),
+            gitlab_query(List::Projects, &projects, true)
         );
         for list in [List::ForReview, List::Mine, List::Member] {
             assert!(

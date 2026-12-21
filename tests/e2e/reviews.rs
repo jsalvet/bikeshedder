@@ -358,7 +358,8 @@ fn the_window_is_there_before_the_answers() {
 #[test]
 fn the_project_of_this_clone_comes_first() {
     let repo = clone_of("git@github.com:acme/lib.git");
-    let picker = Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    let mut picker = Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    picker.click("list-for-review");
     assert_eq!(picker.lines()[0], "acme/lib#7 Fix the parser");
     assert_eq!(picker.lines()[1], "acme/app#128 Show moved code");
 }
@@ -394,6 +395,7 @@ fn arrows_and_enter_open_a_review() {
     let repo = clone_of("https://gitlab.example.com/pay/core.git");
     let data = Arc::new(tempfile::tempdir().unwrap());
     let mut picker = Picker::open_in(&busy(), repo.path(), data);
+    picker.click("list-for-review");
     assert_eq!(picker.selected(), "gitlab.example.com/pay/core!42");
     picker.keys("down down down down");
     assert_eq!(picker.selected(), "github.com/acme/lib!7");
@@ -412,6 +414,7 @@ fn arrows_and_enter_open_a_review() {
 fn a_click_opens_a_review() {
     let repo = clone_of("git@github.com:acme/app.git");
     let mut picker = Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    picker.click("list-for-review");
     picker.click("review:github.com/acme/app!128");
     assert_eq!(picker.opened()[0].0, "github.com/acme/app!128");
 }
@@ -420,6 +423,7 @@ fn a_click_opens_a_review() {
 fn a_review_that_is_open_gets_the_focus() {
     let repo = clone_of("git@github.com:acme/app.git");
     let mut picker = Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    picker.click("list-for-review");
     let address = instance::address("github.com/acme/app!128");
     std::fs::create_dir_all(address.parent().unwrap()).unwrap();
     let window = instance::Listener::bind(&address).unwrap();
@@ -733,7 +737,7 @@ fn all_includes_the_project_of_this_clone() {
         Arc::new(tempfile::tempdir().unwrap()),
     );
     platforms.take_asked();
-    picker.keys("secondary-3");
+    picker.keys("secondary-4");
     assert_eq!(
         platforms.take_asked(),
         [
@@ -742,6 +746,80 @@ fn all_includes_the_project_of_this_clone() {
             (List::Member, GITLAB.into(), vec![])
         ]
     );
+}
+
+#[test]
+fn the_repository_tab_is_there_only_inside_a_clone() {
+    let platforms = busy_lists();
+    let mut picker = Picker::open(&platforms);
+    assert!(!picker.has("list-here"));
+    picker.keys("secondary-4");
+    assert_eq!(picker.lines().len(), 3, "there is no fourth list");
+    // Each holds the lock that keeps tests apart.
+    drop(picker);
+
+    let open = |url| {
+        let repo = clone_of(url);
+        let data = Arc::new(tempfile::tempdir().unwrap());
+        (Picker::open_in(&platforms, repo.path(), data), repo)
+    };
+    let (mut picker, _repo) = open("git@github.com:acme/app.git");
+    assert!(picker.has("list-here"));
+    assert_eq!(
+        picker.placeholder(),
+        ("Nothing is open in acme/app".into(), "On github.com".into()),
+        "only the service of its project is asked"
+    );
+    drop(picker);
+
+    let (mut picker, _repo) = open("git@bitbucket.org:acme/app.git");
+    assert!(!picker.has("list-here"), "no service has its project");
+    assert_eq!(picker.lines().len(), 3, "it starts with those for review");
+}
+
+#[test]
+fn inside_a_clone_it_starts_with_the_reviews_of_its_project() {
+    // A clone of a fork, whose reviews are in the project it was forked from.
+    let repo = clone_of("git@github.com:me/app.git");
+    repo.git(&["remote", "add", "upstream", "https://github.com/acme/app"]);
+    let platforms = busy_lists();
+    platforms.answer_list(
+        List::Here,
+        GITHUB,
+        &[
+            review(GITHUB, "acme/app", 99, "Someone's change", "eve", 20),
+            review(GITHUB, "acme/app", 140, "My change", "me", 2),
+        ],
+    );
+    let data = Arc::new(tempfile::tempdir().unwrap());
+    let mut picker = Picker::open_in(&platforms, repo.path(), data.clone());
+    let asked = [(
+        List::Here,
+        GITHUB.to_string(),
+        vec!["acme/app".to_string(), "me/app".into()],
+    )];
+    assert_eq!(platforms.take_asked(), asked, "and nothing else");
+    assert_eq!(
+        picker.notes(),
+        ["acme/app#140 My change", "acme/app#99 Someone's change"],
+        "newest first, and cloned"
+    );
+    picker.keys("secondary-2");
+    assert_eq!(picker.lines().len(), 3, "for review comes second");
+    platforms.take_asked();
+    picker.keys("secondary-r");
+    assert_eq!(picker.lines().len(), 3, "refreshing stays on the list");
+    picker.keys("secondary-1");
+    picker.type_text("someone");
+    picker.keys("enter");
+    assert_eq!(picker.opened()[0].0, "github.com/acme/app!99");
+    drop(picker);
+
+    // The next time, with the services known from the start.
+    platforms.take_asked();
+    let picker = Picker::open_in(&platforms, repo.path(), data);
+    assert_eq!(platforms.take_asked(), asked);
+    assert_eq!(picker.lines().len(), 2);
 }
 
 #[test]

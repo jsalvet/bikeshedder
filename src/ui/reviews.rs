@@ -1,5 +1,5 @@
-//! The window `bs` opens without arguments: the reviews waiting for the user, their own or all
-//! in their projects, to pick one. Those in the projects
+//! The window `bs` opens without arguments: the reviews waiting for the user, their own, all in
+//! their projects or, inside a clone, those of its project, to pick one. Those in the projects
 //! of the settings, which have a clone, come before the others.
 
 use super::app::modal_layer;
@@ -35,13 +35,15 @@ const KINDS: [ForgeKind; 2] = [ForgeKind::GitHub, ForgeKind::GitLab];
 /// What the switch at the top chooses from.
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
+    /// The project of the clone `bs` runs in. Only there, and it starts here then.
+    Here,
     ForReview,
     Mine,
     All,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::ForReview, Tab::Mine, Tab::All];
+    const ALL: [Tab; 4] = [Tab::Here, Tab::ForReview, Tab::Mine, Tab::All];
 
     /// What to ask the services for. For All, the projects with a clone are the quicker answer.
     fn lists(self) -> &'static [List] {
@@ -49,6 +51,7 @@ impl Tab {
             Tab::ForReview => &[List::ForReview],
             Tab::Mine => &[List::Mine],
             Tab::All => &[List::Projects, List::Member],
+            Tab::Here => &[List::Here],
         }
     }
 }
@@ -133,6 +136,10 @@ pub struct ReviewPicker {
     unusable: Vec<(ForgeKind, Problem)>,
     /// Host and project of the remotes of the clone that `bs` runs in.
     here: Vec<(String, String)>,
+    /// Finding those out. Nothing is asked before, as it decides which list to start with.
+    locating: bool,
+    /// Whether to offer their list: not if they are on none of the services.
+    offers_here: bool,
     /// Projects the app has made clones of, also if they are not on the user's list.
     own_clones: HashSet<String>,
     settings: Option<Entity<Settings>>,
@@ -199,17 +206,27 @@ impl ReviewPicker {
             let here = cx
                 .background_executor()
                 .spawn(async move {
-                    git::repo_root(&dir)
+                    let mut remotes = git::repo_root(&dir)
                         .map(|root| git::remotes(&root))
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    // A fork's reviews are in the project it was forked from, which names the tab.
+                    remotes.sort_by_key(|(name, _)| name != "upstream");
+                    remotes
                         .iter()
                         .filter_map(|(_, url)| cli::parse_remote(url))
                         .collect::<Vec<_>>()
                 })
                 .await;
             let _ = this.update(cx, |p, cx| {
+                p.locating = false;
+                p.offers_here = !here.is_empty();
                 p.here = here;
-                p.projects_changed(cx);
+                if p.offers_here {
+                    p.tab = Tab::Here;
+                }
+                p.check_here();
+                p.ask_rest(cx);
+                p.update_rows(cx);
             });
         });
         let mut p = Self {
@@ -223,6 +240,8 @@ impl ReviewPicker {
             finding: vec![],
             unusable: vec![],
             here: vec![],
+            locating: true,
+            offers_here: false,
             own_clones: HashSet::new(),
             settings: None,
             rows: vec![],
@@ -308,7 +327,23 @@ impl ReviewPicker {
                 }
             })
             .detach();
+        self.check_here();
+        self.ask_rest(cx);
         self.update_rows(cx);
+    }
+
+    /// Once all services are known, offer the list of this clone's project only if one has it.
+    fn check_here(&mut self) {
+        if self.locating || !self.finding.is_empty() {
+            return;
+        }
+        self.offers_here = self
+            .services
+            .iter()
+            .any(|s| !self.here_on(&s.host).is_empty());
+        if !self.offers_here && self.tab == Tab::Here {
+            self.tab = Tab::ForReview;
+        }
     }
 
     /// Ask a service for what the tab shows. What it answered before shows until then.
@@ -325,18 +360,21 @@ impl ReviewPicker {
                 });
                 self.services.len() - 1
             });
+        if self.locating {
+            return;
+        }
         for &list in self.tab.lists() {
             if self.services[ix].lists[list as usize].asked {
                 continue;
             }
-            let projects = if list == List::Projects {
-                self.projects_on(&host, cx)
-            } else {
-                vec![]
+            let projects = match list {
+                List::Projects => self.projects_on(&host, cx),
+                List::Here => self.here_on(&host),
+                _ => vec![],
             };
             let reviews = &mut self.services[ix].lists[list as usize];
             reviews.asked = true;
-            if list == List::Projects && projects.is_empty() {
+            if matches!(list, List::Projects | List::Here) && projects.is_empty() {
                 *reviews = Reviews {
                     asked: true,
                     ..Default::default()
@@ -411,6 +449,25 @@ impl ReviewPicker {
         projects
     }
 
+    /// The projects of the clone `bs` runs in that are on a host.
+    fn here_on(&self, host: &str) -> Vec<String> {
+        let mut projects: Vec<String> = vec![];
+        for (_, project) in self.here.iter().filter(|(h, _)| same_host(h, host)) {
+            if !projects.iter().any(|p| p.eq_ignore_ascii_case(project)) {
+                projects.push(project.clone());
+            }
+        }
+        projects
+    }
+
+    /// The tabs of the switch: that of this clone's project only inside one.
+    fn tabs(&self) -> Vec<Tab> {
+        Tab::ALL
+            .into_iter()
+            .filter(|&t| t != Tab::Here || self.offers_here)
+            .collect()
+    }
+
     fn projects_changed(&mut self, cx: &mut Context<Self>) {
         for service in &mut self.services {
             service.lists[List::Projects as usize].asked = false;
@@ -450,7 +507,11 @@ impl ReviewPicker {
     }
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        if self.tab == tab || matches!(self.chosen, Some(Chosen::Opening(_))) {
+        if self.tab == tab
+            || self.locating
+            || matches!(self.chosen, Some(Chosen::Opening(_)))
+            || !self.tabs().contains(&tab)
+        {
             return;
         }
         self.tab = tab;
@@ -472,7 +533,7 @@ impl ReviewPicker {
     fn waiting_for(&self) -> Option<String> {
         let mut hosts: Vec<&str> = self
             .shown()
-            .filter(|(_, _, r)| r.asking.is_some())
+            .filter(|(_, _, r)| self.locating || r.asking.is_some())
             .map(|(s, ..)| s.host.as_str())
             .collect();
         hosts.dedup();
@@ -488,6 +549,13 @@ impl ReviewPicker {
             .map(program)
             .collect();
         (!clis.is_empty()).then(|| format!("Checking your {} login…", clis.join(" and ")))
+    }
+
+    /// The project of the clone `bs` runs in, or of what it was forked from.
+    fn here_name(&self) -> &str {
+        self.here
+            .first()
+            .map_or("", |(_, project)| project.as_str())
     }
 
     fn is_here(&self, t: &Target) -> bool {
@@ -852,7 +920,9 @@ impl ReviewPicker {
         }
         let mut asked: Vec<&str> = self
             .shown()
-            .filter(|(_, _, r)| r.problem.is_none())
+            .filter(|(s, _, r)| {
+                r.problem.is_none() && (self.tab != Tab::Here || !self.here_on(&s.host).is_empty())
+            })
             .map(|(s, ..)| s.host.as_str())
             .collect();
         asked.dedup();
@@ -860,9 +930,10 @@ impl ReviewPicker {
             return Some(("Couldn’t look for reviews".into(), "".into()));
         }
         let nothing = match self.tab {
-            Tab::ForReview => "Nothing is waiting for your review",
-            Tab::Mine => "You have nothing open",
-            Tab::All => "Nothing is open in your projects",
+            Tab::ForReview => "Nothing is waiting for your review".into(),
+            Tab::Mine => "You have nothing open".into(),
+            Tab::All => "Nothing is open in your projects".into(),
+            Tab::Here => format!("Nothing is open in {}", self.here_name()),
         };
         Some((nothing.into(), format!("On {}", asked.join(" and ")).into()))
     }
@@ -1049,9 +1120,18 @@ impl ReviewPicker {
     fn render_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let choice = |(ix, tab): (usize, Tab)| {
             let (id, label, tip) = match tab {
-                Tab::ForReview => ("list-for-review", "For review", "Waiting for your review"),
-                Tab::Mine => ("list-mine", "Mine", "Opened by you"),
-                Tab::All => ("list-all", "All", "Everything open in your projects"),
+                Tab::ForReview => (
+                    "list-for-review",
+                    "For review",
+                    "Waiting for your review".into(),
+                ),
+                Tab::Mine => ("list-mine", "Mine", "Opened by you".into()),
+                Tab::All => ("list-all", "All", "Everything open in your projects".into()),
+                Tab::Here => (
+                    "list-here",
+                    "Repository",
+                    format!("Everything open in {}", self.here_name()),
+                ),
             };
             let key = if cfg!(target_os = "macos") {
                 "⌘"
@@ -1067,11 +1147,13 @@ impl ReviewPicker {
                 on_click: Box::new(cx.listener(move |p, _, _, cx| p.show_tab(tab, cx))),
             }
         };
-        let choices = Tab::ALL.into_iter().enumerate().map(choice).collect();
+        let tabs = self.tabs();
+        let selected = tabs.iter().position(|&t| t == self.tab).unwrap_or(0);
+        let choices = tabs.into_iter().enumerate().map(choice).collect();
         in_title_bar(switch::sliding(
             cx.entity_id(),
             "reviews",
-            self.tab as usize,
+            selected,
             choices,
             cx,
         ))
@@ -1225,9 +1307,13 @@ impl Render for ReviewPicker {
             .on_key_down(cx.listener(
                 |p, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
                     _ if p.settings.is_some() => {}
-                    "1" | "2" | "3" if ev.keystroke.modifiers == Modifiers::secondary_key(cx) => {
+                    "1" | "2" | "3" | "4"
+                        if ev.keystroke.modifiers == Modifiers::secondary_key(cx) =>
+                    {
                         let ix = ev.keystroke.key.parse::<usize>().map_or(0, |n| n - 1);
-                        p.show_tab(Tab::ALL[ix], cx);
+                        if let Some(&tab) = p.tabs().get(ix) {
+                            p.show_tab(tab, cx);
+                        }
                         cx.stop_propagation();
                     }
                     "up" => p.move_selection(-1, cx),
@@ -1248,7 +1334,8 @@ impl Render for ReviewPicker {
                             .gap_3(),
                     )
                     .children(window_controls(Side::Left, window, cx))
-                    .child(self.render_switch(cx))
+                    // Not before its choices are known, so that they don't move.
+                    .when(!self.locating, |d| d.child(self.render_switch(cx)))
                     .child(div().flex_1())
                     .children(window_controls(Side::Right, window, cx)),
             )
