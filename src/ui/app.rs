@@ -3795,6 +3795,14 @@ impl Render for ReviewApp {
                     v.update(cx, |v, cx| v.copy_selection(cx));
                 }
             }))
+            .on_action(cx.listener(|app, _: &CopyLink, _, cx| {
+                // Deferred: the link is read from this app, which is being updated here.
+                if let Some(v) = app.active_view() {
+                    app.defer_view(v, cx, |v, cx| {
+                        v.copy_line_link(None, cx);
+                    });
+                }
+            }))
             .on_action(
                 cx.listener(|app, _: &gpui_component::input::SelectAll, _, cx| {
                     if let Some(v) = app.active_view() {

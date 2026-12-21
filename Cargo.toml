@@ -60,6 +60,7 @@ urlencoding = "2"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 sha1_smol = "1"
+sha2 = "0.11"
 ropey = "=2.0.0-beta.1"
 grep-searcher = "0.1"
 grep-regex = "0.1"

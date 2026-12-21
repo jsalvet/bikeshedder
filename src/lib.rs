@@ -7,6 +7,7 @@ pub mod generated;
 pub mod git;
 pub mod highlight;
 pub mod instance;
+pub mod links;
 pub mod lsp;
 pub mod markdown;
 pub mod search;

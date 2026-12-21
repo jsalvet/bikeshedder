@@ -10,6 +10,7 @@ mod comments;
 mod diff;
 mod finish;
 mod keys;
+mod links;
 mod lsp;
 #[cfg(target_os = "macos")]
 mod menu;

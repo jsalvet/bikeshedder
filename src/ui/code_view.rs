@@ -2056,6 +2056,111 @@ impl CodeView {
         }
     }
 
+    /// The lines a link would point at: the selected ones when the selection takes in `row` (or
+    /// when no row is given), else `row` or the text cursor's. As (first, last) rows, both lines
+    /// of the same file.
+    fn link_rows(&self, row: Option<usize>) -> Option<(usize, usize)> {
+        let selected = self.selection().map(|s| {
+            let (start, end) = s.ordered();
+            // A drag that ends at the very start of a line doesn't take that line.
+            let last = if end.1 == 0 && end.0 > start.0 {
+                end.0 - 1
+            } else {
+                end.0
+            };
+            (start.0, last)
+        });
+        let (from, to) = match (selected, row.or(self.cursor.map(|c| c.0))) {
+            (Some((a, b)), Some(r)) if row.is_none() || (a..=b).contains(&r) => (a, b),
+            (Some(range), None) => range,
+            (_, Some(r)) => (r, r),
+            (None, None) => return None,
+        };
+        let line = |ix: usize| match self.rows.get(ix) {
+            Some(Row::Line(l)) => Some(l),
+            _ => None,
+        };
+        let first = (from..=to).find(|&ix| line(ix).is_some())?;
+        let file = line(first)?.file;
+        let last = (first..=to)
+            .rev()
+            .find(|&ix| line(ix).is_some_and(|l| l.file == file))?;
+        Some((first, last))
+    }
+
+    /// Whether a link would point at more than one line; see `link_rows`.
+    fn links_several(&self, row: Option<usize>) -> bool {
+        self.link_rows(row).is_some_and(|(a, b)| a != b)
+    }
+
+    /// The forge's web page for the lines `link_rows` picks: in the change's diff for the
+    /// Changes view, at the change's head commit for a file. `None` for a local review, which has no web page.
+    pub fn line_link(&self, row: Option<usize>, cx: &App) -> Option<String> {
+        let app = self.app(cx)?;
+        let info = &app.snap.as_ref()?.info;
+        if info.web_url.is_empty() {
+            return None;
+        }
+        let kind = app.forge.kind();
+        let (first, last) = self.link_rows(row)?;
+        let (Some(Row::Line(a)), Some(Row::Line(b))) = (self.rows.get(first), self.rows.get(last))
+        else {
+            return None;
+        };
+        if a.file == usize::MAX {
+            let path = self.file_rel.as_deref()?;
+            return crate::links::file_lines(
+                kind,
+                &info.web_url,
+                &info.head_sha,
+                path,
+                a.new?,
+                b.new?,
+            );
+        }
+        let shown = app.diff()?.files.get(a.file)?;
+        let refs = |l: &LineRow| crate::links::LineRef::new(l.old, l.new);
+        let (mut from, mut to) = (refs(a), refs(b));
+        // Since the last review, lines are numbered as in the new version, which the change's
+        // diff has too; a removed line goes to where it was taken out.
+        let file = if app.mode == DiffMode::Since && app.since.is_some() {
+            let at_new = |l: crate::links::LineRef| {
+                let new = l
+                    .new
+                    .or_else(|| crate::links::new_side(&shown.diff, l.old?));
+                crate::links::LineRef::new(None, new)
+            };
+            (from, to) = (at_new(from), at_new(to));
+            let path = shown.path();
+            app.full.as_ref()?.files.iter().find(|f| f.path() == path)?
+        } else {
+            shown
+        };
+        crate::links::diff_lines(kind, &info.web_url, &file.diff, from, to)
+    }
+
+    /// Put the link to the lines on the clipboard, and say so. Whether there was one.
+    pub fn copy_line_link(&self, row: Option<usize>, cx: &mut Context<Self>) -> bool {
+        let Some(link) = self.line_link(row, cx) else {
+            return false;
+        };
+        let several = self.links_several(row);
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        if let Some(app) = self.app.upgrade() {
+            app.update(cx, |app, cx| {
+                app.notify_info(
+                    if several {
+                        "Copied a link to the lines."
+                    } else {
+                        "Copied a link to the line."
+                    },
+                    cx,
+                )
+            });
+        }
+        true
+    }
+
     /// Select every line in the view.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         let lines = || {
@@ -3294,6 +3399,15 @@ impl CodeView {
             with_key("Go to definition", &super::GoToDefinition),
             with_key("Find usages", &super::FindUsages),
         );
+        let link = self.line_link(Some(row), cx).is_some();
+        let copy_link = with_key(
+            if self.links_several(Some(row)) {
+                "Copy link to lines"
+            } else {
+                "Copy link to line"
+            },
+            &super::CopyLink,
+        );
         let item = |id: &'static str, label: String| {
             div()
                 .id(id)
@@ -3363,6 +3477,15 @@ impl CodeView {
                         },
                     )),
                 )
+                .when(link, |d| {
+                    d.child(item("m-copy-link", copy_link).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            v.menu = None;
+                            v.copy_line_link(Some(row), cx);
+                            cx.notify();
+                        },
+                    )))
+                })
                 .child(item("m-copy", "Copy line".into()).on_click(cx.listener(
                     move |v, _, _, cx| {
                         v.menu = None;
