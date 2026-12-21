@@ -21,6 +21,7 @@ mod scrollbar;
 mod search;
 mod selection;
 mod settings;
+mod sticky;
 mod viewed;
 
 use harness::TestRepo;

@@ -10,7 +10,18 @@ use std::time::{Duration, Instant};
 
 /// The time motions go by: the real one, or the test's own in tests.
 pub fn now(cx: &App) -> Instant {
-    cx.background_executor().now()
+    let now = cx.background_executor().now();
+    // `BIKESHEDDER_SLOWMO=<n>` (feature `dev`): motions run n times slower, to film them.
+    #[cfg(feature = "dev")]
+    if let Some(n) = std::env::var("BIKESHEDDER_SLOWMO")
+        .ok()
+        .and_then(|n| n.parse::<f64>().ok())
+    {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let start = *START.get_or_init(|| now);
+        return start + (now - start).div_f64(n);
+    }
+    now
 }
 
 #[derive(Clone, Copy)]
