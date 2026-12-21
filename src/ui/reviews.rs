@@ -1431,6 +1431,26 @@ impl ReviewPicker {
     }
 }
 
+/// Which of the number keys was pressed with `held`, from 0, for the tabs. That goes by the place of
+/// the key, as gpui knows it for the layout in use: on a Czech keyboard, say, those keys type digits
+/// only with Shift. The digits themselves count too, such as on a number pad.
+fn number_key(
+    pressed: &Keystroke,
+    held: Modifiers,
+    map: impl Fn(Keystroke, bool) -> KeybindingKeystroke,
+) -> Option<usize> {
+    (0..Tab::ALL.len()).find(|ix| {
+        let key = Keystroke {
+            modifiers: held,
+            key: (ix + 1).to_string(),
+            key_char: None,
+        };
+        [true, false]
+            .into_iter()
+            .any(|by_place| pressed.should_match(&map(key.clone(), by_place)))
+    })
+}
+
 /// Whether the review got a window while its clone was made or chosen, which then comes to the
 /// front. That can take minutes, and a second window would take the first one's place.
 fn opened_since(target: &Target) -> bool {
@@ -1561,20 +1581,21 @@ impl Render for ReviewPicker {
             .on_key_down(cx.listener(
                 |p, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
                     _ if p.settings.is_some() => {}
-                    "1" | "2" | "3" | "4"
-                        if ev.keystroke.modifiers == Modifiers::secondary_key(cx) =>
-                    {
-                        let ix = ev.keystroke.key.parse::<usize>().map_or(0, |n| n - 1);
+                    "up" => p.move_selection(-1, cx),
+                    "down" => p.move_selection(1, cx),
+                    "pageup" => p.move_selection(-8, cx),
+                    "pagedown" => p.move_selection(8, cx),
+                    _ => {
+                        let (held, mapper) = (Modifiers::secondary_key(cx), cx.keyboard_mapper());
+                        let ix = number_key(&ev.keystroke, held, |key, by_place| {
+                            KeybindingKeystroke::new_with_mapper(key, by_place, mapper.as_ref())
+                        });
+                        let Some(ix) = ix else { return };
                         if let Some(&tab) = p.tabs().get(ix) {
                             p.show_tab(tab, cx);
                         }
                         cx.stop_propagation();
                     }
-                    "up" => p.move_selection(-1, cx),
-                    "down" => p.move_selection(1, cx),
-                    "pageup" => p.move_selection(-8, cx),
-                    "pagedown" => p.move_selection(8, cx),
-                    _ => {}
                 },
             ))
             .child(
@@ -1666,5 +1687,45 @@ impl Render for ReviewPicker {
                     cx.listener(|p, _, window, cx| p.close_settings(window, cx)),
                 )
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What gpui makes of a shortcut's key on a Czech keyboard.
+    fn czech(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
+        if by_place && let Some(ix) = ["1", "2", "3", "4"].iter().position(|k| *k == key.key) {
+            key.key = ["+", "ě", "š", "č"][ix].into();
+        }
+        KeybindingKeystroke::from_keystroke(key)
+    }
+
+    #[::core::prelude::v1::test]
+    fn number_keys_go_by_their_place() {
+        let held = Modifiers::command();
+        let press = |key: &str, modifiers| Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: None,
+        };
+        for (ix, key) in ["+", "ě", "š", "č"].into_iter().enumerate() {
+            let digit = (ix + 1).to_string();
+            assert_eq!(number_key(&press(key, held), held, czech), Some(ix));
+            assert_eq!(number_key(&press(&digit, held), held, czech), Some(ix));
+            assert_eq!(
+                number_key(&press(&digit, held), held, |key, _| {
+                    KeybindingKeystroke::from_keystroke(key)
+                }),
+                Some(ix)
+            );
+        }
+        assert_eq!(number_key(&press("ř", held), held, czech), None);
+        assert_eq!(
+            number_key(&press("ě", Modifiers::none()), held, czech),
+            None,
+            "typed in the filter"
+        );
     }
 }
