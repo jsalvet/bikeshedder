@@ -42,7 +42,7 @@ fn limit(list: &ReviewList) -> Limit {
 
 /// The query for a list. It calls every list of reviews in it `list`, for `read_lists` to find.
 fn query(list: &ReviewList) -> String {
-    let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt author { login } repository { nameWithOwner } } }";
+    let reviews = "pageInfo { hasNextPage } nodes { ... on PullRequest { number title isDraft createdAt headRefName baseRefName author { login } repository { nameWithOwner } } }";
     let search = |who: &str| {
         format!(
             "query {{ list: search(type: ISSUE, first: {LIMIT}, query: \"is:pr is:open archived:false {who} sort:created-desc\") {{ {reviews} }} }}"
@@ -95,6 +95,8 @@ pub(super) fn parse(
         },
         title: s(pr, "title"),
         author: s(&pr["author"], "login"),
+        source_branch: s(pr, "headRefName"),
+        target_branch: s(pr, "baseRefName"),
         created_at: parse_time(pr["createdAt"].as_str()),
         draft: pr["isDraft"].as_bool() == Some(true),
     })
@@ -125,7 +127,7 @@ mod tests {
             &ReviewList::ForReview,
             &output(
                 r#"{"data":{"list":{"pageInfo":{"hasNextPage":true},"nodes":[
-                    {"number":128,"title":"Show moved code","isDraft":false,"createdAt":"2026-12-01T10:00:00Z","author":{"login":"ada"},"repository":{"nameWithOwner":"acme/app"}},
+                    {"number":128,"title":"Show moved code","isDraft":false,"createdAt":"2026-12-01T10:00:00Z","headRefName":"moved-code","baseRefName":"main","author":{"login":"ada"},"repository":{"nameWithOwner":"acme/app"}},
                     {"number":7,"title":"Try it","isDraft":true,"createdAt":"2026-11-01T10:00:00Z","author":null,"repository":{"nameWithOwner":"acme/lib"}}]}}}"#,
                 "",
             ),
@@ -141,6 +143,10 @@ mod tests {
         assert_eq!(
             (a.title.as_str(), a.author.as_str(), a.draft),
             ("Show moved code", "ada", false)
+        );
+        assert_eq!(
+            (a.source_branch.as_str(), a.target_branch.as_str()),
+            ("moved-code", "main")
         );
         assert_eq!(a.created_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
         assert_eq!(

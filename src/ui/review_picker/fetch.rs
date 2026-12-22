@@ -139,6 +139,13 @@ impl Fetched {
         projects
     }
 
+    /// The project of the clone `bs` runs in, if it is only one on the services that are asked. A fork
+    /// has that of what it was forked from too.
+    pub(super) fn only_here(&self) -> Option<&str> {
+        let projects = self.services.iter().map(|s| self.here_on(&s.host).len());
+        (projects.sum::<usize>() == 1).then(|| self.here_name())
+    }
+
     /// The project of the clone `bs` runs in, or of what it was forked from.
     pub(super) fn here_name(&self) -> &str {
         self.here

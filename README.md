@@ -197,7 +197,8 @@ bs
 `bs` starts with the first list. Outside a clone there is no **Repository**, and the others move
 up to ⌘1 to ⌘3.
 
-Type to filter by title, project, number or author, then press Enter or click to open one.
+Type to filter by title, project, number, author or branch, then press Enter or click to open one.
+Paste the URL of a review to open it, whether it is on a list or not.
 Inside a clone, its own project comes first in every list. Press ⌘R to look again. Esc clears the
 filter, stops a clone, or closes the window.
 
@@ -209,12 +210,12 @@ limit, such as the newest 100 from each host, and say so when there are more.
 **All** starts with the projects **on this computer**. Those you belong to but haven’t cloned
 wait under **Not cloned**, which opens with a click. The filter looks in both.
 
-Click **Add folder…** and choose where you keep your code, such as `~/Work`. The app finds the
-clones of GitHub and GitLab projects in it, and later the ones you add there. A project you open
-a review of joins them too.
+Click **Projects…**, then **Add folder…**, and choose where you keep your code, such as `~/Work`.
+The app finds the clones of GitHub and GitLab projects in it, and later the ones you add there. A
+project you open a review of joins them too.
 
-You find the folders and projects under **Projects** in the [settings](#settings). Take off a
-project there to keep it out of **All**. That never touches your files, and you can put it back.
+**Projects…** also lists them, as does **Projects** in the [settings](#settings). Take off a project
+there to keep it out of **All**. That never touches your files, and you can put it back.
 
 When you open a review of a project that isn’t cloned, choose the folder of a clone you have or
 let the app make one.

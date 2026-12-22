@@ -23,6 +23,8 @@ pub struct ReviewSummary {
     pub title: String,
     /// Login of who opened it; empty when their account is gone.
     pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
     pub created_at: DateTime<Utc>,
     pub draft: bool,
 }

@@ -8,7 +8,7 @@ use crate::ui::badge::Badge;
 use crate::ui::settings::Section;
 use crate::ui::window_controls::{Side, TRAFFIC_LIGHTS_INSET, in_title_bar, window_controls};
 use crate::ui::*;
-use crate::{config, projects, session, util};
+use crate::{config, session, util};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::button::ButtonVariants as _;
@@ -18,7 +18,7 @@ use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex, v_virtual_list};
 use std::ops::Range;
 
-pub(super) const ROW_HEIGHT: Pixels = px(46.);
+pub(super) const ROW_HEIGHT: Pixels = px(52.);
 pub(super) const HEADING_HEIGHT: Pixels = px(30.);
 
 impl ReviewPicker {
@@ -35,21 +35,6 @@ impl ReviewPicker {
         };
         let badge = Badge::of("open", r.draft, None);
         let target = r.target.clone();
-        let note = if self.lacks_clone(&r.target, cx) {
-            " · not cloned"
-        } else {
-            ""
-        };
-        // Before the author, as it says which project it is and a long line is cut off.
-        let on = self
-            .fetched
-            .host_note(&r.target)
-            .map_or_else(String::new, |host| format!(" · {host}"));
-        let by = if r.author.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", r.author)
-        };
         h_flex()
             .id(("review", ix))
             .debug_selector(|| format!("review:{}", r.target.key()))
@@ -66,6 +51,7 @@ impl ReviewPicker {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap_0p5()
                     .child(
                         div()
                             .w_full()
@@ -83,11 +69,7 @@ impl ReviewPicker {
                             .text_ellipsis()
                             .text_size(LABEL_SIZE)
                             .text_color(p.muted)
-                            .child(format!(
-                                "{}{}{on}{by}{note}",
-                                r.target.project,
-                                r.target.label()
-                            )),
+                            .child(self.details(r, cx)),
                     ),
             )
             .when(r.draft, |d| d.child(app::tag("Draft", p.muted, cx)))
@@ -114,7 +96,6 @@ impl ReviewPicker {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette(cx);
-        let no_folders = projects::get(cx).folders.is_empty();
         heading(&p)
             .id("not-cloned")
             .debug_selector(|| "not-cloned".into())
@@ -125,18 +106,6 @@ impl ReviewPicker {
             .child(icons::chevron(open, p.muted))
             .child("Not cloned")
             .child(div().flex_1().text_color(p.subtle).child(count.to_string()))
-            // Until they say where their clones are, some of these may be among them.
-            .when(no_folders, |d| {
-                d.child(
-                    inline_button("reviews-add", "Add folder of clones…")
-                        .debug_selector(|| "reviews-add".into())
-                        .outline()
-                        .on_click(cx.listener(|p, _, window, cx| {
-                            cx.stop_propagation();
-                            p.add_projects(window, cx)
-                        })),
-                )
-            })
             .on_click(cx.listener(|p, _, _, cx| p.toggle_not_cloned(cx)))
             .into_any_element()
     }
@@ -188,6 +157,27 @@ impl ReviewPicker {
             window.prevent_default();
             cx.stop_propagation();
         })
+    }
+
+    /// The buttons across from the switch.
+    fn render_buttons(&self, waiting: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        in_title_bar(h_flex().flex_none().gap_2())
+            .child(
+                action_button("reviews-projects", "Projects…")
+                    .debug_selector(|| "reviews-projects".into())
+                    .outline()
+                    .on_click(cx.listener(|p, _, window, cx| {
+                        p.open_settings(Section::Projects, window, cx)
+                    })),
+            )
+            .child(
+                action_button("reviews-refresh", "Refresh")
+                    .debug_selector(|| "reviews-refresh".into())
+                    .outline()
+                    .tooltip(keys::hint("Look again", &Refresh, cx))
+                    .disabled(waiting)
+                    .on_click(cx.listener(|p, _, _, cx| p.refresh(cx))),
+            )
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -296,8 +286,8 @@ impl ReviewPicker {
 }
 
 /// Which of the number keys was pressed with `held`, from 0, for the tabs. That goes by the place of
-/// the key, as gpui knows it for the layout in use: on a Czech keyboard, say, those keys type digits
-/// only with Shift. The digits themselves count too, such as on a number pad.
+/// the key, as gpui knows it for the layout in use: on some keyboards those keys type digits only
+/// with Shift. The digits themselves count too, such as on a number pad.
 fn number_key(
     pressed: &Keystroke,
     held: Modifiers,
@@ -391,6 +381,7 @@ impl Render for ReviewPicker {
                     // Not before its choices are known, so that they don't move.
                     .when(!self.fetched.locating, |d| d.child(self.render_switch(cx)))
                     .child(div().flex_1())
+                    .child(self.render_buttons(waiting.is_some(), cx))
                     .children(window_controls(Side::Right, window, cx)),
             )
             .child(
@@ -400,7 +391,11 @@ impl Render for ReviewPicker {
                     .pb_3()
                     // There is no list to filter. It keeps the focus, for Escape.
                     .when(cloning, |d| d.opacity(0.5))
-                    .child(Input::new(&self.input).readonly(cloning)),
+                    .child(
+                        Input::new(&self.input)
+                            .prefix(icons::icon(icons::SEARCH, p.muted, px(14.)))
+                            .readonly(cloning),
+                    ),
             )
             .child(div().flex_1().min_h_0().px_2().child(content))
             .when(!problems.is_empty() || !limits.is_empty(), |d| {
@@ -442,22 +437,11 @@ impl Render for ReviewPicker {
                             .text_ellipsis()
                             .child(status),
                     )
-                    .gap_2()
-                    .child(
-                        inline_button("reviews-projects", "Projects…")
-                            .debug_selector(|| "reviews-projects".into())
-                            .outline()
-                            .on_click(cx.listener(|p, _, window, cx| {
-                                p.open_settings(Section::Projects, window, cx)
-                            })),
-                    )
-                    .child(
-                        inline_button("reviews-refresh", "Refresh")
-                            .debug_selector(|| "reviews-refresh".into())
-                            .outline()
-                            .tooltip(keys::hint("Look again", &Refresh, cx))
-                            .disabled(waiting.is_some())
-                            .on_click(cx.listener(|p, _, _, cx| p.refresh(cx))),
+                    .gap_4()
+                    .children(
+                        self.key_hints().into_iter().map(|(key, what)| {
+                            h_flex().flex_none().gap_1p5().child(key).child(what)
+                        }),
                     ),
             )
             .children(self.settings.clone().map(|s| {
@@ -473,8 +457,8 @@ impl Render for ReviewPicker {
 mod tests {
     use super::*;
 
-    /// What gpui makes of a shortcut's key on a Czech keyboard.
-    fn czech(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
+    /// What gpui makes of a shortcut's key on a keyboard that types digits only with Shift.
+    fn digits_with_shift(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
         if by_place && let Some(ix) = ["1", "2", "3", "4"].iter().position(|k| *k == key.key) {
             key.key = ["+", "ě", "š", "č"][ix].into();
         }
@@ -491,8 +475,14 @@ mod tests {
         };
         for (ix, key) in ["+", "ě", "š", "č"].into_iter().enumerate() {
             let digit = (ix + 1).to_string();
-            assert_eq!(number_key(&press(key, held), held, czech), Some(ix));
-            assert_eq!(number_key(&press(&digit, held), held, czech), Some(ix));
+            assert_eq!(
+                number_key(&press(key, held), held, digits_with_shift),
+                Some(ix)
+            );
+            assert_eq!(
+                number_key(&press(&digit, held), held, digits_with_shift),
+                Some(ix)
+            );
             assert_eq!(
                 number_key(&press(&digit, held), held, |key, _| {
                     KeybindingKeystroke::from_keystroke(key)
@@ -500,9 +490,9 @@ mod tests {
                 Some(ix)
             );
         }
-        assert_eq!(number_key(&press("ř", held), held, czech), None);
+        assert_eq!(number_key(&press("ř", held), held, digits_with_shift), None);
         assert_eq!(
-            number_key(&press("ě", Modifiers::none()), held, czech),
+            number_key(&press("ě", Modifiers::none()), held, digits_with_shift),
             None,
             "typed in the filter"
         );

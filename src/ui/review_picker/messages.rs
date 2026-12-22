@@ -42,6 +42,64 @@ impl ReviewPicker {
         self.rows.iter().map(line).collect()
     }
 
+    /// The reviews on the list.
+    pub fn reviews(&self) -> impl Iterator<Item = &ReviewSummary> {
+        self.rows.iter().filter_map(|row| match row {
+            Row::Review(r) => Some(r),
+            _ => None,
+        })
+    }
+
+    /// What a review's row says below its title. The branches aren't there, as few of their names say
+    /// more than the title, but the filter finds them.
+    pub fn details(&self, r: &ReviewSummary, cx: &App) -> String {
+        let label = r.target.label();
+        // The line at the bottom says it once for all of them.
+        let mut parts = if self.one_project().is_some() {
+            vec![label]
+        } else {
+            vec![format!("{}{label}", r.target.project)]
+        };
+        parts.extend(self.fetched.host_note(&r.target).map(String::from));
+        if !r.author.is_empty() {
+            parts.push(r.author.clone());
+        }
+        if self.lacks_clone(&r.target, cx) {
+            parts.push("not cloned".into());
+        }
+        parts.join("  ·  ")
+    }
+
+    /// The project of all reviews on the list, if the tab has only one.
+    fn one_project(&self) -> Option<&str> {
+        self.fetched.only_here().filter(|_| self.tab == Tab::Here)
+    }
+
+    /// The keys that do something now, and what.
+    pub fn key_hints(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.chosen {
+            Some(Chosen::Opening(_)) => vec![],
+            Some(Chosen::Cloning(..)) => vec![("Esc", "Cancel")],
+            Some(Chosen::AskToClone(..)) => vec![("Enter", "Clone"), ("Esc", "Cancel")],
+            None => {
+                let mut hints = vec![];
+                if self.rows.iter().filter(|r| r.spot().is_some()).count() > 1 {
+                    hints.push(("↑ ↓", "Select"));
+                }
+                if self.url_target().is_some() || self.selected_row().is_some() {
+                    hints.push(("Enter", "Open"));
+                }
+                let back = if self.filter.is_empty() {
+                    "Close"
+                } else {
+                    "Clear"
+                };
+                hints.push(("Esc", back));
+                hints
+            }
+        }
+    }
+
     pub fn selected(&self) -> Option<&Target> {
         match &self.rows[self.selected_row()?] {
             Row::Review(r) => Some(&r.target),
@@ -53,6 +111,10 @@ impl ReviewPicker {
     pub fn placeholder(&self) -> Option<(SharedString, SharedString)> {
         if !self.rows.is_empty() {
             return None;
+        }
+        if let Some(target) = self.url_target() {
+            let review = format!("{}{}", target.project, target.label());
+            return Some((review.into(), "Press Enter to open it".into()));
         }
         if self.count.1 > 0 {
             return Some(("No reviews match".into(), "".into()));
@@ -179,8 +241,11 @@ impl ReviewPicker {
     }
 
     /// What the line at the bottom says, with what is still `waiting`.
-    pub(super) fn status(&self, waiting: Option<&str>) -> SharedString {
+    pub fn status(&self, waiting: Option<&str>) -> SharedString {
         let (found, all) = self.count;
+        let of_one = self
+            .one_project()
+            .map_or_else(String::new, |project| format!(" in {project}"));
         match (&self.chosen, waiting, found) {
             (Some(Chosen::Opening(what)), ..) => what.clone(),
             // What became of it is all there is to say.
@@ -207,9 +272,9 @@ impl ReviewPicker {
                     .sum();
                 format!("{} reviews, and {closed} not cloned", n - closed).into()
             }
-            (_, _, n) if n < all => format!("{n} of {all} reviews").into(),
-            (_, _, 1) => "1 review".into(),
-            (_, _, n) => format!("{n} reviews").into(),
+            (_, _, n) if n < all => format!("{n} of {all} reviews{of_one}").into(),
+            (_, _, 1) => format!("1 review{of_one}").into(),
+            (_, _, n) => format!("{n} reviews{of_one}").into(),
         }
     }
 }

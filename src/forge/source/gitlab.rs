@@ -34,7 +34,7 @@ fn limit(list: &ReviewList) -> Limit {
 /// `states` asks for those still to do, as its own "Review requested" list does. Older versions
 /// don't know that argument.
 fn query(list: &ReviewList, states: bool) -> String {
-    let reviews = "pageInfo { hasNextPage } nodes { iid title draft createdAt author { username } project { fullPath } }";
+    let reviews = "pageInfo { hasNextPage } nodes { iid title draft createdAt sourceBranch targetBranch author { username } project { fullPath } }";
     let args = format!("state: opened, sort: CREATED_DESC, first: {LIMIT}");
     let projects_query = |which: &str| {
         format!(
@@ -83,6 +83,8 @@ pub(super) fn parse(
         },
         title: s(mr, "title"),
         author: s(&mr["author"], "username"),
+        source_branch: s(mr, "sourceBranch"),
+        target_branch: s(mr, "targetBranch"),
         created_at: parse_time(mr["createdAt"].as_str()),
         draft: mr["draft"].as_bool() == Some(true),
     })
@@ -100,7 +102,7 @@ mod tests {
             &ReviewList::ForReview,
             &output(
                 r#"{"data":{"currentUser":{"list":{"pageInfo":{"hasNextPage":false},"nodes":[
-                    {"iid":"42","title":"Draft: Pay\n  out","draft":true,"createdAt":"2026-12-01T10:00:00Z","author":{"username":"bob"},"project":{"fullPath":"group/sub/proj"}}]}}}}"#,
+                    {"iid":"42","title":"Draft: Pay\n  out","draft":true,"createdAt":"2026-12-01T10:00:00Z","sourceBranch":"pay-out","targetBranch":"release","author":{"username":"bob"},"project":{"fullPath":"group/sub/proj"}}]}}}}"#,
                 "",
             ),
         )
@@ -112,6 +114,8 @@ mod tests {
         );
         assert_eq!(answer.reviews[0].target.kind, ForgeKind::GitLab);
         assert!(answer.reviews[0].draft);
+        assert_eq!(answer.reviews[0].source_branch, "pay-out");
+        assert_eq!(answer.reviews[0].target_branch, "release");
         assert_eq!(answer.reviews[0].title, "Draft: Pay out", "on one line");
     }
 

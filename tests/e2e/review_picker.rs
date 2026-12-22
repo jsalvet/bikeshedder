@@ -157,6 +157,8 @@ fn review(
         },
         title: title.into(),
         author: author.into(),
+        source_branch: format!("branch-{number}"),
+        target_branch: "main".into(),
         created_at: chrono::Utc::now() - chrono::Duration::days(days),
         draft: false,
     }
@@ -401,6 +403,7 @@ fn typing_filters_by_everything_a_row_shows() {
         ("grace", "acme/lib#7"),
         ("code acme", "acme/app#128"),
         ("PAY/CORE", "pay/core!42"),
+        ("branch-7", "acme/lib#7"),
     ] {
         picker.type_text(query);
         let lines = picker.lines();
@@ -435,6 +438,82 @@ fn arrows_and_enter_open_a_review() {
             canonicalize(repo.path()).unwrap()
         )]
     );
+}
+
+#[test]
+fn rows_say_the_project_unless_all_have_the_same() {
+    let source = busy_lists();
+    let details = |picker: &Picker| {
+        picker.cx.read(|cx| {
+            let picker = picker.picker.read(cx);
+            let reviews = picker.reviews();
+            reviews.map(|r| picker.details(r, cx)).collect::<Vec<_>>()
+        })
+    };
+    let status = |picker: &Picker| picker.read(|p| p.status(None).to_string());
+    let repo = clone_of("git@github.com:acme/app.git");
+    let data = || Arc::new(tempfile::tempdir().unwrap());
+    let mut picker = Picker::open_in(&source, repo.path(), data());
+    assert_eq!(details(&picker), ["#140  ·  me", "#99  ·  eve"]);
+    assert_eq!(status(&picker), "2 reviews in acme/app");
+    picker.keys("secondary-2");
+    assert_eq!(
+        details(&picker)[..2],
+        ["acme/app#128  ·  ada", "pay/core!42  ·  bob  ·  not cloned"]
+    );
+    assert_eq!(status(&picker), "3 reviews");
+    drop(picker);
+
+    // The list has the reviews of the fork and of what it was forked from.
+    let fork = clone_of("git@github.com:me/app.git");
+    fork.git(&["remote", "add", "upstream", "https://github.com/acme/app"]);
+    let picker = Picker::open_in(&source, fork.path(), data());
+    assert_eq!(details(&picker)[0], "acme/app#140  ·  me");
+    assert_eq!(status(&picker), "2 reviews");
+}
+
+#[test]
+fn a_pasted_url_opens_its_review() {
+    let repo = clone_of("git@github.com:acme/app.git");
+    let open = || Picker::open_in(&busy(), repo.path(), Arc::new(tempfile::tempdir().unwrap()));
+    let url = "https://github.com/acme/app/pull/12";
+    let mut picker = open();
+    picker
+        .cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string(format!("{url}/files\n")));
+    picker.keys("secondary-v");
+    assert_eq!(picker.opened()[0].0, "github.com/acme/app!12");
+    drop(picker);
+
+    // Typed, there may be more of the number to come.
+    let mut picker = open();
+    for c in url.chars() {
+        picker.type_text(&c.to_string());
+    }
+    assert!(picker.opened().is_empty());
+    assert_eq!(
+        picker.placeholder(),
+        ("acme/app#12".into(), "Press Enter to open it".into())
+    );
+    picker.keys("enter");
+    assert_eq!(picker.opened()[0].0, "github.com/acme/app!12");
+}
+
+#[test]
+fn says_which_keys_do_something() {
+    let mut picker = Picker::open(&busy());
+    let hints = |picker: &Picker| {
+        let hints = picker.read(|p| p.key_hints());
+        hints
+            .into_iter()
+            .map(|(key, what)| format!("{key} {what}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hints(&picker), ["↑ ↓ Select", "Enter Open", "Esc Close"]);
+    picker.type_text("nothing like it");
+    assert_eq!(hints(&picker), ["Esc Clear"]);
+    picker.keys("escape enter");
+    assert_eq!(hints(&picker), ["Enter Clone", "Esc Cancel"]);
 }
 
 #[test]
@@ -1117,7 +1196,8 @@ fn without_projects_all_still_lists_everything() {
     );
 
     let work = work();
-    picker.click("reviews-add");
+    picker.click("reviews-projects");
+    picker.click("projects-add");
     picker.choose(work.path());
     assert_eq!(
         picker.projects(),
@@ -1138,7 +1218,6 @@ fn without_projects_all_still_lists_everything() {
             "Not cloned: 1 (closed)"
         ]
     );
-    assert!(!picker.has("reviews-add"), "it has served its purpose");
 }
 
 #[test]
@@ -1147,7 +1226,8 @@ fn folders_are_watched() {
     let source = busy_lists();
     let mut picker = Picker::open(&source);
     picker.click("list-all");
-    picker.click("reviews-add");
+    picker.click("reviews-projects");
+    picker.click("projects-add");
     picker.choose(work.path());
     picker.click("project-remove:gitlab.example.com/pay/core");
     let data = picker.data.clone();

@@ -105,11 +105,6 @@ impl Settings {
         cx.notify();
     }
 
-    /// Ask for a folder of projects to add.
-    pub fn add_projects(&mut self, cx: &mut Context<Self>) {
-        self.projects.update(cx, |p, cx| p.add(cx));
-    }
-
     /// Save what is typed but not entered yet, before the dialog closes.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
         self.keyboard.update(cx, |k, cx| k.finish_recording(cx));

@@ -10,7 +10,7 @@ mod render;
 use super::settings::{Section, Settings};
 use super::window_controls::WindowDrag;
 use super::*;
-use crate::cli::Target;
+use crate::cli::{self, Target};
 use crate::forge::Forge;
 use crate::forge::source::{ReviewSource, ReviewSummary};
 use crate::projects::{self, Projects};
@@ -131,7 +131,8 @@ impl ReviewPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter by title, project, number or author…")
+            InputState::new(window, cx)
+                .placeholder("Filter by title, project, number, author or branch, or paste a URL")
         });
         input.update(cx, |i, cx| i.focus(window, cx));
         let subscriptions = vec![
@@ -141,8 +142,12 @@ impl ReviewPicker {
                 |p, _, ev: &InputEvent, window, cx| match ev {
                     // Enter says so as well, though it changes nothing.
                     InputEvent::Change if p.input.read(cx).value() != p.filter => {
-                        p.filter = p.input.read(cx).value();
-                        p.filter_changed(cx)
+                        let before = std::mem::replace(&mut p.filter, p.input.read(cx).value());
+                        p.filter_changed(cx);
+                        // Pasted, it is all there. Typed, it may go on: Enter opens it then.
+                        if p.filter.len() > before.len() + 1 && p.chosen.is_none() {
+                            p.open_url(window, cx);
+                        }
                     }
                     InputEvent::PressEnter { .. } => p.confirm(window, cx),
                     _ => {}
@@ -265,12 +270,14 @@ impl ReviewPicker {
             .into_iter()
             .filter(|r| {
                 let text = format!(
-                    "{} {}{} {} {}",
+                    "{} {}{} {} {} {} {}",
                     r.title,
                     r.target.project,
                     r.target.label(),
                     self.fetched.host_note(&r.target).unwrap_or_default(),
-                    r.author
+                    r.author,
+                    r.source_branch,
+                    r.target_branch
                 );
                 pattern
                     .score(Utf32Str::new(&text, &mut buf), &mut matcher)
@@ -385,19 +392,32 @@ impl ReviewPicker {
         match &self.chosen {
             Some(Chosen::Opening(_) | Chosen::Cloning(..)) => {}
             Some(Chosen::AskToClone(..)) => self.clone_and_open(window, cx),
-            None => match self.selected_row().and_then(|ix| self.rows[ix].spot()) {
-                Some(Spot::Review(target)) => self.choose(target, window, cx),
-                Some(Spot::NotCloned) => self.toggle_not_cloned(cx),
-                None => {}
-            },
+            None => {
+                if self.open_url(window, cx) {
+                    return;
+                }
+                match self.selected_row().and_then(|ix| self.rows[ix].spot()) {
+                    Some(Spot::Review(target)) => self.choose(target, window, cx),
+                    Some(Spot::NotCloned) => self.toggle_not_cloned(cx),
+                    None => {}
+                }
+            }
         }
     }
 
-    fn add_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(Section::Projects, window, cx);
-        if let Some(settings) = &self.settings {
-            settings.update(cx, |s, cx| s.add_projects(cx));
+    /// The review whose URL is in the filter.
+    fn url_target(&self) -> Option<Target> {
+        cli::parse_url(self.filter.trim()).ok()
+    }
+
+    /// Open the review whose URL is in the filter, and return whether there is one.
+    fn open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let target = self.url_target();
+        let is_url = target.is_some();
+        if let Some(target) = target {
+            self.choose(target, window, cx);
         }
+        is_url
     }
 
     fn open_settings(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
