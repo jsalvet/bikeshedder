@@ -1,13 +1,16 @@
 //! The settings dialog: its sections on the left, the chosen one on the right. Changes apply
 //! at once and go to the files in `util::config_dir`.
 
+mod disk;
 mod general;
 mod keyboard;
+pub mod projects;
 mod servers;
 
-use super::app::ReviewApp;
 use super::*;
 use crate::config;
+use crate::forge::source::ReviewSource;
+use disk::Disk;
 use general::General;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -16,38 +19,53 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use keyboard::Keyboard;
+use projects::Projects;
 use servers::Servers;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     General,
+    Projects,
     Keyboard,
     Servers,
+    Disk,
 }
 
 impl Section {
-    const ALL: [(Section, &'static str, &'static str); 3] = [
+    const ALL: [(Section, &'static str, &'static str); 5] = [
         (Section::General, "section-general", "General"),
+        (Section::Projects, "section-projects", "Projects"),
         (Section::Keyboard, "section-keyboard", "Keyboard"),
         (Section::Servers, "section-servers", "Language servers"),
+        (Section::Disk, "section-disk", "Disk space"),
     ];
 }
 
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct Settings {
-    app: WeakEntity<ReviewApp>,
+    /// Closes the dialog, in the window that shows it.
+    close: Close,
     focus: FocusHandle,
     section: Section,
     general: Entity<General>,
+    projects: Entity<Projects>,
     keyboard: Entity<Keyboard>,
     servers: Entity<Servers>,
+    disk: Entity<Disk>,
     scroll: ScrollHandle,
 }
 
 impl Settings {
-    /// `clone` is the user's own clone of the repository under review, `files` what is in it.
+    /// `clone` is the user's own clone of the repository under review, `files` what is in it. From
+    /// the review picker, it is where `bs` runs.
     pub fn new(
-        app: WeakEntity<ReviewApp>,
+        close: Close,
+        section: Section,
+        source: Arc<dyn ReviewSource>,
         clone: PathBuf,
         files: &[String],
         window: &mut Window,
@@ -55,15 +73,36 @@ impl Settings {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
-            app,
-            section: Section::General,
+        let mut settings = Self {
+            close,
+            section,
             general: cx.new(|cx| General::new(window, cx)),
+            projects: cx.new(Projects::new),
             keyboard: cx.new(|_| Keyboard::new(focus.clone())),
+            disk: cx.new(|_| Disk::new(source)),
             servers: cx.new(|cx| Servers::new(clone, files, window, cx)),
             focus,
             scroll: ScrollHandle::new(),
+        };
+        settings.show(section, window, cx);
+        settings
+    }
+
+    fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.section = section;
+        match section {
+            Section::Servers => self.servers.update(cx, |s, cx| s.look(window, cx)),
+            Section::Projects => {
+                // Reviews that opened since may have added some.
+                crate::projects::reload(cx);
+                crate::projects::rescan(cx);
+                self.projects.update(cx, |s, cx| s.find_missing(cx));
+            }
+            Section::Disk => self.disk.update(cx, |d, cx| d.measure(cx)),
+            Section::General | Section::Keyboard => {}
         }
+        self.scroll = ScrollHandle::new();
+        cx.notify();
     }
 
     /// Save what is typed but not entered yet, before the dialog closes.
@@ -158,8 +197,13 @@ impl Render for Settings {
         let p = palette(cx);
         let (content, path): (AnyView, _) = match self.section {
             Section::General => (self.general.clone().into(), crate::settings::path()),
+            Section::Projects => (self.projects.clone().into(), crate::store::path()),
             Section::Keyboard => (self.keyboard.clone().into(), keys::path()),
             Section::Servers => (self.servers.clone().into(), crate::settings::path()),
+            Section::Disk => (
+                self.disk.clone().into(),
+                crate::util::data_dir().join("worktrees"),
+            ),
         };
         let sections = Section::ALL.map(|(section, id, label)| {
             let current = section == self.section;
@@ -176,12 +220,7 @@ impl Render for Settings {
                 .on_click(cx.listener(move |s, _, window, cx| {
                     // Also takes the focus from a text field, which saves what it has.
                     s.focus.focus(window, cx);
-                    s.section = section;
-                    if section == Section::Servers {
-                        s.servers.update(cx, |s, cx| s.look(window, cx));
-                    }
-                    s.scroll = ScrollHandle::new();
-                    cx.notify();
+                    s.show(section, window, cx);
                 }))
         });
         // The same size in every section. It opens 80 px from the top of the window.
@@ -289,12 +328,8 @@ impl Render for Settings {
                                     .primary()
                                     .on_click(cx.listener(|s, _, window, cx| {
                                         // Not from within its own update, as closing it updates it.
-                                        let app = s.app.clone();
-                                        window.defer(cx, move |window, cx| {
-                                            let _ = app.update(cx, |app, cx| {
-                                                app.close_settings(window, cx)
-                                            });
-                                        });
+                                        let close = s.close.clone();
+                                        window.defer(cx, move |window, cx| close(window, cx));
                                     })),
                             ),
                     ),

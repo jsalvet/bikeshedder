@@ -13,6 +13,7 @@ pub mod motion;
 pub mod noise;
 pub mod panel;
 pub mod picker;
+pub mod review_picker;
 pub mod settings;
 pub mod sidebar;
 pub mod switch;
@@ -74,6 +75,7 @@ pub fn init(cx: &mut App) {
     crate::highlight::init();
     cx.set_global(ThemeMono(cx.theme().mono_font_family.clone()));
     crate::settings::init(cx);
+    crate::projects::init(cx);
     keys::init(cx);
     #[cfg(target_os = "macos")]
     menu::init(cx);

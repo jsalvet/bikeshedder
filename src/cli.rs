@@ -2,6 +2,9 @@
 
 use anyhow::{Result, anyhow, bail};
 
+/// Host name `--local` reviews are keyed under (also the first part of their worktree path).
+pub const LOCAL_HOST: &str = "local";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ForgeKind {
     GitLab,
@@ -19,11 +22,18 @@ pub struct Target {
 }
 
 impl Target {
+    /// What its window and its saved state go by. The services take names in any case, and a
+    /// remote may spell them differently than they do, so the case doesn't count.
     pub fn key(&self) -> String {
-        format!("{}/{}!{}", self.host, self.project, self.number)
+        let key = format!("{}/{}!{}", self.host, self.project, self.number);
+        review_key(&key)
     }
     pub fn project_key(&self) -> String {
         format!("{}/{}", self.host, self.project)
+    }
+    /// Whether it is in the project `project` on `host`, as a remote spells them.
+    pub fn is_in(&self, host: &str, project: &str) -> bool {
+        same_host(&self.host, host) && self.project.eq_ignore_ascii_case(project)
     }
     /// Ref holding the MR/PR head on the server (works for forks too).
     pub fn head_ref(&self) -> String {
@@ -38,6 +48,37 @@ impl Target {
             ForgeKind::GitHub => format!("#{}", self.number),
         }
     }
+}
+
+/// The key of a review, whatever the case it was written in. The name of a `--local` one is that of
+/// a folder, whose case counts.
+pub fn review_key(key: &str) -> String {
+    let is_local = key
+        .split_once('/')
+        .is_some_and(|(host, _)| host == LOCAL_HOST);
+    if is_local {
+        key.into()
+    } else {
+        key.to_lowercase()
+    }
+}
+
+/// Whether two projects, each a host and a path, are the same one: a remote and the service may
+/// spell them differently.
+pub fn same_project(a: &str, b: &str) -> bool {
+    match (a.split_once('/'), b.split_once('/')) {
+        (Some((host_a, a)), Some((host_b, b))) => {
+            same_host(host_a, host_b) && a.eq_ignore_ascii_case(b)
+        }
+        _ => a == b,
+    }
+}
+
+/// Whether two host names are the same but for the port: a remote's may be for SSH, which says
+/// nothing about the web's.
+pub fn same_host(a: &str, b: &str) -> bool {
+    let name = |host: &str| host.split(':').next().unwrap_or(host).to_lowercase();
+    name(a) == name(b)
 }
 
 /// What the user typed.
@@ -136,6 +177,31 @@ pub fn parse_remote(remote: &str) -> Option<(String, String)> {
     Some((host, path))
 }
 
+/// Whether a host is one of the well-known services that are neither GitHub nor GitLab, or keeps
+/// something else than projects with reviews.
+pub fn is_other_service(host: &str) -> bool {
+    const OTHERS: &[&str] = &[
+        "aur.archlinux.org",
+        "bitbucket.org",
+        "codeberg.org",
+        "dev.azure.com",
+        "gist.github.com",
+        "git.code.sf.net",
+        "git.kernel.org",
+        "git.launchpad.net",
+        "git.savannah.gnu.org",
+        "git.sr.ht",
+        "gitea.com",
+        "gitee.com",
+        "huggingface.co",
+        "sourceware.org",
+        "ssh.dev.azure.com",
+    ];
+    const DOMAINS: &[&str] = &[".amazonaws.com", ".googlesource.com", ".visualstudio.com"];
+    let host = host.split(':').next().unwrap_or(host).to_lowercase();
+    OTHERS.contains(&host.as_str()) || DOMAINS.iter().any(|d| host.ends_with(d))
+}
+
 /// Guess the forge from a host name; anything not GitHub is treated as GitLab.
 pub fn kind_for_host(host: &str) -> ForgeKind {
     if host == "github.com" || host.ends_with(".github.com") || host.starts_with("github.") {
@@ -165,6 +231,36 @@ mod tests {
         assert_eq!(t.kind, ForgeKind::GitHub);
         assert_eq!(t.project, "rust-lang/rust");
         assert_eq!(t.number, 42);
+    }
+
+    #[test]
+    fn a_review_has_one_key_however_it_is_spelled() {
+        let target = |host: &str, project: &str| Target {
+            kind: ForgeKind::GitHub,
+            host: host.into(),
+            project: project.into(),
+            number: 12,
+        };
+        assert_eq!(
+            target("GitHub.com", "Acme/App").key(),
+            target("github.com", "acme/app").key()
+        );
+        assert_ne!(
+            target(LOCAL_HOST, "App").key(),
+            target(LOCAL_HOST, "app").key(),
+            "folders of their own"
+        );
+    }
+
+    #[test]
+    fn projects_are_the_same_in_any_case_and_with_any_port() {
+        assert!(same_project("github.com/Acme/App", "github.com/acme/app"));
+        assert!(same_project(
+            "git.example.org:8443/a/b",
+            "git.example.org/a/b"
+        ));
+        assert!(!same_project("github.com/acme/app", "gitlab.com/acme/app"));
+        assert!(!same_project("github.com/acme/app", "github.com/acme/api"));
     }
 
     #[test]

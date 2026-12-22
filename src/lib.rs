@@ -1,4 +1,5 @@
 pub mod classify;
+pub mod cleanup;
 pub mod cli;
 pub mod config;
 pub mod diff_model;
@@ -10,6 +11,7 @@ pub mod instance;
 pub mod links;
 pub mod lsp;
 pub mod markdown;
+pub mod projects;
 pub mod search;
 pub mod session;
 pub mod settings;

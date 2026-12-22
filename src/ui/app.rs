@@ -5,9 +5,11 @@ use super::finish::FinishReviewModal;
 use super::motion::{Ease, Tween, mix};
 use super::panel::{Panel, ResultItem};
 use super::picker::{Picker, PickerKind};
-use super::settings::Settings;
+use super::settings::{Section, Settings};
 use super::sidebar::Sidebar;
-use super::window_controls::{Side, window_controls};
+use super::window_controls::{
+    Side, TRAFFIC_LIGHTS_INSET, WindowDrag, in_title_bar, window_controls,
+};
 use super::*;
 use crate::classify::Level;
 use crate::cli::Target;
@@ -171,8 +173,7 @@ pub struct ReviewApp {
     pub panel_height: Pixels,
     /// While dragging the panel's edge: where the drag started and the height then.
     panel_resizing: Option<(Pixels, Pixels)>,
-    /// A left press on the window-drag area that has not moved yet.
-    drag_armed: bool,
+    drag: WindowDrag,
     picker: Option<Entity<Picker>>,
     settings: Option<Entity<Settings>>,
     finish: Option<Entity<FinishReviewModal>>,
@@ -309,7 +310,7 @@ impl ReviewApp {
                 .unwrap_or(PANEL_HEIGHT)
                 .max(PANEL_MIN),
             panel_resizing: None,
-            drag_armed: false,
+            drag: WindowDrag::default(),
             picker: None,
             settings: None,
             finish: None,
@@ -2555,8 +2556,21 @@ impl ReviewApp {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_none() {
             let this = cx.entity().downgrade();
+            let close = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |app, cx| app.close_settings(window, cx));
+            });
             let (clone, files) = (self.clone_path.clone(), self.repo_files.clone());
-            self.settings = Some(cx.new(|cx| Settings::new(this, clone, &files, window, cx)));
+            self.settings = Some(cx.new(|cx| {
+                Settings::new(
+                    close,
+                    Section::General,
+                    Arc::new(crate::forge::source::CliSource),
+                    clone,
+                    &files,
+                    window,
+                    cx,
+                )
+            }));
             cx.notify();
         }
     }
@@ -2713,7 +2727,8 @@ impl ReviewApp {
         let right_controls = window_controls(Side::Right, window, cx);
         let Some(snap) = self.snap.clone() else {
             return self
-                .window_drag(
+                .drag
+                .area(
                     h_flex()
                         .h(px(44.))
                         .flex_none()
@@ -2722,7 +2737,6 @@ impl ReviewApp {
                         .gap_3()
                         .border_b_1()
                         .border_color(p.border),
-                    cx,
                 )
                 .children(left_controls)
                 .child(div().flex_1().text_color(p.muted).child(format!(
@@ -2752,144 +2766,144 @@ impl ReviewApp {
         let mode = self.mode;
         let web_url = info.web_url.clone();
 
-        self.window_drag(
-            h_flex()
-                .h(px(44.))
-                .flex_none()
-                .px_4()
-                .when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET))
-                .gap_3()
-                .border_b_1()
-                .border_color(p.border),
-            cx,
-        )
-        .children(left_controls)
-        .child(
-            h_flex()
-                .gap_2()
-                .min_w_0()
-                .flex_1()
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .debug_selector(|| "mr-state".into())
-                        .flex_none()
-                        .gap_1()
-                        .text_color(badge_color)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(super::icons::icon(badge.icon(), badge_color, px(14.)))
-                        .child(badge.label()),
-                )
-                // Only the number opens the MR on the web: the title is part of the bar that
-                // drags the window, and a click meant to move it kept opening the browser.
-                .child({
-                    let web_url = web_url.clone();
-                    let site = if self.target.kind == crate::cli::ForgeKind::GitHub {
-                        "Open on GitHub"
-                    } else {
-                        "Open on GitLab"
-                    };
-                    in_title_bar(div())
-                        .id("mr-number")
-                        .debug_selector(|| "mr-number".into())
-                        .flex_none()
-                        .text_color(p.muted)
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(p.fg).underline())
-                        .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(site).build(window, cx)
-                        })
-                        .child(self.target.label())
-                        .on_click(move |_, _, cx| cx.open_url(&web_url))
-                })
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_ellipsis()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(info.title.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(p.muted)
-                        .text_size(LABEL_SIZE)
-                        .child(format!("{} → {}", info.source_branch, info.target_branch)),
-                )
-                .child(self.author_chip(&info.author, cx))
-                .when(approvals > 0, |d| {
-                    d.child(
+        self.drag
+            .area(
+                h_flex()
+                    .h(px(44.))
+                    .flex_none()
+                    .px_4()
+                    .when(inset, |d| d.pl(TRAFFIC_LIGHTS_INSET))
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(p.border),
+            )
+            .children(left_controls)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(
+                        h_flex()
+                            .debug_selector(|| "mr-state".into())
+                            .flex_none()
+                            .gap_1()
+                            .text_color(badge_color)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(super::icons::icon(badge.icon(), badge_color, px(14.)))
+                            .child(badge.label()),
+                    )
+                    // Only the number opens the MR on the web: the title is part of the bar that
+                    // drags the window, and a click meant to move it kept opening the browser.
+                    .child({
+                        let web_url = web_url.clone();
+                        let site = if self.target.kind == crate::cli::ForgeKind::GitHub {
+                            "Open on GitHub"
+                        } else {
+                            "Open on GitLab"
+                        };
+                        in_title_bar(div())
+                            .id("mr-number")
+                            .debug_selector(|| "mr-number".into())
+                            .flex_none()
+                            .text_color(p.muted)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(p.fg).underline())
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(site).build(window, cx)
+                            })
+                            .child(self.target.label())
+                            .on_click(move |_, _, cx| cx.open_url(&web_url))
+                    })
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(info.title.clone()),
+                    )
+                    .child(
                         div()
                             .flex_none()
+                            .text_color(p.muted)
                             .text_size(LABEL_SIZE)
-                            .text_color(p.add_fg)
-                            .child(format!(
-                                "✓ {approvals} approval{}",
-                                if approvals == 1 { "" } else { "s" }
-                            )),
+                            .child(format!("{} → {}", info.source_branch, info.target_branch)),
                     )
-                }),
-        )
-        .child(
-            // A segmented switch, like Claude's: a recessed track with the active option raised.
-            in_title_bar(super::switch::sliding(
-                cx.entity_id(),
-                "mode",
-                (mode == DiffMode::Since) as usize,
-                vec![
-                    super::switch::Choice {
-                        id: "mode-all",
-                        label: "All changes",
-                        icon: None,
-                        enabled: true,
-                        tip: "Every change in the MR".into(),
-                        on_click: Box::new(cx.listener(|app, _, window, cx| {
-                            app.set_mode(DiffMode::All, window, cx)
-                        })),
-                    },
-                    super::switch::Choice {
-                        id: "mode-since",
-                        label: "Since my last review",
-                        icon: None,
-                        enabled: has_baseline,
-                        tip: since_tip,
-                        on_click: Box::new(cx.listener(|app, _, window, cx| {
-                            app.set_mode(DiffMode::Since, window, cx)
-                        })),
-                    },
-                ],
-                cx,
-            )),
-        )
-        .children(self.render_thread_nav(cx))
-        .child(
-            in_title_bar(h_flex())
-                .gap_2()
-                .flex_none()
-                .when(approved, |d| {
-                    d.child(
-                        action_button("unapprove", "Revoke approval")
-                            .outline()
-                            .on_click(cx.listener(|app, _, _, cx| app.unapprove(cx))),
-                    )
-                })
-                .child(
-                    action_button(
-                        "finish",
-                        if pending > 0 {
-                            format!("Finish review ({pending} pending)")
-                        } else {
-                            "Finish review".to_string()
+                    .child(self.author_chip(&info.author, cx))
+                    .when(approvals > 0, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_size(LABEL_SIZE)
+                                .text_color(p.add_fg)
+                                .child(format!(
+                                    "✓ {approvals} approval{}",
+                                    if approvals == 1 { "" } else { "s" }
+                                )),
+                        )
+                    }),
+            )
+            .child(
+                // A segmented switch, like Claude's: a recessed track with the active option raised.
+                in_title_bar(super::switch::sliding(
+                    cx.entity_id(),
+                    "mode",
+                    (mode == DiffMode::Since) as usize,
+                    vec![
+                        super::switch::Choice {
+                            id: "mode-all",
+                            label: "All changes",
+                            icon: None,
+                            enabled: true,
+                            tip: "Every change in the MR".into(),
+                            on_click: Box::new(cx.listener(|app, _, window, cx| {
+                                app.set_mode(DiffMode::All, window, cx)
+                            })),
                         },
-                    )
-                    .debug_selector(|| "finish".into())
-                    .primary()
-                    .on_click(cx.listener(|app, _, window, cx| app.open_finish(window, cx))),
-                ),
-        )
-        .children(right_controls)
-        .into_any_element()
+                        super::switch::Choice {
+                            id: "mode-since",
+                            label: "Since my last review",
+                            icon: None,
+                            enabled: has_baseline,
+                            tip: since_tip,
+                            on_click: Box::new(cx.listener(|app, _, window, cx| {
+                                app.set_mode(DiffMode::Since, window, cx)
+                            })),
+                        },
+                    ],
+                    cx,
+                )),
+            )
+            .children(self.render_thread_nav(cx))
+            .child(
+                in_title_bar(h_flex())
+                    .gap_2()
+                    .flex_none()
+                    .when(approved, |d| {
+                        d.child(
+                            action_button("unapprove", "Revoke approval")
+                                .outline()
+                                .on_click(cx.listener(|app, _, _, cx| app.unapprove(cx))),
+                        )
+                    })
+                    .child(
+                        action_button(
+                            "finish",
+                            if pending > 0 {
+                                format!("Finish review ({pending} pending)")
+                            } else {
+                                "Finish review".to_string()
+                            },
+                        )
+                        .debug_selector(|| "finish".into())
+                        .primary()
+                        .on_click(cx.listener(|app, _, window, cx| app.open_finish(window, cx))),
+                    ),
+            )
+            .children(right_controls)
+            .into_any_element()
     }
 
     /// How many threads are unresolved, with buttons to step through them, as in GitLab.
@@ -3376,7 +3390,8 @@ impl ReviewApp {
             .border_r_1()
             .border_color(p.border)
             .child(
-                self.window_drag(h_flex().h(px(44.)).flex_none().w_full().px_4(), cx)
+                self.drag
+                    .area(h_flex().h(px(44.)).flex_none().w_full().px_4())
                     .children(window_controls(Side::Left, window, cx)),
             )
             .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
@@ -3451,44 +3466,6 @@ impl ReviewApp {
         let width = f32::from(self.sidebar_width);
         Store::update(|s| s.sidebar_width = Some(width));
         cx.notify();
-    }
-
-    /// Makes `el` move the window when dragged and zoom it on double-click, like a title bar.
-    /// Controls inside it (buttons) prevent the default on mouse down and keep their clicks.
-    fn window_drag<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
-        if cfg!(windows) {
-            // Windows does it all itself, where told that there is a title bar.
-            return el.window_control_area(WindowControlArea::Drag);
-        }
-        el.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|app, ev: &MouseDownEvent, window, _| {
-                app.drag_armed = false;
-                if window.default_prevented() {
-                    return;
-                }
-                if ev.click_count == 2 {
-                    if cfg!(target_os = "macos") {
-                        window.titlebar_double_click();
-                    } else {
-                        window.zoom_window();
-                    }
-                } else {
-                    app.drag_armed = true;
-                }
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|app, _, _, _| app.drag_armed = false),
-        )
-        .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, _| {
-            if ev.pressed_button != Some(MouseButton::Left) {
-                app.drag_armed = false;
-            } else if std::mem::take(&mut app.drag_armed) {
-                window.start_window_move();
-            }
-        }))
     }
 }
 
@@ -3576,15 +3553,6 @@ const SIDEBAR_MIN: Pixels = px(180.);
 const SIDEBAR_MAX: Pixels = px(720.);
 const PANEL_HEIGHT: Pixels = px(260.);
 const PANEL_MIN: Pixels = px(120.);
-
-/// Left padding that clears the macOS traffic lights (see `traffic_light_position` in main.rs).
-const TRAFFIC_LIGHTS_INSET: Pixels = px(84.);
-
-/// Keeps clicks on `el`, which is in the title bar, from Windows: it would take them for drags of
-/// the window (see `ReviewApp::window_drag`). Elsewhere, the app tells them apart.
-fn in_title_bar(el: Div) -> Div {
-    if cfg!(windows) { el.occlude() } else { el }
-}
 
 pub fn shorten_external(p: &Path) -> String {
     let s = crate::util::slashes(p);
@@ -3913,7 +3881,7 @@ impl Render for ReviewApp {
     }
 }
 
-fn modal_layer(
+pub(super) fn modal_layer(
     content: AnyElement,
     on_backdrop: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {

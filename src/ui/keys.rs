@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config;
-use gpui::{Global, KeybindingKeystroke, Keystroke, OperatingSystem};
+use gpui::{Global, KeybindingKeystroke, Keystroke, Modifiers, OperatingSystem};
 use std::path::PathBuf;
 use toml::{Table, Value};
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -406,6 +406,31 @@ impl<F: Fn(Keystroke, bool) -> KeybindingKeystroke> MapKey for F {}
 fn keyboard(cx: &App) -> impl MapKey {
     let mapper = cx.keyboard_mapper().clone();
     move |key, by_place| KeybindingKeystroke::new_with_mapper(key, by_place, mapper.as_ref())
+}
+
+/// Which of the first `count` number keys was pressed with ⌘, or Ctrl elsewhere, from 0. That goes by
+/// the place of the key: on some keyboards those keys type digits only with Shift. The digits
+/// themselves count too, such as on a number pad.
+pub fn number_pressed(pressed: &Keystroke, count: usize, cx: &App) -> Option<usize> {
+    number_key(pressed, count, Modifiers::secondary_key(cx), &keyboard(cx))
+}
+
+fn number_key(
+    pressed: &Keystroke,
+    count: usize,
+    held: Modifiers,
+    map: &impl MapKey,
+) -> Option<usize> {
+    (0..count).find(|ix| {
+        let key = Keystroke {
+            modifiers: held,
+            key: (ix + 1).to_string(),
+            key_char: None,
+        };
+        [true, false]
+            .into_iter()
+            .any(|by_place| pressed.should_match(&map(key.clone(), by_place)))
+    })
 }
 
 /// Keys pressed one after the other: usually one, or several as in `g d`.
@@ -1113,7 +1138,15 @@ mod tests {
 
     /// A keyboard with other characters in the places of these keys, as gpui maps it on macOS.
     fn other_keyboard(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
-        let places = [("1", "+"), ("3", "š"), ("[", "ú"), ("]", ")"), ("/", "'")];
+        let places = [
+            ("1", "+"),
+            ("2", "ě"),
+            ("3", "š"),
+            ("4", "č"),
+            ("[", "ú"),
+            ("]", ")"),
+            ("/", "'"),
+        ];
         if by_place && let Some((_, typed)) = places.iter().find(|(us, _)| *us == key.key) {
             key.key = typed.to_string();
         }
@@ -1152,6 +1185,29 @@ mod tests {
             ),
             ["toggle-sidebar: alt-+", "toggle-panel: alt-š"]
         );
+    }
+
+    #[test]
+    fn number_keys_go_by_their_place_or_digit() {
+        let held = Modifiers::command();
+        let pressed = |key: &str, modifiers, map: &dyn Fn(Keystroke, bool) -> _| {
+            let key = Keystroke {
+                modifiers,
+                key: key.into(),
+                key_char: None,
+            };
+            number_key(&key, 4, held, &map)
+        };
+        for (ix, key) in ["+", "ě", "š", "č"].into_iter().enumerate() {
+            let digit = (ix + 1).to_string();
+            assert_eq!(pressed(key, held, &other_keyboard), Some(ix));
+            assert_eq!(pressed(&digit, held, &other_keyboard), Some(ix));
+            let us = |key, _| KeybindingKeystroke::from_keystroke(key);
+            assert_eq!(pressed(&digit, held, &us), Some(ix));
+        }
+        assert_eq!(pressed("5", held, &other_keyboard), None);
+        let typed = pressed("ě", Modifiers::none(), &other_keyboard);
+        assert_eq!(typed, None, "typed in the filter");
     }
 
     #[test]

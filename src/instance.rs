@@ -1,6 +1,6 @@
 //! One window per review: a later `bs` for the same one asks the first to come to the front.
 
-pub use channel::{Listener, focus};
+pub use channel::{Listener, focus, is_open};
 use std::path::PathBuf;
 
 /// Where the window for the review `key` can be reached.
@@ -26,6 +26,13 @@ mod channel {
             .is_ok()
     }
 
+    /// Whether a window listens at `address`. It stays where it is.
+    pub fn is_open(address: &Path) -> bool {
+        UnixStream::connect(address)
+            .map(|mut s| s.write_all(b"ping\n"))
+            .is_ok()
+    }
+
     impl Listener {
         pub fn bind(address: &Path) -> std::io::Result<Self> {
             let _ = std::fs::remove_file(address);
@@ -35,8 +42,11 @@ mod channel {
         /// Calls `on_focus` for every request, for as long as the app runs.
         pub fn listen(self, on_focus: impl Fn()) {
             for stream in self.0.incoming().flatten() {
-                let _ = BufReader::new(stream).read_line(&mut String::new());
-                on_focus();
+                let mut asked = String::new();
+                let _ = BufReader::new(stream).read_line(&mut asked);
+                if asked != "ping\n" {
+                    on_focus();
+                }
             }
         }
     }
@@ -57,6 +67,8 @@ mod loopback {
 
     const TIMEOUT: Duration = Duration::from_secs(1);
     const ANSWER: &str = "ok";
+    /// After the token, if the window should stay where it is.
+    const PING: &str = " ping";
 
     pub struct Listener {
         listener: TcpListener,
@@ -65,6 +77,15 @@ mod loopback {
 
     /// Whether a window listens at `address`; if so, it comes to the front.
     pub fn focus(address: &Path) -> bool {
+        ask(address, "")
+    }
+
+    /// Whether a window listens at `address`. It stays where it is.
+    pub fn is_open(address: &Path) -> bool {
+        ask(address, PING)
+    }
+
+    fn ask(address: &Path, what: &str) -> bool {
         let Ok(text) = std::fs::read_to_string(address) else {
             return false;
         };
@@ -79,7 +100,7 @@ mod loopback {
                 &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
                 TIMEOUT,
             )?;
-            writeln!(stream, "{token}")?;
+            writeln!(stream, "{token}{what}")?;
             read_line(&stream)
         };
         ask().is_ok_and(|answer| answer == ANSWER)
@@ -109,9 +130,15 @@ mod loopback {
         /// Calls `on_focus` for every request, for as long as the app runs.
         pub fn listen(self, on_focus: impl Fn()) {
             for mut stream in self.listener.incoming().flatten() {
-                if read_line(&stream).is_ok_and(|token| token == self.token) {
+                let Ok(asked) = read_line(&stream) else {
+                    continue;
+                };
+                let token = asked.strip_suffix(PING);
+                if token.unwrap_or(&asked) == self.token {
                     let _ = writeln!(stream, "{ANSWER}");
-                    on_focus();
+                    if token.is_none() {
+                        on_focus();
+                    }
                 }
             }
         }
@@ -154,5 +181,24 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert!(loopback::focus(&address));
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn looking_whether_it_is_open_leaves_the_window_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        assert!(!is_open(&a) && !loopback::is_open(&b));
+        let (tx, rx) = channel();
+        let (listener, sent) = (Listener::bind(&a).unwrap(), tx.clone());
+        std::thread::spawn(move || listener.listen(|| sent.send("a").unwrap()));
+        let listener = loopback::Listener::bind(&b).unwrap();
+        std::thread::spawn(move || listener.listen(|| tx.send("b").unwrap()));
+        assert!(is_open(&a) && loopback::is_open(&b));
+        // Requests are handled in order, so these would be the second ones.
+        assert!(focus(&a));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "a");
+        assert!(loopback::focus(&b));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "b");
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
     }
 }

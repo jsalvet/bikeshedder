@@ -1,11 +1,65 @@
 //! The window's minimize, maximize and close buttons, for desktops that leave them to the
 //! app: GNOME on Wayland, for one, and Windows, where the app draws the title bar. macOS and
-//! other Linux desktops draw their own.
+//! other Linux desktops draw their own. And the parts of the app that move its window, as it
+//! has no title bar of its own.
 
 use super::icons;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{ActiveTheme as _, h_flex};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Left padding that clears the macOS traffic lights (see `traffic_light_position` in main.rs).
+pub const TRAFFIC_LIGHTS_INSET: Pixels = px(84.);
+
+/// Moves the window when an area is dragged and zooms it on double-click, like a title bar.
+#[derive(Default)]
+pub struct WindowDrag {
+    /// The button went down on an area, and the next move drags the window.
+    armed: Rc<Cell<bool>>,
+}
+
+impl WindowDrag {
+    /// Makes `el` such an area. Controls inside it (buttons) prevent the default on mouse down
+    /// and keep their clicks.
+    pub fn area<E: InteractiveElement>(&self, el: E) -> E {
+        if cfg!(windows) {
+            // Windows does it all itself, where told that there is a title bar.
+            return el.window_control_area(WindowControlArea::Drag);
+        }
+        let (down, up, moved) = (self.armed.clone(), self.armed.clone(), self.armed.clone());
+        el.on_mouse_down(MouseButton::Left, move |ev, window, _| {
+            down.set(false);
+            if window.default_prevented() {
+                return;
+            }
+            if ev.click_count == 2 {
+                if cfg!(target_os = "macos") {
+                    window.titlebar_double_click();
+                } else {
+                    window.zoom_window();
+                }
+            } else {
+                down.set(true);
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
+        .on_mouse_move(move |ev, window, _| {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                moved.set(false);
+            } else if moved.take() {
+                window.start_window_move();
+            }
+        })
+    }
+}
+
+/// Keeps clicks on `el`, which is in the title bar, from Windows: it would take them for drags of
+/// the window (see `WindowDrag`). Elsewhere, the app tells them apart.
+pub fn in_title_bar(el: Div) -> Div {
+    if cfg!(windows) { el.occlude() } else { el }
+}
 
 /// The end of the title bar the buttons sit at: the desktop's settings say which go where.
 #[derive(Clone, Copy, PartialEq)]

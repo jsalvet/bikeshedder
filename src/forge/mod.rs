@@ -4,6 +4,7 @@
 pub mod github;
 pub mod gitlab;
 pub mod local;
+pub mod source;
 
 use crate::cli::{ForgeKind, Target};
 use anyhow::Result;

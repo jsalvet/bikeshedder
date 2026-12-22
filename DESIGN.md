@@ -13,7 +13,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ## 2. Goals, non-goals, anti-goals
 
 ### Goals
-- Open a review from the command line with an MR/PR number or URL.
+- Open a review from the command line with an MR/PR number or URL, or pick one from a list: those waiting for the user's review, their own, or all in their projects. The app knows which of those are cloned, and where.
 - Review in an isolated git worktree, so the user's own checkout is never touched.
 - Show a fast, syntax-highlighted unified diff of the whole MR in one scroll.
 - Show existing review comments inline in the diff, rendered as GitLab/GitHub-flavoured markdown, and keep them up to date while the MR is open (comments are often posted by other tools through `glab` during the review).
@@ -28,7 +28,7 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 - Language-server support for every language. Those without get syntax highlighting at most, until their server is added to `src/lsp/server.rs`.
 - Editing code, running builds or tests, or making commits from the tool, except for applying a suggestion through the GitLab/GitHub API.
 - Creating, merging, closing or otherwise managing MRs. Pipeline/CI details beyond a status indicator.
-- An MR inbox or list of MRs waiting for review. The entry point is the CLI.
+- A full MR inbox. The review picker (§4.1) only picks one to open: no notifications, background polling, saved filters, or closed MRs. The entry point is the CLI.
 - Its own authentication. It always uses the existing `glab`/`gh` login.
 
 ### Anti-goals: failure even if every feature works
@@ -48,7 +48,13 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 ## 4. Product design
 
 ### 4.1 Starting a review
-- Run `bs <number>` from inside a local clone, or `bs <url>` from anywhere.
+- Run `bs <number>` from inside a local clone, or `bs <url>` from anywhere. `bs` alone opens the **review picker**.
+- **The review picker** is a small window listing open MRs and PRs, each with its title, project and number, author, age and whether it is a draft. In Repository the line at the bottom says the project, once, unless a fork has two. Typing filters, also by branch, which rows leave out as few of their names say more than the title. Pasting a URL opens its review. The arrows and Enter or a click open one, and Escape goes one step back: it stops a clone, then clears the filter, then closes the window. The line at the bottom also says what these keys do at the moment. With several services of a kind, rows say the host too. The review opens in a window of its own and the picker closes, or the review's window comes to the front if it is already open.
+- A switch at its top, or cmd-1 to cmd-4, chooses the list: **Repository** (everything open in the clone's project, only when `bs` runs inside a clone), **For review** (waiting for the user's review), **Mine** (opened by them) or **All** (everything open in their projects). It starts with the first one: inside a clone, its project is most likely what they came for. A clone of a fork has that of the project it was forked from too, from its `upstream` remote.
+- **All has two parts:** projects on this computer, then those not cloned, closed behind one line with their number. Most of what people belong to in a company they never look at, but hiding it would leave them guessing. A filter looks in both. Without any project on this computer, the second part is open.
+- **Projects on this computer** come from folders the user names once, such as `~/Work`. The app looks there again whenever the picker opens, so new clones join and deleted ones go. A project they open a review of joins too. Taking one off keeps it out of All until they put it back or review it, and never touches the disk. No pulling, switching branches or deleting the user's clones: the app is not a Git client.
+- For review and Mine say on the row when a project isn't cloned.
+- All but Repository list every service the user is signed in to, also inside a clone, as reviews of other projects wait just as much, and an empty list would be misleading. The clone's own project comes first. The rest is sorted by age, newest first.
 - The tool resolves the host, project and MR through `glab` (GitLab) or `gh` (GitHub). It fetches the MR metadata, diff refs and discussions.
 - It fetches the MR's head and creates a **git worktree** for it, then opens the window and starts the language servers the change needs on that worktree.
 - Worktrees live in one predictable place and are **reused** when the same MR is opened again. That keeps the build outputs (the `target/` directory, proc-macro and build-script results) warm. rust-analyzer has no on-disk index, so it still re-indexes on every start, but much faster with warm build outputs.
@@ -122,9 +128,18 @@ A fast native desktop app for reviewing GitLab merge requests (and GitHub pull r
 
 - **Keyboard:** Zed/VS Code habits. cmd-click or F12 for definition; shift-F12 for usages; cmd-shift-click or middle-click to open in a new tab; ctrl-minus / ctrl-shift-minus for back/forward; cmd-shift-F for search; cmd-F to find in view; cmd-P for the file finder; cmd-T for symbol search; a refresh key. The settings (cmd-,) can switch to a JetBrains or Vim layout and set the keys of each action. They are saved in `~/.config/bikeshedder/keys.toml`, keeping what else the user wrote there; tooltips and menus show the keys in use. On keyboards that type other characters where the U.S. one has digits and brackets, the built-in shortcuts with a modifier also work by the place of their keys, as gpui maps them on macOS and Windows (it has no mapping on Linux).
 - **Menu bar (macOS):** runs the same actions as the shortcuts (`src/ui/menu.rs`). Its items don't show keys that type, such as `j`: macOS would run them while the user types in a text field.
-- **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use a project → clone path remembered from earlier runs. Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
+- **Finding the local clone:** if run inside a clone of the MR's project, use it. Otherwise use the one the app knows of (`src/projects.rs`, kept in `state.json`). Otherwise ask whether to clone the project into the tool's data directory (a partial `--filter=blob:none` clone is fine).
+- **The review picker** (`src/ui/review_picker`, `src/forge/source`):
+  - The window opens at once. Each host is asked on its own in the background, and its rows show as they arrive. One that fails is named below the list, with what to do about it, and the others still work. `gh` or `glab` missing or signed out counts as a problem only if the user has no other service, or is in a clone from that kind of service.
+  - Hosts come from `gh auth status` and `glab auth status`, self-hosted ones included. `glab` checks them in turn and can take half a minute when one doesn't answer, so the hosts are remembered in `state.json` and asked right away the next time.
+  - "Waiting" is what each platform's own review-request list means: on GitHub requests to the user or their teams, on GitLab reviews not given yet or asked for again. Up to 100 per host.
+  - "All" asks for the newest 100 MRs of each cloned project, which is the quicker answer, and on its own for those of every project the user is a member of: the 100 most active of a host, and the newest 100 MRs of each, or 30 on GitHub, which runs out of time with more.
+  - A list that a service has more of says so below it, in gray: for many people that is always so, and nothing is wrong.
+  - A list loads when it first shows, and again only on request (the refresh key).
+  - Without a local clone, it asks in the window whether to make one or use one the user has elsewhere, not on the terminal. While it clones, the window shows that in place of the list, with a way back. A clone is made under another name and moved into place once complete.
+- **Looking for clones** goes five folders deep for repositories, but not inside them, through links or in hidden folders. A clone of a fork counts as the project of its `upstream` remote, where its changes are reviewed. A project renamed on GitHub since it was cloned goes by the name its clone has. Clones from services that are neither GitHub nor GitLab are left out. Of several clones of one project, the one in use stays, unless the user picks another one's own folder.
 - **Fetching the MR head:** use `refs/merge-requests/<iid>/head` on GitLab and `refs/pull/<n>/head` on GitHub, so MRs from forks work too.
-- **Worktree location:** under the tool's data directory, keyed by host/project/MR number (macOS: `~/Library/Application Support/bikeshedder/worktrees/...`). A cleanup command removes worktrees for merged or closed MRs. No automatic deletion.
+- **Worktree location:** under the tool's data directory, keyed by host/project/MR number (macOS: `~/Library/Application Support/bikeshedder/worktrees/...`). `bs --cleanup`, or Disk space in the settings, removes those of merged or closed MRs (`src/cleanup.rs`), but none whose window is open. No automatic deletion: the settings list them all, the largest first, with what became of each MR, so it shows what Clean up will delete and neither it nor the button of a single one needs to ask. A worktree is easily made again; comments and viewed marks are kept elsewhere. Only what the app made is ever deleted.
 - **Diff computation:** compute locally with git from the MR's diff refs (base/start/head SHAs from GitLab; the merge base for GitHub), so line positions match exactly what the platform expects when posting comments.
 - **Pending drafts are stored on the server,** not just locally: GitLab draft notes (published with the bulk-publish endpoint) and GitHub pending reviews. They survive restarts and match the web UI.
 - **Changed words:** within a changed line, the words that differ get a stronger tint (`src/words.rs`). Removed and added lines of a block are paired by the words they share. A line that shares less than 40% of its words with the other was rewritten and stays plain, and changed indentation isn't marked, as both would only add noise. Lines moved with edits are compared with the old line shown above them. Computed in the background with the diff.

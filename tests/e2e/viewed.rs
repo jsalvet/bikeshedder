@@ -89,6 +89,8 @@ pub struct Platform {
     stale: Arc<Mutex<Option<HashMap<String, bool>>>>,
     /// Who opened the change from their fork, if it comes from one.
     fork_of: Option<String>,
+    /// What has become of the change, or why the platform doesn't say.
+    state: Option<Result<&'static str, &'static str>>,
 }
 
 impl Platform {
@@ -107,6 +109,13 @@ impl Platform {
     pub fn fork_of(author: &str) -> Self {
         Self {
             fork_of: Some(author.into()),
+            ..Self::default()
+        }
+    }
+    /// A change that was merged or closed, say.
+    pub fn in_state(state: Result<&'static str, &'static str>) -> Self {
+        Self {
+            state: Some(state),
             ..Self::default()
         }
     }
@@ -195,7 +204,10 @@ impl Forge for SyncingForge {
         self.inner.clone_url()
     }
     fn mr_state(&self) -> anyhow::Result<String> {
-        self.inner.mr_state()
+        match self.platform.state {
+            Some(state) => state.map(str::to_string).map_err(anyhow::Error::msg),
+            None => self.inner.mr_state(),
+        }
     }
 }
 
