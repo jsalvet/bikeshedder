@@ -1,6 +1,6 @@
 [package]
 name = "bikeshedder"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Fast native code review app for GitHub pull requests and GitLab merge requests"
 license = "GPL-3.0-or-later"
