@@ -271,10 +271,7 @@ impl ReviewPicker {
             "pageup" => self.move_selection(-8, cx),
             "pagedown" => self.move_selection(8, cx),
             _ => {
-                let (held, mapper) = (Modifiers::secondary_key(cx), cx.keyboard_mapper());
-                let ix = number_key(&ev.keystroke, held, |key, by_place| {
-                    KeybindingKeystroke::new_with_mapper(key, by_place, mapper.as_ref())
-                });
+                let ix = keys::number_pressed(&ev.keystroke, Tab::ALL.len(), cx);
                 let Some(ix) = ix else { return };
                 if let Some(&tab) = self.tabs().get(ix) {
                     self.show_tab(tab, cx);
@@ -283,26 +280,6 @@ impl ReviewPicker {
             }
         }
     }
-}
-
-/// Which of the number keys was pressed with `held`, from 0, for the tabs. That goes by the place of
-/// the key, as gpui knows it for the layout in use: on some keyboards those keys type digits only
-/// with Shift. The digits themselves count too, such as on a number pad.
-fn number_key(
-    pressed: &Keystroke,
-    held: Modifiers,
-    map: impl Fn(Keystroke, bool) -> KeybindingKeystroke,
-) -> Option<usize> {
-    (0..Tab::ALL.len()).find(|ix| {
-        let key = Keystroke {
-            modifiers: held,
-            key: (ix + 1).to_string(),
-            key_char: None,
-        };
-        [true, false]
-            .into_iter()
-            .any(|by_place| pressed.should_match(&map(key.clone(), by_place)))
-    })
 }
 
 fn heading(p: &Palette) -> Div {
@@ -450,51 +427,5 @@ impl Render for ReviewPicker {
                     cx.listener(|p, _, window, cx| p.close_settings(window, cx)),
                 )
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What gpui makes of a shortcut's key on a keyboard that types digits only with Shift.
-    fn digits_with_shift(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
-        if by_place && let Some(ix) = ["1", "2", "3", "4"].iter().position(|k| *k == key.key) {
-            key.key = ["+", "ě", "š", "č"][ix].into();
-        }
-        KeybindingKeystroke::from_keystroke(key)
-    }
-
-    #[::core::prelude::v1::test]
-    fn number_keys_go_by_their_place() {
-        let held = Modifiers::command();
-        let press = |key: &str, modifiers| Keystroke {
-            modifiers,
-            key: key.into(),
-            key_char: None,
-        };
-        for (ix, key) in ["+", "ě", "š", "č"].into_iter().enumerate() {
-            let digit = (ix + 1).to_string();
-            assert_eq!(
-                number_key(&press(key, held), held, digits_with_shift),
-                Some(ix)
-            );
-            assert_eq!(
-                number_key(&press(&digit, held), held, digits_with_shift),
-                Some(ix)
-            );
-            assert_eq!(
-                number_key(&press(&digit, held), held, |key, _| {
-                    KeybindingKeystroke::from_keystroke(key)
-                }),
-                Some(ix)
-            );
-        }
-        assert_eq!(number_key(&press("ř", held), held, digits_with_shift), None);
-        assert_eq!(
-            number_key(&press("ě", Modifiers::none()), held, digits_with_shift),
-            None,
-            "typed in the filter"
-        );
     }
 }

@@ -989,6 +989,24 @@ fn shortcuts_switch_and_keep_the_filter() {
 }
 
 #[test]
+fn shortcuts_switch_with_every_layout_of_keys() {
+    let source = busy_lists();
+    for layout in ["vscode", "jetbrains", "vim"] {
+        let data = Arc::new(tempfile::tempdir().unwrap());
+        let config = data.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        // JetBrains has the first and the third for parts of a review's window.
+        std::fs::write(config.join("keys.toml"), format!("layout = '{layout}'")).unwrap();
+        let cwd = data.path().to_path_buf();
+        let mut picker = Picker::open_in(&source, &cwd, data);
+        for (keys, lines) in [("secondary-2", 1), ("secondary-3", 4), ("secondary-1", 3)] {
+            picker.keys(keys);
+            assert_eq!(picker.lines().len(), lines, "{layout}: {keys}");
+        }
+    }
+}
+
+#[test]
 fn refreshing_brings_the_other_lists_up_to_date_once_they_show() {
     let source = busy_lists();
     let mut picker = Picker::open(&source);
