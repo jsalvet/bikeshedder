@@ -1,35 +1,49 @@
-//! The disk space that reviews take, and giving back that of finished ones.
+//! The disk space that reviews take: the worktree of each, and giving it back.
 
-use super::note;
+use super::{icon_button, note};
 use crate::cleanup::{self, State, Worktree, human_size};
 use crate::forge::source::ReviewSource;
+use crate::ui::badge::Badge;
 use crate::ui::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::button::ButtonVariants as _;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, h_flex, v_flex};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Disk {
     source: Arc<dyn ReviewSource>,
     /// What there is, once measured.
     used: Option<Used>,
-    step: Step,
-    /// What cleaning up did, or why it failed.
-    result: Option<Result<SharedString, SharedString>>,
+    /// Why some couldn't be removed.
+    error: Option<SharedString>,
     _measure: Task<()>,
 }
 
 struct Used {
-    reviews: Vec<(Worktree, u64)>,
+    /// The largest first. They stay in place as their states arrive, under the pointer.
+    reviews: Vec<Review>,
     clones: u64,
 }
 
-enum Step {
-    Idle,
-    Busy(&'static str, #[allow(dead_code)] Task<()>),
-    /// Whether to remove these: each with its state and size.
-    Ask(Vec<(Worktree, String, u64)>),
+struct Review {
+    worktree: Worktree,
+    size: u64,
+    /// `None` until its service has answered.
+    state: Option<Result<State, ()>>,
+    removing: bool,
+}
+
+impl Review {
+    /// Whether cleaning up removes it.
+    fn is_finished(&self) -> bool {
+        matches!(self.state, Some(Ok(State::Finished(_))))
+    }
+    fn name(&self) -> String {
+        let target = &self.worktree.target;
+        format!("{}{}", target.project, target.label())
+    }
 }
 
 impl Disk {
@@ -37,240 +51,267 @@ impl Disk {
         Self {
             source,
             used: None,
-            step: Step::Idle,
-            result: None,
+            error: None,
             _measure: Task::ready(()),
         }
     }
 
+    /// Find the reviews and their sizes, and then ask what became of each.
     pub fn measure(&mut self, cx: &mut Context<Self>) {
-        let used = cx.background_executor().spawn(async {
-            let reviews = cleanup::worktrees().into_iter().map(|w| {
-                let size = cleanup::size(&w.dir);
-                (w, size)
-            });
+        self.error = None;
+        let source = self.source.clone();
+        let measured = cx.background_executor().spawn(async {
+            let mut reviews: Vec<Review> = cleanup::worktrees()
+                .into_iter()
+                .map(|worktree| Review {
+                    size: cleanup::size(&worktree.dir),
+                    worktree,
+                    state: None,
+                    removing: false,
+                })
+                .collect();
+            reviews.sort_by_key(|r| std::cmp::Reverse(r.size));
             Used {
-                reviews: reviews.collect(),
+                reviews,
                 clones: cleanup::clones_size(),
             }
         });
         self._measure = cx.spawn(async move |this, cx| {
-            let used = used.await;
-            let _ = this.update(cx, |d, cx| {
+            let used = measured.await;
+            let worktrees: Vec<_> = used.reviews.iter().map(|r| r.worktree.clone()).collect();
+            let shown = this.update(cx, |d, cx| {
                 d.used = Some(used);
                 cx.notify();
             });
-        });
-    }
-
-    /// Find the finished reviews, and ask before removing them.
-    fn check(&mut self, cx: &mut Context<Self>) {
-        let Some(used) = &self.used else { return };
-        let (reviews, source) = (used.reviews.clone(), self.source.clone());
-        let checked = cx
-            .background_executor()
-            .spawn(async move { check(reviews, source.as_ref()) });
-        self.result = None;
-        self.step = Step::Busy(
-            "Checking which reviews are finished…",
-            cx.spawn(async move |this, cx| {
-                let (finished, failed) = checked.await;
-                let _ = this.update(cx, |d, cx| {
-                    let some_failed = (failed > 0)
-                        .then(|| format!("Couldn’t check {failed} of them. They stay."));
-                    if finished.is_empty() {
-                        d.step = Step::Idle;
-                        d.result = Some(some_failed.map_or_else(
-                            || {
-                                Ok("Nothing to clean up: no review here is merged or closed."
-                                    .into())
-                            },
-                            |e| Err(e.into()),
-                        ));
-                    } else {
-                        d.step = Step::Ask(finished);
-                        d.result = some_failed.map(|e| Err(e.into()));
+            if shown.is_err() {
+                return;
+            }
+            // Several at once, as each takes a moment.
+            for some in worktrees.chunks(8) {
+                let (some, source) = (some.to_vec(), source.clone());
+                let states = cx
+                    .background_executor()
+                    .spawn(async move { states(some, source.as_ref()) })
+                    .await;
+                let shown = this.update(cx, |d, cx| {
+                    for (dir, state) in states {
+                        if let Some(review) = d.review_mut(&dir) {
+                            review.state = Some(state);
+                        }
                     }
                     cx.notify();
                 });
-            }),
-        );
-        cx.notify();
-    }
-
-    fn remove(&mut self, cx: &mut Context<Self>) {
-        let Step::Ask(finished) = std::mem::replace(&mut self.step, Step::Idle) else {
-            return;
-        };
-        let removed = cx.background_executor().spawn(async move {
-            let (mut freed, mut errors) = (0, vec![]);
-            for (worktree, _, size) in finished {
-                match worktree.remove() {
-                    Ok(()) => freed += size,
-                    Err(e) => errors.push(format!("{}: {e:#}", name(&worktree))),
+                if shown.is_err() {
+                    return;
                 }
             }
-            (freed, errors)
         });
-        self.result = None;
-        self.step = Step::Busy(
-            "Removing…",
-            cx.spawn(async move |this, cx| {
-                let (freed, errors) = removed.await;
-                let _ = this.update(cx, |d, cx| {
-                    d.step = Step::Idle;
-                    d.result = Some(if errors.is_empty() {
-                        Ok(format!("Freed {}.", human_size(freed)).into())
-                    } else {
-                        Err(format!("Couldn’t remove {}", errors.join("; ")).into())
-                    });
-                    d.measure(cx);
-                    cx.notify();
-                });
-            }),
-        );
-        cx.notify();
     }
-}
 
-/// The finished ones of `reviews`, and how many couldn't be checked. Asks about several at once,
-/// as each takes a moment.
-fn check(
-    reviews: Vec<(Worktree, u64)>,
-    source: &dyn ReviewSource,
-) -> (Vec<(Worktree, String, u64)>, usize) {
-    let (mut finished, mut failed) = (vec![], 0);
-    for some in reviews.chunks(8) {
-        let states: Vec<_> = std::thread::scope(|sc| {
-            let asked: Vec<_> = some
-                .iter()
-                .map(|(w, _)| sc.spawn(move || w.state(source.connect(&w.target).as_ref())))
-                .collect();
-            asked.into_iter().map(crate::forge::join).collect()
-        });
-        for ((worktree, size), state) in some.iter().zip(states) {
-            match state {
-                Ok(State::Finished(state)) => finished.push((worktree.clone(), state, *size)),
-                Ok(_) => {}
-                Err(e) => {
-                    log::warn!("checking {}: {e:#}", worktree.target.key());
-                    failed += 1;
-                }
-            }
+    fn review_mut(&mut self, dir: &PathBuf) -> Option<&mut Review> {
+        let mut reviews = self.used.iter_mut().flat_map(|u| &mut u.reviews);
+        reviews.find(|r| r.worktree.dir == *dir)
+    }
+
+    /// Remove the worktrees of the reviews that `which` picks. Goes on if the settings close.
+    fn remove(&mut self, which: impl Fn(&Review) -> bool, cx: &mut Context<Self>) {
+        let reviews = self.used.iter_mut().flat_map(|u| &mut u.reviews);
+        let mut chosen = vec![];
+        for review in reviews.filter(|r| !r.removing && which(r)) {
+            review.removing = true;
+            chosen.push((review.worktree.clone(), review.name()));
         }
+        let removed = cx.background_executor().spawn(async move {
+            let (mut gone, mut failed, mut errors) = (vec![], vec![], vec![]);
+            for (worktree, name) in chosen {
+                match worktree.remove() {
+                    Ok(()) => gone.push(worktree.dir),
+                    Err(e) => {
+                        errors.push(format!("{name}: {e:#}"));
+                        failed.push(worktree.dir);
+                    }
+                }
+            }
+            (gone, failed, errors)
+        });
+        self.error = None;
+        cx.spawn(async move |this, cx| {
+            let (gone, failed, errors) = removed.await;
+            let _ = this.update(cx, |d, cx| {
+                if let Some(used) = &mut d.used {
+                    used.reviews.retain(|r| !gone.contains(&r.worktree.dir));
+                }
+                for dir in &failed {
+                    if let Some(review) = d.review_mut(dir) {
+                        review.removing = false;
+                    }
+                }
+                // Only then: a line above the rows moves them, maybe under a click on the next one.
+                d.error = (!errors.is_empty())
+                    .then(|| format!("Couldn’t remove {}", errors.join("; ")).into());
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
-    (finished, failed)
+
+    fn render_review(&self, review: &Review, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let (target, dir) = (&review.worktree.target, review.worktree.dir.clone());
+        let small = || div().flex_none().text_size(LABEL_SIZE).text_color(p.muted);
+        let mut tip = None;
+        let (badge, state) = match &review.state {
+            _ if review.removing => (None, "Removing…"),
+            Some(Ok(State::InUse)) => {
+                tip = Some("Its window is open");
+                (None, "In use")
+            }
+            _ if review.worktree.is_local() => (None, "Local"),
+            None => (None, "Checking…"),
+            Some(Err(())) => {
+                tip = Some("Couldn’t ask its server what became of it");
+                (None, "Unknown")
+            }
+            Some(Ok(State::Open)) => (Some(Badge::Open), Badge::Open.label()),
+            Some(Ok(State::Finished(state))) => {
+                let badge = Badge::of(state, false, None);
+                (Some(badge), badge.label())
+            }
+        };
+        let color = badge.map_or(p.muted, |b| b.color(p));
+        let can_remove = !review.removing && !matches!(review.state, Some(Ok(State::InUse)));
+        h_flex()
+            .debug_selector(|| format!("disk:{}", target.key()))
+            .gap_3()
+            .when(review.removing, |d| d.opacity(0.5))
+            // As in the header of a review. All as wide, so that the names line up.
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("disk-state:{}", target.key())))
+                    .w(px(88.))
+                    .flex_none()
+                    .gap_1()
+                    .child(icons::icon(
+                        badge.map_or(icons::PR_OPEN, Badge::icon),
+                        color,
+                        px(14.),
+                    ))
+                    .child(small().text_color(color).child(state))
+                    .when_some(tip, |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                    }),
+            )
+            .child(
+                // A long project is cut off, but not the number: that tells its reviews apart.
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().min_w_0().truncate().child(target.project.clone()))
+                    .child(div().flex_none().child(target.label())),
+            )
+            .child(
+                h_flex()
+                    .w(px(72.))
+                    .flex_none()
+                    .justify_end()
+                    .child(small().child(human_size(review.size))),
+            )
+            // Its place stays, so that the sizes line up.
+            .child(div().size(px(20.)).flex_none().when(can_remove, |d| {
+                d.child(
+                    icon_button(
+                        format!("disk-remove:{}", target.key()),
+                        icons::TRASH,
+                        "Delete this worktree, with anything you changed in it",
+                        cx,
+                    )
+                    .on_click(cx.listener(move |d, ev: &ClickEvent, _, cx| {
+                        // The second one of a double-click would be on the row that moved here.
+                        if ev.click_count() == 1 {
+                            d.remove(|r| r.worktree.dir == dir, cx)
+                        }
+                    })),
+                )
+            }))
+    }
 }
 
-fn name(worktree: &Worktree) -> String {
-    format!("{}{}", worktree.target.project, worktree.target.label())
-}
-
-fn reviews(n: usize) -> String {
-    if n == 1 {
-        "1 review".into()
-    } else {
-        format!("{n} reviews")
-    }
+/// What became of some reviews, all asked at once, by the folders of their worktrees.
+fn states(
+    worktrees: Vec<Worktree>,
+    source: &dyn ReviewSource,
+) -> Vec<(PathBuf, Result<State, ()>)> {
+    std::thread::scope(|sc| {
+        let asked: Vec<_> = worktrees
+            .iter()
+            .map(|w| sc.spawn(move || w.state(source.connect(&w.target).as_ref())))
+            .collect();
+        let states = asked.into_iter().map(crate::forge::join);
+        worktrees
+            .iter()
+            .zip(states)
+            .map(|(w, state)| {
+                let state = state.map_err(|e| log::warn!("checking {}: {e:#}", w.target.key()));
+                (w.dir.clone(), state)
+            })
+            .collect()
+    })
 }
 
 impl Render for Disk {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let small = |text: String| div().text_size(LABEL_SIZE).text_color(p.muted).child(text);
-        let (used, can_clean) = match &self.used {
-            None => ("Measuring…".to_string(), false),
-            Some(u) if u.reviews.is_empty() && u.clones == 0 => {
-                ("Reviews take no space yet.".into(), false)
-            }
+        let summary = match &self.used {
+            None => "Measuring…".to_string(),
+            Some(u) if u.reviews.is_empty() && u.clones == 0 => "Reviews take no space yet.".into(),
             Some(u) => {
-                let total = u.reviews.iter().map(|(_, size)| size).sum();
+                let total = human_size(u.reviews.iter().map(|r| r.size).sum());
+                let reviews = match u.reviews.len() {
+                    1 => "1 review".into(),
+                    n => format!("{n} reviews"),
+                };
                 let clones = if u.clones > 0 {
                     format!(", and {} in clones the app made", human_size(u.clones))
                 } else {
                     String::new()
                 };
-                (
-                    format!(
-                        "{} in {}{clones}.",
-                        human_size(total),
-                        reviews(u.reviews.len())
-                    ),
-                    u.reviews.iter().any(|(w, _)| !w.is_local()),
-                )
+                format!("{total} in {reviews}{clones}.")
             }
         };
-        let busy = matches!(self.step, Step::Busy(..));
-        let clean = action_button("disk-clean", "Clean up…")
+        let reviews = || self.used.iter().flat_map(|u| &u.reviews);
+        let finished: Vec<u64> = reviews()
+            .filter(|r| r.is_finished() && !r.removing)
+            .map(|r| r.size)
+            .collect();
+        let label = if finished.is_empty() {
+            "Clean up".to_string()
+        } else {
+            format!("Clean up {}", human_size(finished.iter().sum()))
+        };
+        let clean = action_button("disk-clean", label)
             .debug_selector(|| "disk-clean".into())
             .outline()
-            .disabled(busy || !can_clean)
-            .on_click(cx.listener(|d, _, _, cx| d.check(cx)));
-        let question = match &self.step {
-            Step::Ask(finished) => {
-                let total = finished.iter().map(|(_, _, size)| size).sum();
-                let rows = finished.iter().map(|(w, state, size)| {
-                    h_flex()
-                        .gap_3()
-                        .debug_selector(|| format!("disk:{}", w.target.key()))
-                        .child(div().flex_1().min_w_0().truncate().child(name(w)))
-                        .child(small(state.clone()))
-                        .child(
-                            div()
-                                .w(px(64.))
-                                .flex()
-                                .justify_end()
-                                .child(small(human_size(*size))),
-                        )
-                });
-                Some(
-                    v_flex()
-                        .gap_2()
-                        .p_3()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(p.border)
-                        .child(small("These are finished. Their worktrees go, with anything you changed in them. Your own clones stay.".into()))
-                        .children(rows)
-                        .child(
-                            h_flex()
-                                .pt_1()
-                                .gap_2()
-                                .justify_end()
-                                .child(action_button("disk-cancel", "Cancel").debug_selector(|| "disk-cancel".into()).outline().on_click(cx.listener(|d, _, _, cx| {
-                                    d.step = Step::Idle;
-                                    d.result = None;
-                                    cx.notify();
-                                })))
-                                .child(action_button("disk-remove", format!("Remove {}", human_size(total))).debug_selector(|| "disk-remove".into()).primary().on_click(cx.listener(|d, _, _, cx| d.remove(cx)))),
-                        ),
-                )
-            }
-            _ => None,
-        };
+            .tooltip("Delete the worktrees of merged and closed reviews, with anything you changed in them")
+            .disabled(finished.is_empty())
+            .on_click(cx.listener(|d, _, _, cx| d.remove(Review::is_finished, cx)));
+        let rows: Vec<_> = reviews().map(|r| self.render_review(r, &p, cx)).collect();
         v_flex()
             .gap_3()
             .child(
                 h_flex()
                     .gap_4()
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child("Disk space")
-                            .child(small(used).debug_selector(|| "disk-used".into())),
+                        v_flex().flex_1().min_w_0().child("Disk space").child(
+                            div()
+                                .debug_selector(|| "disk-used".into())
+                                .text_size(LABEL_SIZE)
+                                .text_color(p.muted)
+                                .child(summary),
+                        ),
                     )
-                    .when(question.is_none(), |d| {
-                        d.child(div().flex_none().child(clean))
-                    }),
+                    .child(div().flex_none().child(clean)),
             )
-            .children(match &self.step {
-                Step::Busy(what, _) => Some(note((*what).into(), false, &p)),
-                _ => self.result.clone().map(|r| {
-                    let failed = r.is_err();
-                    note(r.unwrap_or_else(|e| e), failed, &p)
-                }),
-            })
-            .children(question)
+            .children(self.error.clone().map(|e| note(e, true, &p)))
+            .children(rows)
     }
 }

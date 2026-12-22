@@ -31,6 +31,8 @@ pub const RESET: &str = "icons/reset.svg";
 pub const PLUS: &str = "icons/plus.svg";
 pub const CROSS: &str = "icons/cross.svg";
 pub const PENCIL: &str = "icons/pencil.svg";
+/// A bin, for what deletes files.
+pub const TRASH: &str = "icons/trash.svg";
 /// Two sheets, one behind the other.
 pub const COPY: &str = "icons/copy.svg";
 /// For gpui-component, which asks for it by this path.
@@ -46,7 +48,7 @@ pub const WINDOW_MAXIMIZE: &str = "icons/window-maximize.svg";
 pub const WINDOW_RESTORE: &str = "icons/window-restore.svg";
 pub const WINDOW_CLOSE: &str = "icons/window-close.svg";
 
-const ALL: [&str; 23] = [
+const ALL: [&str; 24] = [
     PR_OPEN,
     PR_DRAFT,
     PR_MERGED,
@@ -62,6 +64,7 @@ const ALL: [&str; 23] = [
     PLUS,
     CROSS,
     PENCIL,
+    TRASH,
     COPY,
     SEARCH,
     SETTINGS,
@@ -103,6 +106,9 @@ fn source(path: &str) -> Option<String> {
         CROSS => r#"<path stroke-width="2" d="m4 4 8 8m0-8-8 8"/>"#,
         PENCIL => {
             r#"<path d="M10.75 2.75a1.6 1.6 0 0 1 2.5 2.5L5.5 13l-3 .5.5-3z"/><path d="m9.5 4 2.5 2.5"/>"#
+        }
+        TRASH => {
+            r#"<path d="M2.5 4.25h11M6 4V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75V4M3.75 4.5l.6 8.1A1.5 1.5 0 0 0 5.85 14h4.3a1.5 1.5 0 0 0 1.5-1.4l.6-8.1M6.5 7v4m3-4v4"/>"#
         }
         COPY => {
             r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>"#

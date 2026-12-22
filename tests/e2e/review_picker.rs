@@ -1313,48 +1313,90 @@ fn with_worktrees(repo: &TestRepo, data: &Path, numbers: &[u64]) -> Vec<PathBuf>
 }
 
 #[test]
-fn cleaning_up_removes_the_worktrees_of_finished_reviews() {
+fn the_settings_list_worktrees_and_clean_up_the_finished_ones() {
     let source = busy();
     source.states.lock().unwrap().extend([
         (1, Ok("merged")),
         (2, Ok("opened")),
         (3, Ok("closed")),
         (4, Err("offline")),
+        (5, Ok("closed")),
     ]);
     let (repo, mut picker) = with_project(&source);
-    let dirs = with_worktrees(&repo, picker.data.path(), &[1, 2, 3, 4]);
-    // The third one's window is open.
-    let address = instance::address("github.com/acme/app!3");
-    std::fs::create_dir_all(address.parent().unwrap()).unwrap();
-    let window = instance::Listener::bind(&address).unwrap();
-    std::thread::spawn(move || window.listen(|| panic!("it should stay where it is")));
+    let dirs = with_worktrees(&repo, picker.data.path(), &[1, 2, 3, 4, 5]);
+    let exist = || dirs.iter().map(|d| d.exists()).collect::<Vec<_>>();
+    // The largest is on top.
+    std::fs::write(dirs[1].join("build"), vec![7; 9_000_000]).unwrap();
+    let _window = window_of("github.com/acme/app!3");
 
     picker.click("reviews-projects");
     picker.click("section-disk");
-    picker.click("disk-clean");
-    assert!(
-        picker.has("disk:github.com/acme/app!1")
-            && !picker.has("disk:github.com/acme/app!2")
-            && !picker.has("disk:github.com/acme/app!3")
-    );
-    picker.click("disk-cancel");
-    assert!(
-        dirs.iter().all(|d| d.exists()),
-        "nothing goes without a yes"
-    );
+    let mut row = |number| {
+        let row = format!("disk:github.com/acme/app!{number}").leak();
+        let remove = format!("disk-remove:github.com/acme/app!{number}").leak();
+        let top = picker.cx.debug_bounds(row).map(|b| b.origin.y);
+        (top, picker.has(remove))
+    };
+    let (top, _) = row(2);
+    for number in [1, 3, 4, 5] {
+        let (below, can_remove) = row(number);
+        assert!(below > top, "{number}");
+        assert_eq!(can_remove, number != 3, "not while its window is open");
+    }
 
     picker.click("disk-clean");
-    picker.click("disk-remove");
     assert_eq!(
-        dirs.iter().map(|d| d.exists()).collect::<Vec<_>>(),
-        [false, true, true, true]
+        exist(),
+        [false, true, true, true, false],
+        "without a question"
     );
+    assert!(!picker.has("disk:github.com/acme/app!1") && picker.has("disk:github.com/acme/app!2"));
+    picker.click("disk-clean");
+    assert_eq!(exist(), [false, true, true, true, false], "none is left");
+
+    // The second click of a double-click, which the row that moved up would get.
+    let bin = picker.cx.debug_bounds("disk-remove:github.com/acme/app!2");
+    let position = bin.unwrap().center();
+    let (button, click_count) = (gpui::MouseButton::Left, 2);
+    picker.cx.simulate_event(gpui::MouseDownEvent {
+        button,
+        position,
+        click_count,
+        ..Default::default()
+    });
+    picker.cx.simulate_event(gpui::MouseUpEvent {
+        button,
+        position,
+        click_count,
+        ..Default::default()
+    });
+    picker.settle();
+    assert!(dirs[1].exists());
+
+    picker.click("disk-remove:github.com/acme/app!2");
+    assert_eq!(exist(), [false, false, true, true, false]);
+    assert!(!picker.has("disk:github.com/acme/app!2"));
     assert!(repo.path().join("a.txt").exists());
     assert_eq!(
         repo.git(&["worktree", "list"]).lines().count(),
-        4,
-        "Git knows that it is gone"
+        3,
+        "Git knows that they are gone"
     );
+}
+
+#[test]
+fn a_worktree_stays_if_its_window_opened_since() {
+    let source = busy();
+    source.states.lock().unwrap().insert(1, Ok("merged"));
+    let (repo, mut picker) = with_project(&source);
+    let dirs = with_worktrees(&repo, picker.data.path(), &[1]);
+    picker.click("reviews-projects");
+    picker.click("section-disk");
+    assert!(picker.has("disk-remove:github.com/acme/app!1"));
+    let _window = window_of("github.com/acme/app!1");
+    picker.click("disk-clean");
+    assert!(dirs[0].exists());
+    assert!(picker.has("disk:github.com/acme/app!1") && picker.has("settings-note"));
 }
 
 #[test]
@@ -1370,7 +1412,7 @@ fn cleaning_up_keeps_a_review_that_is_open_under_another_spelling() {
     picker.click("reviews-projects");
     picker.click("section-disk");
     picker.click("disk-clean");
-    assert!(!picker.has("disk-remove"));
+    assert!(!picker.has("disk-remove:github.com/acme/app!1"));
     assert!(dirs[0].exists());
 }
 

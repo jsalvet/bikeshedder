@@ -274,9 +274,10 @@ Reopening a review reuses its worktree and build outputs. On macOS, the worktree
 live under `~/Library/Application Support/bikeshedder/worktrees/`. On Windows, they live under
 `%LOCALAPPDATA%\bikeshedder\worktrees\`.
 
-To remove those of merged or closed requests, click **Clean up…** under **Disk space** in the
-[settings](#settings), which asks first, or run `bs --cleanup`, which doesn’t. Both keep reviews
-that are open in a window, local reviews and your own clones.
+**Disk space** in the [settings](#settings) lists them with their sizes. **Clean up** deletes those of
+merged and closed requests, as does `bs --cleanup`, and the bin next to one deletes just that one.
+Neither asks first, and anything you changed in a worktree goes with it. Reviews that are open in a
+window stay, and so do your own clones. Opening a review again makes a new worktree.
 
 </details>
 
@@ -290,7 +291,8 @@ other open reviews once you switch to them.
 - **Keyboard:** [the shortcuts](#change-the-shortcuts).
 - **Language servers:** see which are installed, turn them off for some languages, or name
   the program to run.
-- **Disk space:** how much your reviews take, and a button to remove the finished ones.
+- **Disk space:** the worktrees of your reviews, how much each takes and which are merged or closed,
+  and buttons to delete one or all finished ones.
 
 Many language servers run the project’s own build scripts, so reviewing a change runs its
 code on your computer. To decide each time for changes from other people’s forks, choose
