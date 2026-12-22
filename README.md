@@ -321,6 +321,10 @@ VS Code, JetBrains or Vim layout, then click a shortcut to change it, or **+** t
 Keys can follow each other, as in `g d`. Changes apply at once. On macOS, the menu bar
 shows them too, except for keys that type, such as `j`.
 
+Some keyboards type other characters where the U.S. one has digits and brackets. The layouts'
+shortcuts with ⌘ on macOS, and with Ctrl or Alt on Windows, also work with the keys in those
+places: ⌘1 needs no Shift where digits do. Shortcuts you set yourself use the keys you pressed.
+
 The Vim layout moves around the code as in Vim. It has no modes or text editing, and
 keeps the VS Code keys for everything else.
 

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config;
-use gpui::{Global, Keystroke, OperatingSystem};
+use gpui::{Global, KeybindingKeystroke, Keystroke, OperatingSystem};
 use std::path::PathBuf;
 use toml::{Table, Value};
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -398,6 +398,16 @@ impl Layout {
     }
 }
 
+/// How the keyboard in use maps a key, by its place or by what it types.
+trait MapKey: Fn(Keystroke, bool) -> KeybindingKeystroke {}
+
+impl<F: Fn(Keystroke, bool) -> KeybindingKeystroke> MapKey for F {}
+
+fn keyboard(cx: &App) -> impl MapKey {
+    let mapper = cx.keyboard_mapper().clone();
+    move |key, by_place| KeybindingKeystroke::new_with_mapper(key, by_place, mapper.as_ref())
+}
+
 /// Keys pressed one after the other: usually one, or several as in `g d`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut(Vec<Keystroke>);
@@ -463,6 +473,21 @@ impl Shortcut {
             return os == OperatingSystem::Mac && k.key.chars().count() == 1;
         }
         k.key != "escape" && !is_function_key(&k.key)
+    }
+
+    /// Whether every key is held with a modifier that makes it a command instead of typing.
+    fn is_command(&self, os: OperatingSystem) -> bool {
+        self.0.iter().all(|k| match os {
+            OperatingSystem::Mac => k.modifiers.platform,
+            _ => k.modifiers.control || k.modifiers.alt,
+        })
+    }
+
+    /// The keys as gpui looks for them, `by_place` or by what they type.
+    fn mapped(&self, by_place: bool, map: &impl MapKey) -> Vec<Keystroke> {
+        let keys = self.0.iter();
+        keys.map(|k| map(k.clone(), by_place).inner().clone())
+            .collect()
     }
 }
 
@@ -665,6 +690,7 @@ impl Keymap {
     /// The bindings that work everywhere, and those that only work outside text fields.
     fn bindings(&self, cx: &App) -> (Vec<KeyBinding>, Vec<KeyBinding>) {
         let context = |c: &str| Some(KeyBindingContextPredicate::parse(c).unwrap().into());
+        let app = |action: &dyn Action| (!action.partial_eq(&Quit)).then(|| context(CONTEXT))?;
         let (mut everywhere, mut outside_text) = (vec![], vec![]);
         for (command, (keys, _)) in COMMANDS.iter().zip(&self.keys) {
             for key in keys {
@@ -672,10 +698,8 @@ impl Keymap {
                 let edits_text = key.edits_text(self.os);
                 let context = if edits_text {
                     context(&format!("{CONTEXT} && !Input && !{SETTINGS_CONTEXT}"))
-                } else if action.partial_eq(&Quit) {
-                    None
                 } else {
-                    context(CONTEXT)
+                    app(&*action)
                 };
                 let binding =
                     KeyBinding::load(&key.source(self.os), action, context, false, None, cx)
@@ -688,7 +712,29 @@ impl Keymap {
                 .push(binding);
             }
         }
+        // After the others: the menu bar shows the first key of an action.
+        for (ix, key, _) in self.by_place(&keyboard(cx)) {
+            let (key, action) = (key.source(self.os), (COMMANDS[ix].action)());
+            let context = app(&*action);
+            everywhere.push(KeyBinding::load(&key, action, context, true, None, cx).unwrap());
+        }
         (everywhere, outside_text)
+    }
+
+    /// The layout's shortcuts that also work by the place of their keys, because the keyboard has
+    /// other characters there: the key of `cmd-1` may type `+`. With each, the row of
+    /// its action and the keys it is there. Not the user's own shortcuts, which are recorded as the
+    /// keyboard types them, nor keys that another shortcut uses. gpui knows no places on Linux.
+    fn by_place(&self, map: &impl MapKey) -> Vec<(usize, &Shortcut, Vec<Keystroke>)> {
+        let all = self.keys.iter().flat_map(|(keys, _)| keys);
+        let used: Vec<Keystroke> = all.map(|k| k.mapped(false, map).remove(0)).collect();
+        let rows = self.keys.iter().enumerate();
+        rows.filter(|(_, (_, custom))| !custom)
+            .flat_map(|(ix, (keys, _))| keys.iter().map(move |k| (ix, k)))
+            .filter(|(_, k)| k.is_command(self.os))
+            .map(|(ix, k)| (ix, k, k.mapped(true, map)))
+            .filter(|(_, _, placed)| !used.contains(&placed[0]))
+            .collect()
     }
 
     /// Whether an action has the shortcut `source`, or one that starts with it.
@@ -782,9 +828,18 @@ pub fn init(cx: &mut App) {
     let controls = cx.key_bindings().borrow().bindings().cloned().collect();
     cx.set_global(ControlBindings(controls));
     apply(Keymap::load(), cx);
+    // Where the keys are depends on the keyboard layout.
+    cx.on_keyboard_layout_change(bind).detach();
 }
 
 fn apply(map: Keymap, cx: &mut App) {
+    cx.set_global(map);
+    bind(cx);
+}
+
+/// Bind the shortcuts in use, for the current keyboard layout.
+fn bind(cx: &mut App) {
+    let map = cx.global::<Keymap>();
     let mut bindings = cx.global::<ControlBindings>().0.clone();
     let (everywhere, outside_text) = map.bindings(cx);
     bindings.extend(everywhere);
@@ -797,7 +852,6 @@ fn apply(map: Keymap, cx: &mut App) {
     #[cfg(target_os = "macos")]
     menu::set(cx);
     cx.bind_keys(outside_text);
-    cx.set_global(map);
 }
 
 /// Read `keys.toml` again if it changed, in an editor or another window. Whether it did.
@@ -856,7 +910,12 @@ pub fn put(
         .keys
         .iter()
         .enumerate()
-        .position(|(i, (keys, _))| i != ix && keys.contains(&shortcut));
+        .position(|(i, (keys, _))| i != ix && keys.contains(&shortcut))
+        .or_else(|| {
+            let placed = map.by_place(&keyboard(cx));
+            let had = placed.iter().find(|(_, _, keys)| *keys == shortcut.0)?;
+            (had.0 != ix).then_some(had.0)
+        });
     edit(cx, |map, doc| map.put(ix, at, shortcut, doc))?;
     Ok(before.map(|i| COMMANDS[i].about))
 }
@@ -1050,6 +1109,69 @@ mod tests {
         assert_eq!(keys(&outside_text, &TogglePanel), ["p", "alt-p"]);
         assert_eq!(keys(&everywhere, &FindInView), ["cmd-f"]);
         assert_eq!(keys(&outside_text, &FindInView), ["/"]);
+    }
+
+    /// A keyboard with other characters in the places of these keys, as gpui maps it on macOS.
+    fn other_keyboard(mut key: Keystroke, by_place: bool) -> KeybindingKeystroke {
+        let places = [("1", "+"), ("3", "š"), ("[", "ú"), ("]", ")"), ("/", "'")];
+        if by_place && let Some((_, typed)) = places.iter().find(|(us, _)| *us == key.key) {
+            key.key = typed.to_string();
+        }
+        KeybindingKeystroke::from_keystroke(key)
+    }
+
+    /// The keys that run an action by their place, as `action: keys`.
+    fn placed(text: &str, os: OperatingSystem, map: impl MapKey) -> Vec<String> {
+        Keymap::parse(text, os)
+            .by_place(&map)
+            .into_iter()
+            .map(|(ix, _, keys)| format!("{}: {}", COMMANDS[ix].name, Shortcut(keys).source(os)))
+            .collect()
+    }
+
+    #[test]
+    fn the_layouts_commands_go_by_the_place_of_their_keys_too() {
+        assert_eq!(
+            placed("layout = 'jetbrains'", Mac, other_keyboard),
+            [
+                "go-back: cmd-ú",
+                "go-forward: cmd-)",
+                "toggle-sidebar: cmd-+",
+                "toggle-panel: cmd-š"
+            ]
+        );
+        let brackets = ["go-back: cmd-ú", "go-forward: cmd-)"];
+        assert_eq!(placed("", Mac, other_keyboard), brackets);
+        // Neither `/`, which types, nor `] f`.
+        assert_eq!(placed("layout = 'vim'", Mac, other_keyboard), brackets);
+        assert_eq!(
+            placed(
+                "layout = 'jetbrains'",
+                OperatingSystem::Windows,
+                other_keyboard
+            ),
+            ["toggle-sidebar: alt-+", "toggle-panel: alt-š"]
+        );
+    }
+
+    #[test]
+    fn keyboards_with_the_same_places_get_nothing_more() {
+        for os in [Mac, Linux] {
+            for layout in Layout::ALL.map(Layout::name) {
+                let text = format!("layout = '{layout}'");
+                assert_eq!(
+                    placed(&text, os, |key, _| KeybindingKeystroke::from_keystroke(key)),
+                    [""; 0]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn own_keys_stay_as_typed_and_come_first() {
+        let own = "layout = 'jetbrains'\n[keys]\ntoggle-sidebar = 'cmd-1'\ngo-back = 'cmd-['\n\
+                   find = 'cmd-š'\nsearch = 'cmd-) f'";
+        assert_eq!(placed(own, Mac, other_keyboard), [""; 0]);
     }
 
     #[cfg(target_os = "macos")]
